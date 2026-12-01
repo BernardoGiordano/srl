@@ -108,7 +108,7 @@
   },
   "devDependencies": {
     "@types/vscode": "1.95.0",
-    "@vscode/vsce": "3.9.2",
+    "@vscode/vsce": "4.1.1",
     "esbuild": "0.28.2"
   }
 }
