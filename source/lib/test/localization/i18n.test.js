@@ -14,6 +14,7 @@ import {
   configurePreferences,
   createMemoryStorage,
   loadPreference,
+  savePreference,
 } from '@core/preferences/persistence.js';
 import { assert, present } from '../harness.js';
 import { pinOf, withPagePins } from '../page-pins.js';
@@ -243,6 +244,104 @@ describe('i18n', () => {
     assert.includes(cur(10, 'USD'), '10,00');
     assert.notOk(cur(10, 'USD').includes('€'));
     await setLocale('en');
+  });
+
+  /**
+   * Which supported locale a requested, saved or browser tag resolves to. Issue #39.
+   */
+  describe('negotiation', () => {
+    /** @param {readonly string[]} supportedLocales */
+    const offer = (supportedLocales) =>
+      configureI18n({ defaultLocale: 'en', supportedLocales, bundles: [FIXTURES] });
+
+    beforeEach(async () => {
+      configurePreferences({ storage: createMemoryStorage() });
+      await offer(['en', 'zh-CN', 'pt-BR']);
+    });
+
+    afterEach(() => {
+      configurePreferences();
+    });
+
+    after(async () => {
+      await offer(['en', 'it', 'ar']);
+      await setLocale('en');
+    });
+
+    it('reaches a region-tagged locale from its language, its script or another region', async () => {
+      for (const requested of ['zh-CN', 'zh', 'zh-Hans', 'zh-Hans-CN', 'zh-SG']) {
+        await setLocale('en');
+        await setLocale(requested);
+        assert.equal(locale.value, 'zh-CN', requested);
+      }
+    });
+
+    it('keeps a Traditional Chinese reader off a Simplified bundle', async () => {
+      for (const requested of ['zh-TW', 'zh-HK', 'zh-Hant']) {
+        await setLocale('zh-CN');
+        await setLocale(requested);
+        assert.equal(locale.value, 'en', requested);
+      }
+    });
+
+    it('reaches pt-BR from bare pt and from pt-PT', async () => {
+      // Both are Portuguese in Latin script, and either beats the default.
+      for (const requested of ['pt', 'pt-PT']) {
+        await setLocale('en');
+        await setLocale(requested);
+        assert.equal(locale.value, 'pt-BR', requested);
+      }
+    });
+
+    it('prefers the match in the requested region, then the first listed', async () => {
+      await offer(['en', 'zh-SG', 'zh-CN']);
+
+      await setLocale('zh');
+      assert.equal(locale.value, 'zh-CN', 'zh is likely in China');
+
+      await setLocale('zh-MY');
+      assert.equal(locale.value, 'zh-SG', 'no supported locale is in Malaysia');
+    });
+
+    it('falls back to the default for a tag Intl rejects', async () => {
+      await setLocale('zh-CN');
+      await setLocale('zh-!');
+      assert.equal(locale.value, 'en');
+    });
+
+    it('starts in the locale a stored tag reaches by script', async () => {
+      // The stored choice is checked by the rule that resolves it, so a `zh-Hans`
+      // saved by an earlier build reaches `zh-CN`.
+      const storage = createMemoryStorage();
+      storage.setItem('ui.locale', 'zh-Hans');
+      configurePreferences({ storage });
+
+      await offer(['en', 'zh-CN', 'pt-BR']);
+      assert.equal(locale.value, 'zh-CN');
+    });
+
+    it('passes over a saved locale this build no longer offers', async () => {
+      // The runner's first language stands in for the reader's. The default is one the
+      // runner doesn't report, so landing on it means the browser was skipped.
+      const browser = present(navigator.languages[0]);
+      const fallback = browser.startsWith('ar') ? 'it' : 'ar';
+      savePreference('locale', 'ui.locale', 'ja');
+
+      await configureI18n({
+        defaultLocale: fallback,
+        supportedLocales: [fallback, browser],
+        bundles: [FIXTURES],
+      });
+      assert.equal(locale.value, browser);
+      assert.equal(loadPreference('locale', 'ui.locale'), browser, 'and replaces the saved one');
+    });
+
+    it('starts when the saved locale is not a tag', async () => {
+      savePreference('locale', 'ui.locale', 42);
+
+      await offer(['en', 'zh-CN', 'pt-BR']);
+      assert.ok(['en', 'zh-CN', 'pt-BR'].includes(locale.value), locale.value);
+    });
   });
 
   /**

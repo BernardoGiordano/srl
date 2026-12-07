@@ -470,12 +470,16 @@ function preferredLocale() {
   const requested = new URLSearchParams(location.search).get('lang');
   if (requested !== null && requested !== '') return requested;
 
-  // Unavailable storage, bad data and unsupported locales all come back undefined.
-  const stored = migrateLegacyKey(STATE_COMPONENT, STATE_ID, STATE_ID, {
-    schemaVersion: LOCALE_STATE_VERSION,
-    accept: (raw) => (raw !== '' && isSupported(raw) ? raw : undefined),
-  });
-  if (stored !== undefined && stored !== '') return stored;
+  // `accept` checks only an old bare key. A saved preference comes back as stored, and
+  // may name a locale this build dropped or hold something that isn't a tag, so the
+  // result is checked again.
+  const stored = /** @type {unknown} */ (
+    migrateLegacyKey(STATE_COMPONENT, STATE_ID, STATE_ID, {
+      schemaVersion: LOCALE_STATE_VERSION,
+      accept: (raw) => (isSupported(raw) ? raw : undefined),
+    })
+  );
+  if (typeof stored === 'string' && isSupported(stored)) return stored;
 
   for (const candidate of navigator.languages) {
     if (isSupported(candidate)) return candidate;
@@ -488,33 +492,70 @@ function preferredLocale() {
  * @returns {string}
  */
 function negotiate(requested) {
-  if (isSupported(requested)) return exactOrBase(requested);
-  const base = baseLanguage(requested);
-  if (isSupported(base)) return exactOrBase(base);
-  return config.defaultLocale;
+  return match(requested) ?? config.defaultLocale;
 }
 
 /**
+ * Startup checks the stored choice and the browser's languages with this, so it
+ * accepts exactly the tags `negotiate` resolves.
+ *
  * @param {string} tag
  * @returns {boolean}
  */
 function isSupported(tag) {
-  return (
-    config.supportedLocales.includes(tag) ||
-    config.supportedLocales.includes(baseLanguage(tag))
-  );
+  return match(tag) !== undefined;
 }
 
 /**
- * Resolve `it-IT` to `it` when only `it` is supported, so the bundle URL, the stored
+ * The supported locale a requested tag resolves to, tried in this order:
+ *
+ * 1. The tag itself.
+ * 2. Its base language, so `it-CH` reaches `it`.
+ * 3. A locale with the same likely language and script, so `zh-Hans` and `zh-SG` reach
+ *    `zh-CN`. `zh-TW` is written in Traditional script and does not. Among several
+ *    matches, the one in the same region wins, then the first listed.
+ *
+ * It returns the supported tag, never the requested one, so the bundle URL, the stored
  * value and `lang` agree.
  *
- * @param {string} tag
- * @returns {string}
+ * @param {string} requested
+ * @returns {string | undefined}
  */
-function exactOrBase(tag) {
-  if (config.supportedLocales.includes(tag)) return tag;
-  return baseLanguage(tag);
+function match(requested) {
+  const supported = config.supportedLocales;
+  if (supported.includes(requested)) return requested;
+
+  const base = baseLanguage(requested);
+  if (supported.includes(base)) return base;
+
+  const wanted = maximize(requested);
+  if (wanted === undefined) return undefined;
+
+  /** @type {string | undefined} */
+  let first;
+  for (const code of supported) {
+    const offered = maximize(code);
+    if (offered === undefined) continue;
+    if (offered.language !== wanted.language || offered.script !== wanted.script) continue;
+    if (offered.region === wanted.region) return code;
+    first ??= code;
+  }
+  return first;
+}
+
+/**
+ * The tag with its likely script and region filled in, so `zh` reads as `zh-Hans-CN`.
+ * A tag `Intl` rejects, such as a malformed `?lang=`, gives `undefined`.
+ *
+ * @param {string} tag
+ * @returns {Intl.Locale | undefined}
+ */
+function maximize(tag) {
+  try {
+    return new Intl.Locale(tag).maximize();
+  } catch {
+    return undefined;
+  }
 }
 
 /**
