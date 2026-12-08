@@ -168,9 +168,9 @@ export async function launch(dir, tarballs) {
  * The manifest must declare exactly the versions this checkout proves, which is how a
  * scaffold that pins a different version fails here.
  *
- * `npm install` receives the two local tarballs and resolves everything else, preferring
- * npm's cache. No package is linked or copied from this checkout's node_modules, so the
- * root holds the layout a consumer gets rather than a view of this repository.
+ * `npm install` receives the two local tarballs and resolves everything else against the
+ * registry. No package is linked or copied from this checkout's node_modules, so the root
+ * holds the layout a consumer gets rather than a view of this repository.
  *
  * @param {string} root
  * @param {string[]} tarballs from `pack()`
@@ -181,10 +181,12 @@ export async function install(root, tarballs) {
 }
 
 /**
- * The install cannot be `--offline`. The root carries no lockfile, so npm resolves every
- * declared name against a registry packument, and `npm ci` installs from resolved URLs
- * without ever fetching one. A CI runner therefore has the tarballs cached and no
- * packument to resolve them by.
+ * The install runs with npm's default cache policy. The root carries no lockfile, so npm
+ * resolves every range against a registry packument, and the packument must be current.
+ * `--offline` fails on CI, where `npm ci` caches tarballs and no packuments.
+ * `--prefer-offline` fails on a developer machine, because it trusts packuments cached
+ * months ago. A new release that needs a newer dependency then finds no match and npm
+ * stops with ETARGET. Tarballs still come from the cache when their integrity matches.
  *
  * @param {string} root
  * @param {string[]} tarballs
@@ -206,7 +208,7 @@ async function installTarballs(root, tarballs, expected) {
 
   await run(
     'npm',
-    ['install', '--prefer-offline', '--no-save', '--no-audit', '--no-fund', ...tarballs],
+    ['install', '--no-save', '--no-audit', '--no-fund', ...tarballs],
     { cwd: root },
   );
 }
