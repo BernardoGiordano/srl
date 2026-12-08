@@ -69,14 +69,15 @@ can be reviewed together.
 ## Releasing
 
 `@srljs/core`, `@srljs/cli` and both editor extensions release together at one
-version, and a release is a pushed tag.
+version. Each release's notes are on its GitHub release.
+
+The `release` and `editors` workflows are disabled for now, and the maintainer
+publishes by hand. Once they are enabled again, a release is a pushed tag.
 
 1. Set the version in `source/package.json`, `cli/package.json` (its own version
    and the exact `@srljs/core` peer), `editors/vscode/package.json` and
    `editors/webstorm/pom.xml`.
-2. Move the `Unreleased` entries in [CHANGELOG.md](CHANGELOG.md) under the new
-   version.
-3. Commit, then tag and push the tag, such as `git tag v0.10.0 && git push origin v0.10.0`.
+2. Commit, then tag and push the tag, such as `git tag v0.10.0 && git push origin v0.10.0`.
 
 The `release` workflow runs `npm run check` on the tagged commit, refuses a tag that
 disagrees with either package version, runs the packaged-install probe and publishes

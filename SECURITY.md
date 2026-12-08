@@ -12,8 +12,8 @@ Report it privately through GitHub's private vulnerability reporting, the
 open a public issue.
 
 Include the affected version, a minimal reproduction and the impact you see. You
-will get an acknowledgement, and the fix ships as a new release with a CHANGELOG
-entry that credits you unless you prefer otherwise.
+will get an acknowledgement, and the fix ships as a new release whose notes
+credit you unless you prefer otherwise.
 
 ## Scope
 
