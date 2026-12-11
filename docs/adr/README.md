@@ -115,6 +115,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0142](0142-the-palette-writes-each-colour-once.md) | The palette writes each colour once | accepted | `source/components/theme-default.css`, `example/src/brand.css` |
 | [ADR-0143](0143-a-host-replaces-its-own-earlier-render.md) | A host replaces its own earlier render | accepted | `source/lib/core/elements/projection.js`, `source/lib/core/elements/signal-element.js`, `source/lib/core/elements/mount.js` |
 | [ADR-0144](0144-the-artifact-report-names-every-document.md) | The artifact report names every document | accepted | `cli/delivery/artifact-report.mjs`, `cli/delivery/build.mjs`, `cli/delivery/service-worker.mjs`, `cli/delivery/verify-http.mjs`, `cli/test/support/artifact-origin.mjs`, `tools/benchmark/origin.mjs` |
+| [ADR-0145](0145-route-data-joins-the-navigation.md) | Route data joins the navigation | accepted | `source/lib/core/navigation/router.js`, `source/lib/core/navigation/types.d.ts` |
 
 <!-- /generated:adr-index -->
 

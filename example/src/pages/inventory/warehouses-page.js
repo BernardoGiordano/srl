@@ -1,36 +1,34 @@
 import { SignalElement } from '@core/elements/signal-element.js';
 import { defineComponent } from '@core/elements/component.js';
-import { resource } from '@core/foundation/resource.js';
-import { inject } from '@core/foundation/inject.js';
 import { num, t } from '@core/localization/i18n.js';
 
 import { AppCard } from '../../ui/app-card.js';
 import { AppBadge } from '../../ui/app-badge.js';
-import { AppNotice } from '../../ui/app-notice.js';
-import { INVENTORY_SERVICE } from '../../services/inventory-service.js';
 
 /** @import { Warehouse } from '../../services/inventory-service.js' */
 
 /**
  * Show the six warehouses as cards. A native `<meter>` reports each warehouse's
  * utilisation to visual and assistive readers.
+ *
+ * The route resolves `rows` before the page mounts, so the page has no loading or
+ * failed state. A failed fetch fails the navigation, and the shell reports it.
  */
 export class WarehousesPage extends SignalElement {
-  #warehouses = resource(
-    (signal) => inject(INVENTORY_SERVICE).warehouses(signal).then((result) => result.rows),
-    { initial: /** @type {Warehouse[]} */ ([]), lifetime: () => this.lifetime },
-  );
+  static properties = {
+    rows: { attribute: false },
+  };
 
-  rows = this.#warehouses.value;
-  pending = this.#warehouses.pending;
-  failed = this.#warehouses.failed;
+  /** @type {readonly Warehouse[]} */
+  #rows = [];
 
-  onMount() {
-    void this.load();
+  set rows(value) {
+    this.#rows = value;
+    this.requestUpdate();
   }
 
-  load() {
-    return this.#warehouses.reload();
+  get rows() {
+    return this.#rows;
   }
 
   /** @param {Warehouse} warehouse */
@@ -66,5 +64,5 @@ await defineComponent({
   tag: 'warehouses-page',
   element: WarehousesPage,
   module: import.meta.url,
-  uses: [AppCard, AppBadge, AppNotice],
+  uses: [AppCard, AppBadge],
 });

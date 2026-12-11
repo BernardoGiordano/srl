@@ -1,9 +1,10 @@
 import { defineComponent } from '@core/elements/component.js';
 import { defineElementDefault } from '@core/elements/element-defaults.js';
-import { MountSequence, createElement } from '@core/elements/mount.js';
+import { MountSequence, createElement, defineTag } from '@core/elements/mount.js';
 import { whenRendered } from '@core/elements/settled.js';
 import { destination } from '@core/foundation/paths.js';
 import { signal } from '@core/foundation/reactive.js';
+import { assignProperty } from '@core/template/security.js';
 
 /** @import { MountAttempt } from '@core/elements/mount.js' */
 /** @import { MountRequest } from '@core/elements/types.js' */
@@ -23,7 +24,7 @@ import { signal } from '@core/foundation/reactive.js';
  *
  * A navigation settles as one transaction. Every entering level is built before
  * anything is torn down, so what is published always matches what is mounted.
- * ADR-0002.
+ * ADR-0002. A route's `resolve` data is part of that transaction. ADR-0145.
  */
 
 /* ── Navigation state, as signals ──────────────────────────────────────── */
@@ -157,6 +158,24 @@ function flattenRoutes(routes, prefix = '', ancestors = []) {
     const pattern = `${prefix}/${route.path}`;
     const children = route.children ?? [];
 
+    if (route.resolve !== undefined && route.redirect !== undefined) {
+      throw new Error(
+        `Route "${route.path}" has both \`resolve\` and \`redirect\`. A redirect renders ` +
+          `nothing, so its data would have nowhere to go.`,
+      );
+    }
+    if (
+      route.resolve !== undefined &&
+      route.component === undefined &&
+      route.load === undefined &&
+      route.mount === undefined
+    ) {
+      throw new Error(
+        `Route "${route.path}" has \`resolve\` and no component. Resolved data is assigned ` +
+          `to the level's element, and a componentless route has none.`,
+      );
+    }
+
     if (children.length === 0) {
       flattened.push({ chain, ...compilePath(pattern) });
       continue;
@@ -189,14 +208,38 @@ const MAX_REDIRECTS = 10;
  * One mounted level of the active chain. `element` is null for a componentless
  * grouping route, which adds a prefix and a guard and renders nothing.
  *
- * @typedef {{ route: RouteDef, element: HTMLElement | null }} ActiveFrame
+ * `params` keys the params this level can see. A retained level re-resolves its data
+ * only when the key changes.
+ *
+ * @typedef {{ route: RouteDef, element: HTMLElement | null, params: string }} ActiveFrame
  */
 
 /**
  * One level that is built but not yet placed. The request travels with it because it
  * holds `release`, which an abandoned level still needs.
  *
- * @typedef {{ route: RouteDef, request: MountRequest, element: HTMLElement | null }} EnteringLevel
+ * @typedef {{
+ *   route: RouteDef,
+ *   request: MountRequest,
+ *   element: HTMLElement | null,
+ *   params: string,
+ * }} EnteringLevel
+ */
+
+/**
+ * One level of the matched chain after its module and its data arrived, before
+ * anything is published.
+ *
+ * `tag` is the element an entering level creates. It is undefined for a retained
+ * level, a componentless level and a route with `mount`. `data` is undefined when
+ * the level resolved nothing on this navigation.
+ *
+ * @typedef {{
+ *   route: RouteDef,
+ *   tag: string | undefined,
+ *   data: Readonly<Record<string, unknown>> | undefined,
+ *   params: string,
+ * }} FetchedLevel
  */
 
 /**
@@ -253,6 +296,12 @@ class AppRouter {
   #listeners = new AbortController();
 
   /**
+   * Aborts the resolvers of the navigation in flight. A newer navigation, a failed
+   * sibling resolver and `stop` all abort it.
+   */
+  #fetching = new AbortController();
+
+  /**
    * The operation in flight, either a navigation or a `stop` teardown. It never
    * rejects, because its outcome already went to `navigationError`.
    *
@@ -297,6 +346,7 @@ class AppRouter {
   /** Detach listeners and release the whole active chain. */
   stop() {
     this.#sequence.cancel();
+    this.#fetching.abort();
     this.#listeners.abort();
     this.#listeners = new AbortController();
 
@@ -420,6 +470,10 @@ class AppRouter {
   async #resolve(href, isPush) {
     const attempt = this.#sequence.begin();
 
+    this.#fetching.abort();
+    const fetching = new AbortController();
+    this.#fetching = fetching;
+
     // Stage before asking or publishing anything, so every early exit rolls back to
     // one prior state.
     const staged = this.#stage();
@@ -482,12 +536,22 @@ class AppRouter {
           continue;
         }
 
+        // Modules and data arrive before anything is published, so a failed fetch
+        // leaves the old screen and its state untouched.
+        const retained = this.#retainedDepth(match.chain);
+        const fetched = await this.#fetch(match, retained, attempt, fetching);
+        if (fetched === null) return;
+
         // Publish before creating the component, so its first render sees the right
         // params. `staged` lets a render that never reaches the screen roll this back.
+        //
+        // Retained levels take their new data in the same turn, so they render once
+        // with params and data that agree.
         publish(url, match.params);
         this.#committed = url.href;
+        this.#refresh(fetched.slice(0, retained));
 
-        await this.#render(match, attempt, staged);
+        await this.#render(fetched.slice(retained), retained, attempt, staged);
         if (!attempt.live) return;
 
         if (isPush && url.hash === '') window.scrollTo({ top: 0 });
@@ -638,55 +702,131 @@ class AppRouter {
   }
 
   /**
-   * Mount the matched chain, keeping levels that are already mounted.
+   * Fetch every entering level's module and every level's data, all in parallel.
+   *
+   * An entering level resolves its data. A retained level resolves again only when the
+   * params it can see changed, so a layout keeps its data while its children change.
+   * Guards already ran in sequence, because a parent's verdict decides whether a
+   * child is fetched.
+   *
+   * The first failure aborts the sibling resolvers and is the one thrown, because the
+   * siblings then fail only with the abort. Returns null when the navigation was
+   * superseded.
+   *
+   * @param {RouteMatch} match
+   * @param {number} retained
+   * @param {MountAttempt} attempt
+   * @param {AbortController} fetching
+   * @returns {Promise<FetchedLevel[] | null>}
+   */
+  async #fetch(match, retained, attempt, fetching) {
+    const { chain } = match;
+
+    /** The failure that aborted the rest, first and only. */
+    /** @type {unknown[]} */
+    const failures = [];
+
+    const work = chain.map(async (route, depth) => {
+      const entering = depth >= retained;
+      const params = levelParams(chain, depth, match.params);
+      const key = JSON.stringify(params);
+      const stale = entering || this.#frames[depth]?.params !== key;
+
+      try {
+        const [tag, data] = await Promise.all([
+          entering && route.mount === undefined ? defineTag(requestFor(route)) : undefined,
+          stale ? resolveLevel(route, params, fetching.signal) : undefined,
+        ]);
+        return /** @type {FetchedLevel} */ ({ route, tag, data, params: key });
+      } catch (cause) {
+        // Abort the siblings now, so they stop fetching for a navigation that failed.
+        if (failures.length === 0) failures.push(cause);
+        fetching.abort();
+        throw cause;
+      }
+    });
+
+    // `allSettled`, so no level leaves a rejection unhandled.
+    const settled = await Promise.allSettled(work);
+    if (failures.length > 0) throw failures[0];
+
+    const fetched = settled.flatMap((result) =>
+      result.status === 'fulfilled' ? [result.value] : [],
+    );
+    return attempt.live ? fetched : null;
+  }
+
+  /**
+   * Hand retained levels their new data and params key. Runs in the same turn as
+   * `publish`.
+   *
+   * @param {readonly FetchedLevel[]} levels The retained levels, root first.
+   */
+  #refresh(levels) {
+    for (const [depth, level] of levels.entries()) {
+      const frame = this.#frames[depth];
+      if (frame === undefined) continue;
+
+      frame.params = level.params;
+      if (level.data === undefined || frame.element === null) continue;
+      for (const [name, value] of Object.entries(level.data)) {
+        assignProperty(frame.element, name, value, `Route "${level.route.path}"`);
+      }
+    }
+  }
+
+  /**
+   * Mount the entering levels below the retained ones.
    *
    * It runs in two phases, which together form the transaction. First every entering
    * level is built while the old screen still shows. Then the outgoing chain is
-   * released and the new one placed. Rejected imports, modules that don't define
-   * their element and throwing `mount()` calls all fail in the first phase, while the
-   * navigation can still roll back.
+   * released and the new one placed. Modules that don't define their element and
+   * throwing `mount()` calls fail in the first phase, while the navigation can still
+   * roll back.
    *
-   * @param {RouteMatch} match
+   * @param {readonly FetchedLevel[]} entering
+   * @param {number} retained
    * @param {MountAttempt} attempt
    * @param {StagedNavigation} staged
    * @returns {Promise<void>}
    */
-  async #render(match, attempt, staged) {
-    const { chain } = match;
-    const retained = this.#retainedDepth(chain);
-
-    // The whole chain is already mounted, so only params or a remote's sub-path
+  async #render(entering, retained, attempt, staged) {
+    // The whole chain is already mounted, so only params, data or a remote's sub-path
     // changed. Each level re-renders from its signals, which keeps scroll, focus and
     // component state, as in Angular.
-    if (retained === chain.length) return;
+    if (entering.length === 0) return;
 
-    const entering = await this.#prepare(chain.slice(retained), attempt);
-    if (entering === null) return;
+    const prepared = await this.#prepare(entering, attempt);
+    if (prepared === null) return;
 
-    await this.#place(entering, retained, attempt, staged);
+    await this.#place(prepared, retained, attempt, staged);
   }
 
   /**
    * Build every entering level before anything on screen changes.
    *
    * Building touches no DOM. `@core/elements/mount.js` creates elements without
-   * connecting them, so a child can be built before its parent is placed. Levels
-   * build in parallel, so a nested URL costs one round trip instead of one per level.
-   * `#place` handles ordering at commit. `#authorize` already ran in sequence,
-   * because a parent's verdict decides whether a child is fetched.
+   * connecting them, so a child can be built before its parent is placed. `#fetch`
+   * already loaded the modules, so only a route's `mount` factory still waits here.
+   * `#place` handles ordering at commit.
    *
-   * Returns null when the navigation was superseded mid-load, after releasing
+   * Returns null when the navigation was superseded mid-build, after releasing
    * whatever it built.
    *
-   * @param {readonly RouteDef[]} entering Levels below the retained depth, root first.
+   * @param {readonly FetchedLevel[]} entering Levels below the retained depth, root first.
    * @param {MountAttempt} attempt
    * @returns {Promise<EnteringLevel[] | null>}
    */
   async #prepare(entering, attempt) {
-    const staging = entering.map(async (route, index) => {
-      const request = requestFor(route);
-      const element = await this.#instantiate(route, request, index === entering.length - 1);
-      return /** @type {EnteringLevel} */ ({ route, request, element });
+    const staging = entering.map(async (level, index) => {
+      const request = requestFor(level.route, level);
+      const element = await this.#instantiate(level.route, request, index === entering.length - 1);
+      return /** @type {EnteringLevel} */ ({
+        route: level.route,
+        request,
+        element,
+        params: level.params,
+      });
     });
 
     // `allSettled`, so a failed level doesn't leave a sibling built and unreleased,
@@ -755,7 +895,7 @@ class AppRouter {
     }
 
     for (const [index, level] of entering.entries()) {
-      const { route, request, element } = level;
+      const { route, request, element, params } = level;
 
       /** @type {HTMLElement} */
       let container;
@@ -774,7 +914,7 @@ class AppRouter {
         return;
       }
 
-      this.#frames.push({ route, element });
+      this.#frames.push({ route, element, params });
     }
   }
 
@@ -894,17 +1034,73 @@ async function releaseAll(levels) {
  * A route without `component` may still resolve its class through `load`, so a lazy
  * route never names its element twice.
  *
+ * With `fetched`, the module is already loaded. The request names the defined tag
+ * and drops `load`, so the route's `load` runs once. The level's data becomes props.
+ *
  * @param {RouteDef} route
+ * @param {FetchedLevel} [fetched]
  * @returns {MountRequest}
  */
-function requestFor(route) {
+function requestFor(route, fetched) {
+  const where = `Route "${route.path}"`;
+  if (fetched === undefined) {
+    return {
+      where,
+      tag: route.component,
+      load: route.load,
+      create: route.mount,
+      release: route.unmount,
+    };
+  }
   return {
-    where: `Route "${route.path}"`,
-    tag: route.component,
-    load: route.load,
+    where,
+    tag: route.mount === undefined ? fetched.tag : route.component,
     create: route.mount,
+    props: fetched.data,
     release: route.unmount,
   };
+}
+
+/**
+ * The params one level of a chain can see. Those are the names its own path and its
+ * ancestors' paths declare, so a child's `:id` doesn't reach its layout.
+ *
+ * @param {readonly RouteDef[]} chain
+ * @param {number} depth
+ * @param {Readonly<Record<string, string>>} params
+ * @returns {Readonly<Record<string, string>>}
+ */
+function levelParams(chain, depth, params) {
+  /** @type {Record<string, string>} */
+  const visible = {};
+  for (const route of chain.slice(0, depth + 1)) {
+    for (const segment of route.path.split('/')) {
+      const name = segment === '*' ? 'rest' : segment.startsWith(':') ? segment.slice(1) : null;
+      const value = name === null ? undefined : params[name];
+      if (name !== null && value !== undefined) visible[name] = value;
+    }
+  }
+  return visible;
+}
+
+/**
+ * Run one level's resolvers in parallel, or none when the route declares none.
+ *
+ * @param {RouteDef} route
+ * @param {Readonly<Record<string, string>>} params
+ * @param {AbortSignal} abort
+ * @returns {Promise<Readonly<Record<string, unknown>> | undefined>}
+ */
+async function resolveLevel(route, params, abort) {
+  if (route.resolve === undefined) return undefined;
+
+  const entries = await Promise.all(
+    Object.entries(route.resolve).map(async ([name, resolver]) => {
+      const value = await resolver({ route, params, signal: abort });
+      return /** @type {const} */ ([name, value]);
+    }),
+  );
+  return Object.fromEntries(entries);
 }
 
 /**

@@ -1,5 +1,8 @@
+import { inject } from '@core/foundation/inject.js';
 import { remoteRoutes } from '@core/remotes/mfe.js';
 import { requireScope, requireSession } from '@auth/guard.js';
+
+import { INVENTORY_SERVICE } from './services/inventory-service.js';
 
 import { LoginPage } from './pages/login-page.js';
 import { NotFoundPage } from './pages/not-found-page.js';
@@ -21,6 +24,10 @@ import { NotFoundPage } from './pages/not-found-page.js';
  *                  `inventory` and `people`. It contributes a path prefix and nothing
  *                  else, which is what a section without a page of its own is.
  *   guarded        `canActivate`, once per section rather than once per leaf.
+ *   resolved       `resolve`, Angular's resolver. The warehouses route fetches its
+ *                  rows before the page mounts, so the page never shows a loading
+ *                  state. The service is already loaded, because `main.js` provides
+ *                  it. ADR-0145.
  *   redirect       a child with `path: ''`, because a section URL has to land
  *                  somewhere.
  *   remote         contributed by the manifest, mounted at a path prefix, and loaded
@@ -116,7 +123,13 @@ export function createRoutes() {
             { path: '', redirect: '/inventory/products' },
             { path: 'products', load: () => import('./pages/inventory/products-page.js').then((m) => m.ProductsPage) },
             { path: 'movements', load: () => import('./pages/inventory/movements-page.js').then((m) => m.MovementsPage) },
-            { path: 'warehouses', load: () => import('./pages/inventory/warehouses-page.js').then((m) => m.WarehousesPage) },
+            {
+              path: 'warehouses',
+              load: () => import('./pages/inventory/warehouses-page.js').then((m) => m.WarehousesPage),
+              resolve: {
+                rows: ({ signal }) => inject(INVENTORY_SERVICE).warehouses(signal).then((result) => result.rows),
+              },
+            },
           ],
         },
 

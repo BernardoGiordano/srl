@@ -5,6 +5,7 @@ import {
   RouteOutlet,
   attachRouter,
   currentPath,
+  isNavigating,
   navigate,
   navigationError,
   navigationSettled,
@@ -171,6 +172,44 @@ await defineComponent({
   template: '../fixtures/route-layout.html',
   uses: [RouteOutlet],
 });
+
+/** Every render of a resolved view or layout, as `params id:record`, per test. */
+const renders = /** @type {string[]} */ ([]);
+
+/**
+ * A view that renders the record its route resolved. `record` is a reactive
+ * property, as a page receiving route data declares it.
+ */
+class RecordView extends SignalElement {
+  static properties = { record: {} };
+
+  /** @type {string | undefined} */
+  #record;
+
+  set record(value) {
+    this.#record = value;
+    this.requestUpdate();
+  }
+
+  get record() {
+    return this.#record;
+  }
+
+  render() {
+    renders.push(`${routeParams.value.id ?? '?'}:${this.record ?? 'none'}`);
+    return html`<span class="view">${this.record ?? 'none'}</span>`;
+  }
+}
+customElements.define('test-record-view', RecordView);
+
+/** A layout that renders its resolved record above its children. */
+class RecordLayout extends RecordView {
+  render() {
+    renders.push(`${routeParams.value.id ?? '?'}:${this.record ?? 'none'}`);
+    return html`<span class="layout">${this.record ?? 'none'}</span><x-route-outlet></x-route-outlet>`;
+  }
+}
+customElements.define('test-record-layout', RecordLayout);
 
 /** Resolves only when released, for deterministic navigation races. */
 function deferred() {
@@ -582,6 +621,7 @@ describe('router attachment', () => {
 
   it('unmounts a stale route-owned element that loses a navigation race', async () => {
     const slow = deferred();
+    const building = deferred();
     /** @type {HTMLElement[]} */
     const released = [];
     const outlet = await startAt(
@@ -590,6 +630,7 @@ describe('router attachment', () => {
         {
           path: '/slow-managed',
           mount: async () => {
+            building.release();
             await slow.promise;
             return document.createElement('test-mounted-view');
           },
@@ -602,7 +643,7 @@ describe('router attachment', () => {
     );
 
     const stale = navigate('/slow-managed');
-    await Promise.resolve();
+    await building.promise;
     await navigate('/');
     slow.release();
     await stale;
@@ -750,8 +791,9 @@ describe('router attachment', () => {
             children: [
               {
                 path: 'inner',
-                component: 'test-missing-inner-view',
-                load: () => Promise.resolve(),
+                mount: () => {
+                  throw new Error('inner cannot be built');
+                },
               },
             ],
           },
@@ -784,8 +826,7 @@ describe('router attachment', () => {
             children: [
               {
                 path: 'inner',
-                component: 'test-late-inner-view',
-                load: () => Promise.reject(new Error('inner is gone')),
+                mount: () => Promise.reject(new Error('inner is gone')),
               },
             ],
           },
@@ -1330,6 +1371,256 @@ describe('router attachment', () => {
             },
           ]),
         'children` and `redirect',
+      );
+    });
+  });
+
+  describe('route data', () => {
+    beforeEach(() => {
+      renders.length = 0;
+    });
+
+    it('mounts a page with its data already assigned', async () => {
+      const outlet = await startAt(
+        [
+          {
+            path: '/users/:id',
+            component: 'test-record-view',
+            resolve: { record: ({ params }) => Promise.resolve(`user ${params.id ?? '?'}`) },
+          },
+        ],
+        '/users/7',
+      );
+      await settled(outlet);
+
+      assert.equal(outlet.querySelector('.view')?.textContent, 'user 7');
+      assert.equal(renders.join(' '), '7:user 7', 'no render ever shows the page without its data');
+    });
+
+    it('commits only once every resolver settles', async () => {
+      const gate = deferred();
+      const outlet = await startAt(
+        [
+          { path: '/', component: 'test-home-view' },
+          {
+            path: '/users/:id',
+            component: 'test-record-view',
+            resolve: {
+              record: async () => {
+                await gate.promise;
+                return 'late';
+              },
+            },
+          },
+        ],
+        '/',
+      );
+
+      const navigation = navigate('/users/7');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      assert.equal(outlet.firstElementChild?.localName, 'test-home-view', 'the old screen stays');
+      assert.equal(currentPath.value, '/', 'nothing is published while data is in flight');
+      assert.equal(isNavigating.value, true);
+
+      gate.release();
+      await navigation;
+      await settled(outlet);
+
+      assert.equal(outlet.querySelector('.view')?.textContent, 'late');
+      assert.equal(currentPath.value, '/users/7');
+    });
+
+    it('rolls back when a resolver rejects', async () => {
+      const outlet = await startAt(
+        [
+          { path: '/', component: 'test-home-view' },
+          {
+            path: '/users/:id',
+            component: 'test-record-view',
+            resolve: { record: () => Promise.reject(new Error('user 7 is gone')) },
+          },
+        ],
+        '/',
+      );
+
+      await navigate('/users/7');
+
+      assert.includes(present(navigationError.value).message, 'user 7 is gone');
+      assert.equal(outlet.firstElementChild?.localName, 'test-home-view');
+      assert.equal(currentPath.value, '/');
+      assert.equal(location.pathname, '/');
+    });
+
+    it('rejects the entry navigation when its data fails', async () => {
+      const host = mount('<div><main></main></div>');
+      history.replaceState(null, '', '/users/7');
+
+      await assert.rejects(
+        () =>
+          attachRouter(host, [
+            {
+              path: '/users/:id',
+              component: 'test-record-view',
+              resolve: { record: () => Promise.reject(new Error('no user')) },
+            },
+          ]),
+        'no user',
+      );
+    });
+
+    it('aborts sibling resolvers as soon as one rejects', async () => {
+      const outlet = await startAt(
+        [
+          { path: '/', component: 'test-home-view' },
+          {
+            path: '/orders/:id',
+            component: 'test-record-layout',
+            resolve: {
+              // Settles only when aborted, so the navigation hangs unless the failing
+              // child aborts it.
+              record: ({ signal }) =>
+                new Promise((_resolve, reject) => {
+                  signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+                }),
+            },
+            children: [
+              {
+                path: '',
+                component: 'test-record-view',
+                resolve: { record: () => Promise.reject(new Error('lines are gone')) },
+              },
+            ],
+          },
+        ],
+        '/',
+      );
+
+      await navigate('/orders/1');
+
+      assert.includes(present(navigationError.value).message, 'lines are gone');
+      assert.equal(outlet.firstElementChild?.localName, 'test-home-view');
+    });
+
+    it('runs guards before resolvers', async () => {
+      let resolved = 0;
+      const outlet = await startAt(
+        [
+          { path: '/', component: 'test-home-view' },
+          {
+            path: '/secret',
+            component: 'test-record-view',
+            canActivate: () => '/',
+            resolve: {
+              record: () => {
+                resolved += 1;
+                return 'secret';
+              },
+            },
+          },
+        ],
+        '/',
+      );
+
+      await navigate('/secret');
+
+      assert.equal(resolved, 0, 'a refused level fetches nothing');
+      assert.equal(outlet.firstElementChild?.localName, 'test-home-view');
+    });
+
+    it('aborts the resolvers of a superseded navigation', async () => {
+      /** @type {AbortSignal[]} */
+      const seen = [];
+      const outlet = await startAt(
+        [
+          { path: '/', component: 'test-home-view' },
+          {
+            path: '/slow',
+            component: 'test-record-view',
+            resolve: {
+              record: ({ signal }) => {
+                seen.push(signal);
+                return new Promise(() => undefined);
+              },
+            },
+          },
+        ],
+        '/',
+      );
+
+      void navigate('/slow');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await navigate('/');
+
+      assert.equal(present(seen[0]).aborted, true);
+      assert.equal(outlet.firstElementChild?.localName, 'test-home-view');
+    });
+
+    it('keeps a layout\'s data while its children change, and resolves it again with its params', async () => {
+      /** @type {string[]} */
+      const asked = [];
+      const outlet = await startAt(
+        [
+          {
+            path: '/orders/:id',
+            component: 'test-record-layout',
+            resolve: {
+              record: ({ params }) => {
+                asked.push(JSON.stringify(params));
+                return `order ${params.id ?? '?'}`;
+              },
+            },
+            children: [
+              { path: '', component: 'test-child-a-view' },
+              {
+                path: 'lines/:line',
+                component: 'test-record-view',
+                resolve: { record: ({ params }) => `${params.id ?? '?'}.${params.line ?? '?'}` },
+              },
+            ],
+          },
+        ],
+        '/orders/1',
+      );
+      const layout = present(outlet.firstElementChild);
+
+      await navigate('/orders/1/lines/3');
+      await settled(outlet);
+      assert.equal(asked.join(' '), '{"id":"1"}', 'a child\'s params do not reach the layout');
+      assert.equal(outlet.querySelector('x-route-outlet .view')?.textContent, '1.3');
+
+      renders.length = 0;
+      await navigate('/orders/2/lines/3');
+      await settled(outlet);
+
+      assert.equal(asked.join(' '), '{"id":"1"} {"id":"2"}');
+      assert.equal(outlet.firstElementChild, layout, 'the layout is retained');
+      assert.equal(layout.querySelector('.layout')?.textContent, 'order 2');
+      assert.equal(
+        renders.filter((entry) => entry.startsWith('2:order 1')).length,
+        0,
+        'the retained layout never renders new params with old data',
+      );
+    });
+
+    it('refuses resolve on a route with nowhere to put it', async () => {
+      const host = mount('<div><main></main></div>');
+      history.replaceState(null, '', '/');
+
+      await assert.rejects(
+        () =>
+          attachRouter(host, [
+            {
+              path: '/section',
+              resolve: { record: () => 'x' },
+              children: [{ path: '', component: 'test-home-view' }],
+            },
+          ]),
+        'has `resolve` and no component',
+      );
+      await assert.rejects(
+        () => attachRouter(host, [{ path: '/', redirect: '/x', resolve: { record: () => 'x' } }]),
+        'has both `resolve` and `redirect`',
       );
     });
   });
