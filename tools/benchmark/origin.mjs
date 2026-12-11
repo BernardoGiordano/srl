@@ -34,7 +34,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
-import { fallbackDocument, publicUrl } from '../../cli/delivery/artifact-report.mjs';
+import { documentFiles } from '../../cli/delivery/artifact-report.mjs';
 import { readText } from '../../cli/layout.mjs';
 import { send, serveOrigin } from '../../cli/origin/index.mjs';
 import { MOUNTS, PROBE_CSP, contentType, extractImportMap } from '../../cli/package/interface.mjs';
@@ -100,13 +100,12 @@ export async function startOrigin(app, options = {}) {
   );
   // Every document an artifact names carries its CSP, and the fallback answers every
   // navigation no file names. Source delivery has the one index.html.
-  const documents = new Set(
-    (artifact?.documents ?? []).map((document) => join(root, publicUrl(document.path))),
-  );
-  const entryDocument =
+  const served =
     artifact === undefined
-      ? join(root, 'index.html')
-      : join(root, publicUrl(fallbackDocument(artifact).path));
+      ? { files: [], fallback: join(root, 'index.html') }
+      : documentFiles(root, artifact);
+  const documents = new Set(served.files);
+  const entryDocument = served.fallback;
 
   /** Encoded representations, keyed by file. */
   /** @type {Map<string, Buffer>} */

@@ -7,7 +7,19 @@ import { INVENTORY_SERVICE } from './services/inventory-service.js';
 import { LoginPage } from './pages/login-page.js';
 import { NotFoundPage } from './pages/not-found-page.js';
 
-/** @import { RouteDef } from '@core/navigation/types.js' */
+/** @import { RouteDef, RouteResolver } from '@core/navigation/types.js' */
+
+/**
+ * The rows the warehouses page renders. The resolver reads nothing but its context,
+ * so a test, a prerenderer or a server can run it without mounting the page.
+ * ADR-0145.
+ *
+ * @type {RouteResolver}
+ */
+export const warehouseRows = ({ signal }) =>
+  inject(INVENTORY_SERVICE)
+    .warehouses(signal)
+    .then((result) => result.rows);
 
 /**
  * The route table. Angular's `Routes`, with every kind of entry appearing once.
@@ -126,9 +138,7 @@ export function createRoutes() {
             {
               path: 'warehouses',
               load: () => import('./pages/inventory/warehouses-page.js').then((m) => m.WarehousesPage),
-              resolve: {
-                rows: ({ signal }) => inject(INVENTORY_SERVICE).warehouses(signal).then((result) => result.rows),
-              },
+              resolve: { rows: warehouseRows },
             },
           ],
         },

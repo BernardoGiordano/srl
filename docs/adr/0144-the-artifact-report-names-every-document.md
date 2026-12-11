@@ -18,6 +18,17 @@ alone.
 A prerendered page is a second document. A build that emits one needs every consumer
 to know it exists.
 
+Three alternatives lost.
+
+- **Find documents by globbing `public/**/*.html`.** Template files are HTML too,
+  and the glob would be one more place that works the fact out again (ADR-0088).
+- **A route-to-file map the host must be configured with.** Any static host already
+  serves `<route>/index.html`, so deriving the path keeps deployment
+  configuration-free.
+- **An import map and CSP per document.** One origin sends one policy per response,
+  and a prerender that changed the map would also change which pins the running
+  application trusts.
+
 ## Decision
 
 A shell report carries `documents`, a list of `{ path, route, fallback }`.
@@ -46,17 +57,6 @@ A shell report carries `documents`, a list of `{ path, route, fallback }`.
 - `artifact-report-fixture.mjs` holds one shell report and a variant with a second
   document. The report, `verify-http` and worker tests start from it or from the
   same shape.
-
-Three alternatives lost.
-
-- **Find documents by globbing `public/**/*.html`.** Template files are HTML too,
-  and the glob would be one more place that works the fact out again (ADR-0088).
-- **A route-to-file map the host must be configured with.** Any static host already
-  serves `<route>/index.html`, so deriving the path keeps deployment
-  configuration-free.
-- **An import map and CSP per document.** One origin sends one policy per response,
-  and a prerender that changed the map would also change which pins the running
-  application trusts.
 
 ## Consequences
 

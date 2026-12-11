@@ -32,6 +32,13 @@ const MOUNT_ATTR = 'data-mounts-view';
  */
 
 /**
+ * What a host's earlier render holds that outlives it. `authored` are the children
+ * of the host's own markers, and `mounted` what each mount point showed.
+ *
+ * @typedef {{ authored: Node[], mounted: Handover[] }} EarlierRender
+ */
+
+/**
  * Mounted nodes waiting for the host's first render to draw their mount point.
  *
  * @type {WeakMap<Element, Handover[]>}
@@ -96,11 +103,10 @@ export function captureContent(host) {
  * @returns {ContentBuckets}
  */
 function takeOver(host) {
-  /** @type {Node[]} */
-  const authored = [];
-  /** @type {Handover[]} */
-  const mounted = [];
-  readRender(host, host, [], authored, mounted);
+  /** @type {EarlierRender} */
+  const found = { authored: [], mounted: [] };
+  readRender(host, host, [], found);
+  const { authored, mounted } = found;
 
   const buckets = sortIntoBuckets(authored);
   for (const { nodes } of mounted) {
@@ -122,22 +128,21 @@ function takeOver(host) {
  * @param {Element} host
  * @param {Element} parent
  * @param {readonly number[]} path
- * @param {Node[]} authored
- * @param {Handover[]} mounted
+ * @param {EarlierRender} found
  */
-function readRender(host, parent, path, authored, mounted) {
+function readRender(host, parent, path, found) {
   for (const [index, child] of Array.from(parent.children).entries()) {
     const at = [...path, index];
 
     if (child.localName === MARKER_TAG && child.closest(`[${HOST_ATTR}]`) === host) {
-      authored.push(...child.childNodes);
+      found.authored.push(...child.childNodes);
       continue;
     }
     if (child.hasAttribute(MOUNT_ATTR)) {
-      mounted.push({ path: at, tag: child.localName, nodes: Array.from(child.childNodes) });
+      found.mounted.push({ path: at, tag: child.localName, nodes: Array.from(child.childNodes) });
       continue;
     }
-    readRender(host, child, at, authored, mounted);
+    readRender(host, child, at, found);
   }
 }
 
@@ -254,8 +259,9 @@ export function markMountPoint(container) {
  * Give each mount point of the first render what the same mount point held in the
  * earlier render. Runs once, after the first render.
  *
- * Nodes whose mount point the first render didn't draw, or already filled, are
- * dropped. The view that mount places is the current one.
+ * A mount point's nodes are dropped when the first render didn't draw it or already
+ * filled it. A filled mount point holds a view its mount just placed, and that view
+ * is newer than the earlier render.
  *
  * @param {Element} host
  */

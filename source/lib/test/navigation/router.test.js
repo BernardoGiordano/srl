@@ -184,16 +184,7 @@ class RecordView extends SignalElement {
   static properties = { record: {} };
 
   /** @type {string | undefined} */
-  #record;
-
-  set record(value) {
-    this.#record = value;
-    this.requestUpdate();
-  }
-
-  get record() {
-    return this.#record;
-  }
+  record = undefined;
 
   render() {
     renders.push(`${routeParams.value.id ?? '?'}:${this.record ?? 'none'}`);
@@ -1398,6 +1389,7 @@ describe('router attachment', () => {
     });
 
     it('commits only once every resolver settles', async () => {
+      const started = deferred();
       const gate = deferred();
       const outlet = await startAt(
         [
@@ -1407,6 +1399,7 @@ describe('router attachment', () => {
             component: 'test-record-view',
             resolve: {
               record: async () => {
+                started.release();
                 await gate.promise;
                 return 'late';
               },
@@ -1417,7 +1410,7 @@ describe('router attachment', () => {
       );
 
       const navigation = navigate('/users/7');
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await started.promise;
 
       assert.equal(outlet.firstElementChild?.localName, 'test-home-view', 'the old screen stays');
       assert.equal(currentPath.value, '/', 'nothing is published while data is in flight');
@@ -1531,6 +1524,7 @@ describe('router attachment', () => {
     it('aborts the resolvers of a superseded navigation', async () => {
       /** @type {AbortSignal[]} */
       const seen = [];
+      const started = deferred();
       const outlet = await startAt(
         [
           { path: '/', component: 'test-home-view' },
@@ -1540,6 +1534,7 @@ describe('router attachment', () => {
             resolve: {
               record: ({ signal }) => {
                 seen.push(signal);
+                started.release();
                 return new Promise(() => undefined);
               },
             },
@@ -1549,11 +1544,86 @@ describe('router attachment', () => {
       );
 
       void navigate('/slow');
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await started.promise;
       await navigate('/');
 
       assert.equal(present(seen[0]).aborted, true);
       assert.equal(outlet.firstElementChild?.localName, 'test-home-view');
+    });
+
+    it('lets a superseded entry navigation end quietly when its resolver honours the abort', async () => {
+      const started = deferred();
+      const host = mount('<div><main></main></div>');
+      history.replaceState(null, '', '/slow');
+
+      const attaching = attachRouter(host, [
+        { path: '/', component: 'test-home-view' },
+        {
+          path: '/slow',
+          component: 'test-record-view',
+          resolve: {
+            record: ({ signal }) => {
+              started.release();
+              return new Promise((_resolve, reject) => {
+                signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+              });
+            },
+          },
+        },
+      ]);
+
+      // What the back button does while the entry URL is still loading.
+      await started.promise;
+      history.replaceState(null, '', '/');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+
+      app = await attaching;
+      await navigationSettled();
+
+      assert.equal(present(app.outlet).firstElementChild?.localName, 'test-home-view');
+      assert.equal(currentPath.value, '/');
+      assert.equal(navigationError.value, null);
+    });
+
+    it('gives a retained layout its earlier data back when the navigation fails', async () => {
+      const outlet = await startAt(
+        [
+          {
+            path: '/orders/:id',
+            component: 'test-record-layout',
+            resolve: { record: ({ params }) => `order ${params.id ?? '?'}` },
+            children: [
+              { path: '', component: 'test-child-a-view' },
+              {
+                path: 'broken',
+                mount: () => {
+                  throw new Error('broken screen');
+                },
+              },
+            ],
+          },
+        ],
+        '/orders/1',
+      );
+      const layout = present(outlet.firstElementChild);
+
+      renders.length = 0;
+      await navigate('/orders/2/broken');
+      await settled(outlet);
+
+      assert.includes(present(navigationError.value).message, 'broken screen');
+      assert.equal(routeParams.value.id, '1');
+      assert.equal(layout.querySelector('.layout')?.textContent, 'order 1');
+      assert.equal(
+        renders.filter((entry) => entry === '1:order 2').length,
+        0,
+        'no render pairs the old params with the new data',
+      );
+
+      await navigate('/orders/2');
+      await settled(outlet);
+
+      assert.equal(layout.querySelector('.layout')?.textContent, 'order 2', 'the layout resolves 2 again');
     });
 
     it('keeps a layout\'s data while its children change, and resolves it again with its params', async () => {

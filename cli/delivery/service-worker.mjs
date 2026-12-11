@@ -108,8 +108,9 @@ const STARTUP = ['/app.manifest.json', '/build.json'];
 /**
  * Everything the worker precaches at install time, as absolute URLs.
  *
- * Four groups and no fifth. The documents, their stylesheet, the module closure every
- * document already names in a `modulepreload`, and the markup those modules define. That is exactly the set a cold start transfers before its first paint, so
+ * The precache holds four groups and nothing else: the documents, their stylesheet,
+ * the module closure every document names in a `modulepreload`, and the markup those
+ * modules define. A cold start transfers exactly that set before its first paint, so
  * an install adds no request a first load did not already make. It stores what the
  * browser fetched anyway under a name a second load can find offline.
  *

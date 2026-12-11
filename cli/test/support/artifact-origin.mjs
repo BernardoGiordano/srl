@@ -28,7 +28,7 @@ import { Launcher } from 'chrome-launcher';
 import { parse, serialize } from 'parse5';
 import puppeteer from 'puppeteer-core';
 
-import { fallbackDocument, publicUrl } from '../../delivery/artifact-report.mjs';
+import { documentFiles } from '../../delivery/artifact-report.mjs';
 import { send, serveOrigin } from '../../origin/index.mjs';
 import { MOUNTS, PROBE_CSP } from '../../package/interface.mjs';
 
@@ -165,14 +165,14 @@ function testModules(appDir, start) {
  * @param {{ appDir: string, artifactDir: string, entry: string, csp: string, documents: ReadonlyArray<ArtifactDocument>, unavailable: string | null, tampered: string | null, session?: { username?: string, password?: string }, mounts?: Array<{ base: string, dir: string }> }} options
  */
 export async function startArtifactOrigin(options) {
+  const { files, fallback } = documentFiles(options.artifactDir, options);
+
   /** @type {Map<string, Buffer>} The test body of each document, by file. */
   const documents = new Map();
-  for (const document of options.documents) {
-    const file = join(options.artifactDir, publicUrl(document.path));
+  for (const file of files) {
     const { html } = testEntryHtml(await readFile(file, 'utf8'), options.entry);
     documents.set(file, Buffer.from(html, 'utf8'));
   }
-  const fallback = join(options.artifactDir, publicUrl(fallbackDocument(options).path));
   const modules = testModules(options.appDir, testStart(options.entry, options.session));
 
   // Each Remote is published under its own base, so those mounts are declared before

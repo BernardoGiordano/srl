@@ -16,30 +16,6 @@ A retained layout had a second problem. Its params changed at publish, and its
 data arrived a round trip later, so it rendered once with the new id and the old
 record.
 
-## Decision
-
-A route declares `resolve`, a record of resolvers keyed by element property. The
-router runs them inside the staged navigation (ADR-0002).
-
-- Resolvers run after the guards, because a guard's verdict decides whether a
-  level is fetched at all.
-- Every entering level's module and every resolver on the chain start together.
-  Nothing is published until all of them settle.
-- A rejection aborts the sibling resolvers and fails the navigation before the
-  first DOM change. The URL and route signals roll back, and `navigationError`
-  reports the cause (ADR-0003).
-- An entering level's values become `MountRequest.props`, so they pass the same
-  property sink as `<x-outlet>` props and are set before the element connects.
-- A retained level resolves again only when the params its own path and its
-  ancestors' paths declare change. Its new values are assigned in the same turn
-  as `publish`, so it renders once with params and data that agree.
-- A resolver receives `route`, those params and a `signal`. The signal aborts
-  when a newer navigation starts, a sibling fails or the router stops.
-- `resolve` on a componentless route or a redirect throws when attaching.
-
-`params` are published before an entering element is created, as before. A
-remote's `useHost` reads the path between creation and insertion.
-
 Three alternatives lost.
 
 - **A `routeData` signal the page reads.** A page would have to know its own
@@ -52,6 +28,35 @@ Three alternatives lost.
   query and changes on every keystroke. Each change would become a navigation
   that blocks on the network. Data that follows the query stays in a
   `resource()` (ADR-0076).
+
+## Decision
+
+A route declares `resolve`, a record of resolvers keyed by element property. The
+router runs them inside the staged navigation (ADR-0002).
+
+- Resolvers run after the guards, because a guard's verdict decides whether a
+  level is fetched at all.
+- Every entering level's module and every resolver on the chain start together.
+  Nothing is published until all of them settle.
+- A rejection aborts the sibling resolvers and fails the navigation before the
+  first DOM change. The URL and route signals roll back, and `navigationError`
+  reports the cause (ADR-0003).
+- A superseded navigation ends quietly, even when its resolvers reject with the
+  abort its successor caused. A superseded entry navigation therefore leaves
+  `attachRouter` to resolve.
+- An entering level's values become `MountRequest.props`, so they pass the same
+  property sink as `<x-outlet>` props and are set before the element connects.
+- A retained level resolves again only when the params its own path and its
+  ancestors' paths declare change. Its new values are assigned in the same turn
+  as `publish`, so it renders once with params and data that agree. When the
+  navigation then fails and rolls back, such as on a throwing `mount`, the level
+  gets its earlier values back.
+- A resolver receives `route`, those params and a `signal`. The signal aborts
+  when a newer navigation starts, a sibling fails or the router stops.
+- `resolve` on a componentless route or a redirect throws when attaching.
+
+`params` are published before an entering element is created, because a remote's
+`useHost` reads the path between creation and insertion.
 
 ## Consequences
 
@@ -66,7 +71,7 @@ Three alternatives lost.
   `attachRouter`.
 - A page that must refresh after a write still needs a `resource()` or a new
   navigation.
-- Module loads now finish before any `mount` factory runs, so a failed import
-  never builds a sibling level.
+- Module loads finish before any `mount` factory runs, so a failed import never
+  builds a sibling level.
 - Pages that would need a loading state for a slow resolver, or a resolver that
   follows the query, would reopen this.

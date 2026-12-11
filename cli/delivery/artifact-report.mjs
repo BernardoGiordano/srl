@@ -46,7 +46,6 @@ const NAME = /^[a-z0-9][a-z0-9._-]*$/u;
 const COMMIT = /^[0-9a-f]{7,64}$/u;
 const DIGEST = /^[0-9a-f]{64}$/u;
 const INLINE_HASH = /^sha256-[A-Za-z0-9+/]+={0,2}$/u;
-const ROUTE_SEGMENT = /^[a-z0-9][a-z0-9._-]*$/u;
 
 /**
  * @typedef {'immutable' | 'revalidate' | 'metadata'} CacheClass
@@ -232,6 +231,21 @@ export function fallbackDocument(report) {
 }
 
 /**
+ * Where the report's documents sit under a served directory, for an origin that
+ * serves `public/` from `publicDir`.
+ *
+ * @param {string} publicDir
+ * @param {{ documents: ReadonlyArray<ArtifactDocument> }} report
+ * @returns {{ files: string[], fallback: string }} absolute paths, the fallback among them
+ */
+export function documentFiles(publicDir, report) {
+  return {
+    files: report.documents.map((document) => join(publicDir, publicUrl(document.path))),
+    fallback: join(publicDir, publicUrl(fallbackDocument(report).path)),
+  };
+}
+
+/**
  * The URL path a browser fetches an artifact file at, for a file under `public/`.
  *
  * @param {string} path an inventory path such as `public/index.html`
@@ -348,10 +362,11 @@ function admitDocuments(value, files, where) {
   for (const document of list(value, where, 'documents')) {
     const entry = record(document, where, 'document');
     const route = text(entry.route, where, 'document route');
+    // A route segment follows the same rule as a name.
     const segments = route.split('/').slice(1);
     if (
       !route.startsWith('/') ||
-      (route !== '/' && segments.some((segment) => !ROUTE_SEGMENT.test(segment))) ||
+      (route !== '/' && segments.some((segment) => !NAME.test(segment))) ||
       segments[0] === 'assets'
     ) {
       refuse(where, `document route ${route} is not a plain path outside /assets/.`);

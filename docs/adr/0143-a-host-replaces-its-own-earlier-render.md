@@ -21,6 +21,19 @@ module fetch and a guard.
 ADR-0141 already marks every host with `data-projects-content`, so a serialized
 page carries the mark on every host that had rendered.
 
+Three alternatives lost.
+
+- **Adopt the earlier render.** Lit can attach to server markup only through its
+  SSR hydration, which needs lit-ssr's part markers and a template the server
+  rendered the same way. The runtime compiler produces neither, and a mismatch
+  would bind parts to the wrong nodes without an error.
+- **A separate snapshot attribute written by the prerenderer.** It would repeat
+  what `data-projects-content` already says, and a clone of a rendered host
+  would still duplicate.
+- **The router claims the snapshot by selector.** That covers the root outlet
+  only. A layout's `<x-route-outlet>` would still empty when the layout's module
+  loads during `#prepare`, before the commit.
+
 ## Decision
 
 A host that carries `data-projects-content` before its first capture holds its own
@@ -41,21 +54,8 @@ A host holding handed-over nodes renders synchronously on connect, as a projecti
 host does (ADR-0019). The takeover and the hand-over then finish before anything
 can paint.
 
-The router needs no change. Its first commit calls `replaceChildren` on an outlet
-that still shows the prerendered chain, which is how it replaces any old screen.
-
-Three alternatives lost.
-
-- **Adopt the earlier render.** Lit can attach to server markup only through its
-  SSR hydration, which needs lit-ssr's part markers and a template the server
-  rendered the same way. The runtime compiler produces neither, and a mismatch
-  would bind parts to the wrong nodes without an error.
-- **A separate snapshot attribute written by the prerenderer.** It would repeat
-  what `data-projects-content` already says, and a clone of a rendered host
-  would still duplicate.
-- **The router claims the snapshot by selector.** That covers the root outlet
-  only. A layout's `<x-route-outlet>` would still empty when the layout's module
-  loads during `#prepare`, before the commit.
+The router treats a prerendered chain as any old screen. Its first commit calls
+`replaceChildren` on an outlet that still shows the chain.
 
 ## Consequences
 
@@ -72,6 +72,5 @@ Three alternatives lost.
   navigation leaves the old screen (ADR-0003).
 - Authored content for a marker the earlier render did not draw is not in the
   snapshot.
-- An application must not write `data-projects-content` or `data-mounts-view`. A
-  clone of a rendered host is a takeover too, which replaces the duplicated render
-  that used to appear.
+- An application must not write `data-projects-content` or `data-mounts-view`.
+- A clone of a rendered host is a takeover too, so the clone shows its render once.

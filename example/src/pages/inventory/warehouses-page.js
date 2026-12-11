@@ -20,16 +20,7 @@ export class WarehousesPage extends SignalElement {
   };
 
   /** @type {readonly Warehouse[]} */
-  #rows = [];
-
-  set rows(value) {
-    this.#rows = value;
-    this.requestUpdate();
-  }
-
-  get rows() {
-    return this.#rows;
-  }
+  rows = [];
 
   /** @param {Warehouse} warehouse */
   utilisation(warehouse) {

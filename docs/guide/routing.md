@@ -61,9 +61,9 @@ static properties = { rows: { attribute: false } };
   `navigationError` holds the cause.
 - A resolver receives `route`, the `params` its own level can see, and a
   `signal` that aborts when a newer navigation starts.
-- A retained layout resolves again only when its own params change. A query
-  change resolves nothing, so data that follows the query stays in a
-  `resource()`.
+- A retained layout resolves again only when its own params change. If the
+  navigation then fails, the layout gets its earlier data back. A query change
+  resolves nothing, so data that follows the query stays in a `resource()`.
 - `resolve` on a componentless route or a redirect fails when attaching.
 
 ## Child layout routes
