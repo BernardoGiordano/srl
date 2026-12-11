@@ -114,6 +114,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0141](0141-every-component-bounds-its-own-markers.md) | Every component bounds its own markers | accepted | `source/lib/core/elements/projection.js` |
 | [ADR-0142](0142-the-palette-writes-each-colour-once.md) | The palette writes each colour once | accepted | `source/components/theme-default.css`, `example/src/brand.css` |
 | [ADR-0143](0143-a-host-replaces-its-own-earlier-render.md) | A host replaces its own earlier render | accepted | `source/lib/core/elements/projection.js`, `source/lib/core/elements/signal-element.js`, `source/lib/core/elements/mount.js` |
+| [ADR-0144](0144-the-artifact-report-names-every-document.md) | The artifact report names every document | accepted | `cli/delivery/artifact-report.mjs`, `cli/delivery/build.mjs`, `cli/delivery/service-worker.mjs`, `cli/delivery/verify-http.mjs`, `cli/test/support/artifact-origin.mjs`, `tools/benchmark/origin.mjs` |
 
 <!-- /generated:adr-index -->
 

@@ -32,8 +32,10 @@ import { readProject } from '../project-model/index.mjs';
 import {
   PUBLIC,
   REPORT,
+  documentPath,
   entryChain,
   entryClosure,
+  fallbackDocument,
   freezeReport,
   isRemoteReport,
   parseReport,
@@ -66,6 +68,17 @@ const CACHE = {
 const HASHED_JAVASCRIPT = /-[A-Za-z0-9_-]{8}\.js$/u;
 
 /**
+ * The documents a shell build emits. Vite writes the one `index.html`, which is also
+ * the history fallback. Every consumer reads the report's list, so a step that adds
+ * a document adds it here and nowhere else. ADR-0144.
+ *
+ * @type {readonly ArtifactDocument[]}
+ */
+const SHELL_DOCUMENTS = Object.freeze([
+  Object.freeze({ path: documentPath('/'), route: '/', fallback: true }),
+]);
+
+/**
  * How a built application's templates reach the browser. All three emit one
  * immutable, hash-named file per template, and differ only in how the browser
  * learns which URLs it needs. That difference is the whole cost. A component names
@@ -89,7 +102,7 @@ const HASHED_JAVASCRIPT = /-[A-Za-z0-9_-]{8}\.js$/u;
 const TEMPLATE_DELIVERY = new Set(['split', 'split-lazy', 'bundle']);
 
 /** @import { AppManifest } from '@srljs/core/lib/core/remotes/types.js' */
-/** @import { ArtifactChunk, ArtifactFile, ArtifactTemplates, CacheClass, RemoteArtifactReport, RemoteTransport, ShellArtifactReport } from './artifact-report.mjs' */
+/** @import { ArtifactChunk, ArtifactDocument, ArtifactFile, ArtifactTemplates, CacheClass, RemoteArtifactReport, RemoteTransport, ShellArtifactReport } from './artifact-report.mjs' */
 /** @import { RemoteReleaseReport } from './remote-release.mjs' */
 
 /**
@@ -248,27 +261,35 @@ export async function buildArtifact({
       },
     );
     await emitReleaseIdentity(publicDir, normalizedRelease, app);
+    const documents = SHELL_DOCUMENTS;
     const { security, integrity } = await emitSecurity(
       app,
-      publicDir,
+      stage,
+      documents,
       chunks,
       shared,
       pins,
       composition.assets,
     );
-    // The graph exists now, so the document can name it. Last write to index.html
+    // The graph exists now, so each document can name it. Last write to a document
     // before it is inventoried, and after the import map, which a modulepreload has
     // to be preceded by. ADR-0080.
-    const htmlPath = join(publicDir, 'index.html');
-    await writeWithin(
-      publicDir,
-      'index.html',
-      withEntryHints(await readFile(htmlPath, 'utf8'), { entry, chunks, security }),
-    );
-    await verifyImportMap(app, publicDir, security.importMap.source);
+    for (const document of documents) {
+      await writeWithin(
+        stage,
+        document.path,
+        withEntryHints(await readFile(within(stage, document.path), 'utf8'), {
+          entry,
+          chunks,
+          security,
+        }),
+      );
+    }
+    await verifyImportMap(app, stage, documents, security.importMap.source);
     const stylesheet = await verifyBrowserRoot(
       app,
-      publicDir,
+      stage,
+      documents,
       templates.stylesheets(),
       css.collection,
     );
@@ -286,12 +307,20 @@ export async function buildArtifact({
             app: app.name,
             entry,
             chunks,
+            documents,
             templateGroups,
             stylesheet,
             pins: integrity,
           }),
     );
-    const files = verifyPayload(app, await inventory(stage), templateOutput, chunks, localeFiles);
+    const files = verifyPayload(
+      app,
+      await inventory(stage, documents),
+      templateOutput,
+      chunks,
+      localeFiles,
+      documents,
+    );
 
     const report = /** @type {ShellArtifactReport} */ ({
       version: 1,
@@ -305,6 +334,7 @@ export async function buildArtifact({
       entry,
       chunks,
       chain: entryChain(entry, chunks),
+      documents: [...documents],
       shared,
       remotes: composition.remotes,
       security,
@@ -358,13 +388,14 @@ export async function composeArtifact({ app, artifactRoot, outDir, force = false
       await copyWithin(stage, file.path, within(sourceRoot, file.path));
     }
     const publicDir = join(stage, PUBLIC);
-    const htmlPath = join(publicDir, 'index.html');
+    const { documents } = report;
+    const fallback = fallbackDocument(report);
     const manifestPath = join(publicDir, 'app.manifest.json');
     const [html, manifestSource] = await Promise.all([
-      readFile(htmlPath, 'utf8'),
+      readFile(within(stage, fallback.path), 'utf8'),
       readFile(manifestPath, 'utf8'),
     ]);
-    const currentMap = extractImportMap(html, `${app.name} artifact index.html`);
+    const currentMap = extractImportMap(html, `${app.name} artifact ${fallback.path}`);
     const currentManifest = admitManifest(JSON.parse(manifestSource), {
       url: `${app.name}/app.manifest.json`,
       base: 'https://artifact.invalid/',
@@ -403,24 +434,33 @@ export async function composeArtifact({ app, artifactRoot, outDir, force = false
     });
     const importMap = embedJson({ imports: currentMap.imports, integrity });
     const inlineHash = importMapHash(importMap);
-    await writeWithin(publicDir, 'index.html', replaceImportMap(app, html, importMap));
-    await verifyImportMap(app, publicDir, importMap);
+    // Every document carries the map, so every document gets the new one. A document
+    // left with the old map would fail the CSP the report now states. ADR-0144.
+    /** @type {string[]} */
+    const styleOrigins = [];
+    for (const document of documents) {
+      const source = await readFile(within(stage, document.path), 'utf8');
+      styleOrigins.push(...externalStyleOrigins(source));
+      await writeWithin(stage, document.path, replaceImportMap(app, source, importMap));
+    }
+    await verifyImportMap(app, stage, documents, importMap);
     await writeWithin(publicDir, 'app.manifest.json', `${JSON.stringify(nextManifest, null, 2)}\n`);
 
     const security = {
       importMap: { source: importMap, sha256: inlineHash },
       pins: Object.entries(integrity).map(([path, value]) => ({ path, integrity: value })),
-      csp: cspForImportMap(inlineHash, externalStyleOrigins(html)),
+      csp: cspForImportMap(inlineHash, styleOrigins),
     };
     // The stylesheet is the bytes the build already proved carry every Element's scoped
     // rules; recomposing Remotes rewrites the import map and the manifest, not the CSS.
-    await verifyBrowserRoot(app, publicDir, [], (await shellFacts(app)).collection);
+    await verifyBrowserRoot(app, stage, documents, [], (await shellFacts(app)).collection);
     const files = verifyPayload(
       app,
-      await inventory(stage),
+      await inventory(stage, documents),
       report.templates,
       report.chunks,
       nextAdmitted.i18n.bundleFiles ?? {},
+      documents,
     );
     const composed = {
       ...report,
@@ -548,7 +588,7 @@ export async function buildRemoteArtifact({
       )}\n`,
     );
 
-    const payload = await inventory(stage);
+    const payload = await inventory(stage, []);
     const remoteCss = await Promise.all(
       payload
         .filter((file) => file.path.endsWith('.css'))
@@ -719,7 +759,7 @@ function composeRemotes(app, source, reports) {
  * @param {ShellArtifactReport} report
  */
 async function verifyStoredArtifact(app, root, report) {
-  const actual = (await inventory(root)).filter((file) => file.path !== REPORT);
+  const actual = (await inventory(root, report.documents)).filter((file) => file.path !== REPORT);
   const expected = report.files;
   if (actual.length !== expected.length) {
     throw artifactError(app, 'compose', 'source artifact inventory differs from disk.');
@@ -1827,14 +1867,19 @@ async function emitReleaseIdentity(publicDir, release, app) {
  * Remote pins come last. Composition removes and appends them, so a recomposed shell
  * keeps the order of the one it came from, and a rollback restores the same bytes.
  *
+ * Every document gets the same map, because the CSP admits it by one hash.
+ * ADR-0144.
+ *
  * @param {BuildApplication} app
- * @param {string} publicDir
+ * @param {string} stage the artifact root
+ * @param {readonly ArtifactDocument[]} documents
  * @param {ReturnType<typeof chunkRelationships>} chunks
  * @param {Record<string, string>} shared the shared facade entries
  * @param {Readonly<Record<string, string>>} pins from `payloadPins`
  * @param {ReadonlyArray<{ url: string, integrity: string }>} remoteAssets
  */
-async function emitSecurity(app, publicDir, chunks, shared, pins, remoteAssets) {
+async function emitSecurity(app, stage, documents, chunks, shared, pins, remoteAssets) {
+  const publicDir = join(stage, PUBLIC);
   /** @type {Record<string, string>} */
   const integrity = {};
   for (const chunk of chunks) {
@@ -1855,17 +1900,25 @@ async function emitSecurity(app, publicDir, chunks, shared, pins, remoteAssets) 
   integrity[PROBE_URL] = PROBE_PIN;
   const imports = { ...shared, [PROBE_SPECIFIER]: PROBE_URL };
 
-  const htmlPath = join(publicDir, 'index.html');
-  const document = /** @type {HtmlNode} */ (
-    /** @type {unknown} */ (parse(await readFile(htmlPath, 'utf8')))
-  );
+  /** @type {Array<{ path: string, tree: HtmlNode }>} */
+  const trees = [];
+  for (const document of documents) {
+    trees.push({
+      path: document.path,
+      tree: /** @type {HtmlNode} */ (
+        /** @type {unknown} */ (parse(await readFile(within(stage, document.path), 'utf8')))
+      ),
+    });
+  }
   /** @type {HtmlNode[]} */
   const stylesheets = [];
-  visitHtml(document, (node) => {
-    if (node.tagName === 'link' && htmlAttribute(node, 'rel') === 'stylesheet') {
-      stylesheets.push(node);
-    }
-  });
+  for (const { tree } of trees) {
+    visitHtml(tree, (node) => {
+      if (node.tagName === 'link' && htmlAttribute(node, 'rel') === 'stylesheet') {
+        stylesheets.push(node);
+      }
+    });
+  }
   /** @type {string[]} */
   const styleOrigins = [];
   for (const link of stylesheets) {
@@ -1901,31 +1954,11 @@ async function emitSecurity(app, publicDir, chunks, shared, pins, remoteAssets) 
 
   const importMap = embedJson({ imports, integrity });
   const inlineHash = importMapHash(importMap);
-  /** @type {HtmlNode[]} */
-  const heads = [];
-  visitHtml(document, (node) => {
-    if (node.tagName === 'head') heads.push(node);
-  });
-  const head = heads[0];
-  if (heads.length !== 1 || head?.childNodes === undefined) {
-    throw artifactError(app, 'security', `production HTML has ${String(heads.length)} head elements.`);
+  for (const { path, tree } of trees) {
+    insertImportMap(app, path, tree, importMap);
+    await writeWithin(stage, path, serialize(/** @type {never} */ (tree)));
   }
-  const entryIndex = head.childNodes.findIndex(
-    (node) => node.tagName === 'script' && htmlAttribute(node, 'type') === 'module',
-  );
-  if (entryIndex === -1) {
-    throw artifactError(app, 'security', 'production HTML has no module entry for integrity map.');
-  }
-  const fragment = /** @type {HtmlNode} */ (
-    /** @type {unknown} */ (parseFragment(`<script type="importmap">${importMap}</script>`))
-  );
-  const script = fragment.childNodes?.[0];
-  if (script === undefined) {
-    throw artifactError(app, 'security', 'could not construct integrity import map.');
-  }
-  head.childNodes.splice(entryIndex, 0, script);
-  await writeWithin(publicDir, 'index.html', serialize(/** @type {never} */ (document)));
-  await verifyImportMap(app, publicDir, importMap);
+  await verifyImportMap(app, stage, documents, importMap);
 
   return {
     security: {
@@ -1935,6 +1968,40 @@ async function emitSecurity(app, publicDir, chunks, shared, pins, remoteAssets) 
     },
     integrity,
   };
+}
+
+/**
+ * Put the import map in one document's head, before its module entry.
+ *
+ * @param {BuildApplication} app
+ * @param {string} path the document's inventory path, for a refusal
+ * @param {HtmlNode} tree
+ * @param {string} importMap
+ */
+function insertImportMap(app, path, tree, importMap) {
+  /** @type {HtmlNode[]} */
+  const heads = [];
+  visitHtml(tree, (node) => {
+    if (node.tagName === 'head') heads.push(node);
+  });
+  const head = heads[0];
+  if (heads.length !== 1 || head?.childNodes === undefined) {
+    throw artifactError(app, 'security', `${path} has ${String(heads.length)} head elements.`);
+  }
+  const entryIndex = head.childNodes.findIndex(
+    (node) => node.tagName === 'script' && htmlAttribute(node, 'type') === 'module',
+  );
+  if (entryIndex === -1) {
+    throw artifactError(app, 'security', `${path} has no module entry for integrity map.`);
+  }
+  const fragment = /** @type {HtmlNode} */ (
+    /** @type {unknown} */ (parseFragment(`<script type="importmap">${importMap}</script>`))
+  );
+  const script = fragment.childNodes?.[0];
+  if (script === undefined) {
+    throw artifactError(app, 'security', 'could not construct integrity import map.');
+  }
+  head.childNodes.splice(entryIndex, 0, script);
 }
 
 /**
@@ -2025,28 +2092,31 @@ function replaceImportMap(app, source, importMap) {
 }
 
 /**
- * Re-read the written document and prove its import map is `source`, whole.
+ * Re-read every written document and prove its import map is `source`, whole.
  *
  * A value that ended the script element early would leave the parsed text shorter
  * than `source` and turn the rest into markup. `embedJson` makes that impossible, and
  * this proves it on the bytes that ship. ADR-0132.
  *
  * @param {BuildApplication} app
- * @param {string} publicDir
+ * @param {string} stage the artifact root
+ * @param {readonly ArtifactDocument[]} documents
  * @param {string} source
  */
-async function verifyImportMap(app, publicDir, source) {
-  const document = /** @type {HtmlNode} */ (
-    /** @type {unknown} */ (parse(await readFile(within(publicDir, 'index.html'), 'utf8')))
-  );
-  /** @type {HtmlNode[]} */
-  const maps = [];
-  visitHtml(document, (node) => {
-    if (node.tagName === 'script' && htmlAttribute(node, 'type') === 'importmap') maps.push(node);
-  });
-  const text = maps[0]?.childNodes?.[0];
-  if (maps.length !== 1 || maps[0]?.childNodes?.length !== 1 || text?.value !== source) {
-    throw artifactError(app, 'security', 'index.html does not carry the import map it was written with.');
+async function verifyImportMap(app, stage, documents, source) {
+  for (const { path } of documents) {
+    const document = /** @type {HtmlNode} */ (
+      /** @type {unknown} */ (parse(await readFile(within(stage, path), 'utf8')))
+    );
+    /** @type {HtmlNode[]} */
+    const maps = [];
+    visitHtml(document, (node) => {
+      if (node.tagName === 'script' && htmlAttribute(node, 'type') === 'importmap') maps.push(node);
+    });
+    const text = maps[0]?.childNodes?.[0];
+    if (maps.length !== 1 || maps[0]?.childNodes?.length !== 1 || text?.value !== source) {
+      throw artifactError(app, 'security', `${path} does not carry the import map it was written with.`);
+    }
   }
 }
 
@@ -2059,32 +2129,43 @@ async function verifyImportMap(app, publicDir, source) {
  * there is exactly one, that it is hash-named and that the document loads it, which
  * is everything a precache entry needs to be true. ADR-0088.
  *
+ * Every document passes the same checks. Only the fallback must hold an empty root,
+ * because a prerendered document holds its route's render there.
+ *
  * @param {BuildApplication} app
- * @param {string} publicDir
+ * @param {string} stage the artifact root
+ * @param {readonly ArtifactDocument[]} documents
  * @param {readonly string[]} styled the Elements whose scoped rules the graph imported
  * @param {boolean} collection the application links the collection's stylesheet, so
  *   its tokens must be in the compiled one. ADR-0138.
  * @returns {Promise<string | null>} the stylesheet's URL, or null for a document with none
  */
-async function verifyBrowserRoot(app, publicDir, styled, collection) {
-  const html = await readFile(join(publicDir, 'index.html'), 'utf8');
-  const forbidden = [
-    'tailwind-browser',
-    'text/tailwindcss',
-    'data-artifact=',
-    '/src/',
-    '/lib/',
-    '/components/style.css',
-    '/components/theme-default.css',
-  ].filter((marker) => html.includes(marker));
-  if (forbidden.length > 0) {
-    throw artifactError(app, 'verify', `production HTML retains ${forbidden.join(', ')}.`);
-  }
-  if (!html.includes('<app-root></app-root>') || !html.includes('<noscript')) {
-    throw artifactError(app, 'verify', 'production HTML lost root or noscript markup.');
-  }
-  if ((html.match(/type="importmap"/gu) ?? []).length !== 1) {
-    throw artifactError(app, 'verify', 'production HTML must contain one integrity import map.');
+async function verifyBrowserRoot(app, stage, documents, styled, collection) {
+  const publicDir = join(stage, PUBLIC);
+  /** @type {Array<{ path: string, html: string }>} */
+  const sources = [];
+  for (const document of documents) {
+    const html = await readFile(within(stage, document.path), 'utf8');
+    sources.push({ path: document.path, html });
+    const forbidden = [
+      'tailwind-browser',
+      'text/tailwindcss',
+      'data-artifact=',
+      '/src/',
+      '/lib/',
+      '/components/style.css',
+      '/components/theme-default.css',
+    ].filter((marker) => html.includes(marker));
+    if (forbidden.length > 0) {
+      throw artifactError(app, 'verify', `${document.path} retains ${forbidden.join(', ')}.`);
+    }
+    const root = document.fallback ? '<app-root></app-root>' : '<app-root';
+    if (!html.includes(root) || !html.includes('<noscript')) {
+      throw artifactError(app, 'verify', `${document.path} lost root or noscript markup.`);
+    }
+    if ((html.match(/type="importmap"/gu) ?? []).length !== 1) {
+      throw artifactError(app, 'verify', `${document.path} must contain one integrity import map.`);
+    }
   }
 
   const cssPaths = (await walk(publicDir, /\.css$/u)).sort();
@@ -2097,8 +2178,10 @@ async function verifyBrowserRoot(app, publicDir, styled, collection) {
   if (!/^assets\/[a-z0-9_-]+-[A-Za-z0-9_-]{8}\.css$/u.test(relativeCss)) {
     throw artifactError(app, 'verify', `production stylesheet is not hash-named: ${relativeCss}`);
   }
-  if (!html.includes(`/${relativeCss}`) && !html.includes(`./${relativeCss}`)) {
-    throw artifactError(app, 'verify', `production HTML does not load ${relativeCss}.`);
+  for (const { path, html } of sources) {
+    if (!html.includes(`/${relativeCss}`) && !html.includes(`./${relativeCss}`)) {
+      throw artifactError(app, 'verify', `${path} does not load ${relativeCss}.`);
+    }
   }
   const css = await readFile(cssPath, 'utf8');
   if ((collection && !css.includes('--ui-color-canvas')) || css.includes('@source') || css.includes('@import')) {
@@ -2660,14 +2743,16 @@ function portableModule(app, module) {
 
 /**
  * @param {string} directory
+ * @param {readonly ArtifactDocument[]} documents
  */
-async function inventory(directory) {
+async function inventory(directory, documents) {
+  const documentPaths = new Set(documents.map((document) => document.path));
   return Promise.all(
     (await listFiles(directory)).map(async (path) => {
       const bytes = await readFile(within(directory, path));
       return {
         path,
-        cache: cacheClass(path),
+        cache: cacheClass(path, documentPaths),
         bytes: bytes.byteLength,
         gzip: gzipSync(bytes, { level: 9 }).byteLength,
         brotli: brotliCompressSync(bytes).byteLength,
@@ -2680,9 +2765,10 @@ async function inventory(directory) {
 /**
  * How long one emitted file may be cached, decided by where it sits and how it is
  * named. Two rules and an allowlist cover it. Anything hash-named under `assets/` is
- * immutable because its URL changes with its bytes. The document, the two small JSON
- * files startup reads and the service worker are revalidated because their URLs
- * never change. Everything else is `unknown`, which `verifyPayload` refuses.
+ * immutable because its URL changes with its bytes. The report's documents, the two
+ * small JSON files startup reads and the service worker are revalidated because
+ * their URLs never change. Everything else is `unknown`, which `verifyPayload`
+ * refuses.
  *
  * `sw.js` is in the second group for the reason it cannot be in the first. A
  * registration names one URL for the lifetime of an origin, so the worker is the one
@@ -2694,15 +2780,16 @@ async function inventory(directory) {
  * artifact keeps the URL its descriptor declares.
  *
  * @param {string} path
+ * @param {ReadonlySet<string>} documents the inventory paths of the report's documents
  * @returns {CacheClass | 'unknown'}
  */
-function cacheClass(path) {
+function cacheClass(path, documents) {
   if (path === 'THIRD_PARTY_LICENSES.md') return 'metadata';
   if (/^public\/assets\/(?:[^/]+\/)*[^/]+-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$/u.test(path)) {
     return 'immutable';
   }
   if (
-    path === 'public/index.html' ||
+    documents.has(path) ||
     path === 'public/app.manifest.json' ||
     path === 'public/build.json' ||
     path === `public/${WORKER}` ||
@@ -2719,9 +2806,10 @@ function cacheClass(path) {
  * @param {ArtifactTemplates} templates
  * @param {ArtifactChunk[]} chunks
  * @param {Record<string, string>} localeFiles what the manifest says answers each bundle URL
+ * @param {readonly ArtifactDocument[]} documents
  * @returns {ArtifactFile[]} the same inventory, every cache class now admitted
  */
-function verifyPayload(app, files, templates, chunks, localeFiles) {
+function verifyPayload(app, files, templates, chunks, localeFiles, documents) {
   // Every `.js` in the artifact is a chunk the engine emitted and the report
   // describes, with one exception this build writes itself. The service worker is a
   // classic script at a fixed URL, in no import map and in no module graph, so the
@@ -2820,7 +2908,7 @@ function verifyPayload(app, files, templates, chunks, localeFiles) {
   }
   const required = [
     'THIRD_PARTY_LICENSES.md',
-    `${PUBLIC}/index.html`,
+    ...documents.map((document) => document.path),
     `${PUBLIC}/app.manifest.json`,
     `${PUBLIC}/build.json`,
     `${PUBLIC}/${WORKER}`,

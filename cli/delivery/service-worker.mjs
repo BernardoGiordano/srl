@@ -20,7 +20,7 @@
  * ADR-0026). A Remote publishes under `/remotes/<name>/<version>/` on its own cadence,
  * and a shell that cached it would hold a copy of a release it does not own past the
  * moment its deployer replaced it. The fetch handler therefore answers for exactly two
- * shapes, the shell's own hash-named `/assets/` and the four fixed URLs the shell
+ * shapes, the shell's own hash-named `/assets/` and the fixed URLs the shell
  * revalidates, and returns without responding to everything else. API calls, the event
  * stream and every Remote stay on the network.
  *
@@ -48,9 +48,9 @@
 
 import { createHash } from 'node:crypto';
 
-import { entryClosure } from './artifact-report.mjs';
+import { entryClosure, fallbackDocument, publicUrl } from './artifact-report.mjs';
 
-/** @import { ShellArtifactReport } from './artifact-report.mjs' */
+/** @import { ArtifactDocument, ShellArtifactReport } from './artifact-report.mjs' */
 
 /**
  * Where the worker is emitted, and the URL it must be registered from. Not
@@ -61,24 +61,16 @@ import { entryClosure } from './artifact-report.mjs';
 export const WORKER = 'sw.js';
 
 /**
- * The entry document, which is also the offline shell. Precached so a navigation
- * that finds no network still gets the application rather than the browser's error
- * page; served network-first whenever there is one, so the copy in the cache is only
- * ever the fallback.
- */
-const DOCUMENT = '/index.html';
-
-/**
- * The fixed-URL files startup reads, in the order it reads them. Each is
- * `revalidate` in `cacheClass()`, which is the same statement in HTTP terms. Its URL
- * never changes, so a cached copy has to be checked before it is believed.
+ * The fixed-URL files startup reads besides its document, in the order it reads them.
+ * Each is `revalidate` in `cacheClass()`, which is the same statement in HTTP terms.
+ * Its URL never changes, so a cached copy has to be checked before it is believed.
  *
  * `build.json` is here rather than excluded, and the distinction matters. Network
  * first means a running tab still learns about a new release from the network through
  * `@core/application/release.js`, while an offline tab reads the release it started
  * with instead of failing.
  */
-const REVALIDATE = [DOCUMENT, '/app.manifest.json', '/build.json'];
+const STARTUP = ['/app.manifest.json', '/build.json'];
 
 /**
  * The facts a worker is derived from. A whole `ShellArtifactReport` satisfies the
@@ -95,7 +87,11 @@ const REVALIDATE = [DOCUMENT, '/app.manifest.json', '/build.json'];
  * Without it the offline shell renders unstyled until a later visit happens to put the
  * file in the cache.
  *
+ * `documents` are the report's. Each is precached and revalidated, and an offline
+ * navigation gets the document for its route, or the fallback. ADR-0144.
+ *
  * @typedef {Pick<ShellArtifactReport, 'app' | 'entry' | 'chunks'> & {
+ *   documents: ReadonlyArray<ArtifactDocument>,
  *   templateGroups: Readonly<Record<string, readonly string[]>> | null,
  *   stylesheet: string | null,
  * }} PrecacheFacts
@@ -112,9 +108,8 @@ const REVALIDATE = [DOCUMENT, '/app.manifest.json', '/build.json'];
 /**
  * Everything the worker precaches at install time, as absolute URLs.
  *
- * Four groups and no fifth. The document, its stylesheet, the module closure the
- * entry document already names in a `modulepreload`, and the markup those modules
- * define. That is exactly the set a cold start transfers before its first paint, so
+ * Four groups and no fifth. The documents, their stylesheet, the module closure every
+ * document already names in a `modulepreload`, and the markup those modules define. That is exactly the set a cold start transfers before its first paint, so
  * an install adds no request a first load did not already make. It stores what the
  * browser fetched anyway under a name a second load can find offline.
  *
@@ -139,11 +134,29 @@ export function precacheList(facts) {
   }
   const templates = facts.templateGroups?.entry ?? [];
   const styles = facts.stylesheet === null ? [] : [facts.stylesheet];
-  return [DOCUMENT, ...styles, ...closure.map((path) => `/${path}`), ...templates];
+  return [
+    ...documentUrls(facts),
+    ...styles,
+    ...closure.map((path) => `/${path}`),
+    ...templates,
+  ];
 }
 
 /**
- * Each precached URL with the digest its install fetch must match, or null for the
+ * The URL each document is fetched at, the fallback first.
+ *
+ * @param {Pick<PrecacheFacts, 'documents'>} facts
+ * @returns {string[]}
+ */
+function documentUrls(facts) {
+  const fallback = fallbackDocument(facts);
+  return [fallback, ...facts.documents.filter((document) => document !== fallback)].map(
+    (document) => publicUrl(document.path),
+  );
+}
+
+/**
+ * Each precached URL with the digest its install fetch must match, or null for a
  * document, which is revalidated and carries no pin.
  *
  * A precached file without a pin is refused here, at build time. The worker would
@@ -153,8 +166,9 @@ export function precacheList(facts) {
  * @returns {Array<[string, string | null]>}
  */
 function precacheEntries(facts) {
+  const documents = new Set(documentUrls(facts));
   return precacheList(facts).map((url) => {
-    if (url === DOCUMENT) return [url, null];
+    if (documents.has(url)) return [url, null];
     const pin = facts.pins[url];
     if (pin === undefined) {
       throw new Error(
@@ -178,6 +192,11 @@ function precacheEntries(facts) {
  */
 export function serviceWorkerSource(facts) {
   const precache = precacheEntries(facts);
+  const fallback = publicUrl(fallbackDocument(facts).path);
+  const routes = Object.fromEntries(
+    facts.documents.map((document) => [document.route, publicUrl(document.path)]),
+  );
+  const revalidate = [...documentUrls(facts), ...STARTUP];
   // The cache turns over exactly when the bytes in it do. Naming it after the
   // release would turn it over on every deploy including the ones that changed
   // nothing a visitor downloads, and a build of an uncommitted tree has no release
@@ -197,14 +216,15 @@ export function serviceWorkerSource(facts) {
 
 const CACHE = ${JSON.stringify(`srl:${facts.app}:${version}`)};
 const OWNED = ${JSON.stringify(`srl:${facts.app}:`)};
-const DOCUMENT = ${JSON.stringify(DOCUMENT)};
+const FALLBACK = ${JSON.stringify(fallback)};
+const ROUTES = new Map(Object.entries(${JSON.stringify(routes, null, 2)}));
 const PRECACHE = ${JSON.stringify(precache, null, 2)};
-const REVALIDATE = new Set(${JSON.stringify(REVALIDATE)});
+const REVALIDATE = new Set(${JSON.stringify(revalidate)});
 const IMMUTABLE = /^\\/assets\\//;
 const LOCALE = /^\\/i18n\\/[a-z0-9-]+\\.json$/;
 
 // Every file is fetched against the digest the page pins for it, and nothing is
-// stored until all of them arrived intact. The document has no pin, because it is
+// stored until all of them arrived intact. A document has no pin, because it is
 // revalidated on every load.
 async function precache() {
   const responses = await Promise.all(
@@ -274,11 +294,19 @@ async function networkFirst(request) {
   }
 }
 
+// The document a route was built with, or the fallback, which boots the application
+// and lets the router resolve the path itself.
+function documentFor(pathname) {
+  const route = pathname.length > 1 ? pathname.replace(/\\/$/, '') : pathname;
+  return ROUTES.get(route) ?? FALLBACK;
+}
+
 async function shell(request) {
   try {
     return await fetch(request);
   } catch (cause) {
-    const cached = await caches.open(CACHE).then((cache) => cache.match(DOCUMENT));
+    const document = documentFor(new URL(request.url).pathname);
+    const cached = await caches.open(CACHE).then((cache) => cache.match(document));
     if (cached !== undefined) return cached;
     throw cause;
   }
@@ -291,9 +319,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // A navigation is answered by the shell whatever path it names, because the router
-  // owns every path on this origin. An offline deep link is the application booting
-  // and resolving that URL itself.
+  // A navigation goes to the network first. Offline it gets the document built for
+  // its route, or the fallback, because the router owns every path on this origin.
   if (request.mode === 'navigate') {
     event.respondWith(shell(request));
     return;

@@ -34,6 +34,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
+import { fallbackDocument, publicUrl } from '../../cli/delivery/artifact-report.mjs';
 import { readText } from '../../cli/layout.mjs';
 import { send, serveOrigin } from '../../cli/origin/index.mjs';
 import { MOUNTS, PROBE_CSP, contentType, extractImportMap } from '../../cli/package/interface.mjs';
@@ -84,7 +85,7 @@ function contentSecurityPolicy(importMap) {
 
 /**
  * @param {{ name: string, dir: string }} app
- * @param {{ artifact?: { publicDir: string, csp: string, cache: { immutable: string, revalidate: string }, assets?: readonly string[] } }} [options]
+ * @param {{ artifact?: { publicDir: string, csp: string, documents: ReadonlyArray<import('../../cli/delivery/artifact-report.mjs').ArtifactDocument>, cache: { immutable: string, revalidate: string }, assets?: readonly string[] } }} [options]
  * @returns {Promise<import('./types.js').BenchmarkOrigin>}
  */
 export async function startOrigin(app, options = {}) {
@@ -97,7 +98,15 @@ export async function startOrigin(app, options = {}) {
   const mounts = /** @type {Array<[string, string]>} */ (
     [...MOUNTS, ['/__benchmark/', BROWSER_DIR], ['/', root]]
   );
-  const entryDocument = join(root, 'index.html');
+  // Every document an artifact names carries its CSP, and the fallback answers every
+  // navigation no file names. Source delivery has the one index.html.
+  const documents = new Set(
+    (artifact?.documents ?? []).map((document) => join(root, publicUrl(document.path))),
+  );
+  const entryDocument =
+    artifact === undefined
+      ? join(root, 'index.html')
+      : join(root, publicUrl(fallbackDocument(artifact).path));
 
   /** Encoded representations, keyed by file. */
   /** @type {Map<string, Buffer>} */
@@ -119,7 +128,7 @@ export async function startOrigin(app, options = {}) {
             : pathname.startsWith('/assets/')
               ? artifact.cache.immutable
               : artifact.cache.revalidate,
-        ...(artifact !== undefined && file === entryDocument
+        ...(artifact !== undefined && documents.has(file)
           ? { 'Content-Security-Policy': artifact.csp }
           : {}),
       }),

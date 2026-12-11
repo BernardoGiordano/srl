@@ -28,8 +28,11 @@ import { Launcher } from 'chrome-launcher';
 import { parse, serialize } from 'parse5';
 import puppeteer from 'puppeteer-core';
 
+import { fallbackDocument, publicUrl } from '../../delivery/artifact-report.mjs';
 import { send, serveOrigin } from '../../origin/index.mjs';
 import { MOUNTS, PROBE_CSP } from '../../package/interface.mjs';
+
+/** @import { ArtifactDocument } from '../../delivery/artifact-report.mjs' */
 
 /** @param {string} path */
 function artifactCache(path) {
@@ -156,12 +159,20 @@ function testModules(appDir, start) {
 }
 
 /**
- * @param {{ appDir: string, artifactDir: string, entry: string, csp: string, unavailable: string | null, tampered: string | null, session?: { username?: string, password?: string }, mounts?: Array<{ base: string, dir: string }> }} options
+ * Every document in `documents` is served with `csp` and with its entry swapped for
+ * the test starter. The fallback answers every navigation no file names.
+ *
+ * @param {{ appDir: string, artifactDir: string, entry: string, csp: string, documents: ReadonlyArray<ArtifactDocument>, unavailable: string | null, tampered: string | null, session?: { username?: string, password?: string }, mounts?: Array<{ base: string, dir: string }> }} options
  */
 export async function startArtifactOrigin(options) {
-  const entryDocument = join(options.artifactDir, 'index.html');
-  const { html } = testEntryHtml(await readFile(entryDocument, 'utf8'), options.entry);
-  const entryBody = Buffer.from(html, 'utf8');
+  /** @type {Map<string, Buffer>} The test body of each document, by file. */
+  const documents = new Map();
+  for (const document of options.documents) {
+    const file = join(options.artifactDir, publicUrl(document.path));
+    const { html } = testEntryHtml(await readFile(file, 'utf8'), options.entry);
+    documents.set(file, Buffer.from(html, 'utf8'));
+  }
+  const fallback = join(options.artifactDir, publicUrl(fallbackDocument(options).path));
   const modules = testModules(options.appDir, testStart(options.entry, options.session));
 
   // Each Remote is published under its own base, so those mounts are declared before
@@ -173,15 +184,17 @@ export async function startArtifactOrigin(options) {
 
   return serveOrigin({
     mounts,
-    fallback: entryDocument,
+    fallback,
 
-    headers: (pathname, file) => ({
-      'Cache-Control': file === entryDocument ? 'private, no-cache' : artifactCache(pathname),
-      ...(file === entryDocument ? { 'Content-Security-Policy': options.csp } : {}),
-    }),
+    /** @returns {Record<string, string>} */
+    headers: (pathname, file) =>
+      documents.has(file)
+        ? { 'Cache-Control': 'private, no-cache', 'Content-Security-Policy': options.csp }
+        : { 'Cache-Control': artifactCache(pathname) },
 
     transform: async (file, { pathname }) => {
-      if (file === entryDocument) return { body: entryBody };
+      const body = documents.get(file);
+      if (body !== undefined) return { body };
       // One byte more than the integrity pin covers, so the browser's own
       // subresource check is what fails rather than an assertion here.
       if (pathname === options.tampered) {

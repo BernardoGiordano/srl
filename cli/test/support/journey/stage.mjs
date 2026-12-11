@@ -71,6 +71,7 @@ export async function stageArtifact(name) {
     appDir: app.dir,
     artifactDir: join(String(built.root), String(built.public)),
     entry: String(built.entry),
+    documents: built.documents,
     csp: security.csp,
     unavailable: null,
     tampered: null,

@@ -70,6 +70,7 @@ function facts() {
       chunk('assets/signal-EEEEEEEE.js'),
       chunk('assets/orders-FFFFFFFF.js', { dynamicEntry: true }),
     ],
+    documents: [{ path: 'public/index.html', route: '/', fallback: true }],
     templateGroups: {
       entry: ['/assets/templates/app-root-0123456789abcdef.html'],
       'chunk:assets/orders-FFFFFFFF.js': ['/assets/templates/orders-fedcba9876543210.html'],
@@ -267,6 +268,52 @@ void test('the install fetches every precached file against its pin', async () =
   assert.deepEqual([...worker.stored()].sort(), [...precacheList(facts())].sort());
 });
 
+/** Facts with a second document, prerendered for `/login`. */
+function prerendered() {
+  return {
+    ...facts(),
+    documents: [
+      { path: 'public/login/index.html', route: '/login', fallback: false },
+      { path: 'public/index.html', route: '/', fallback: true },
+    ],
+  };
+}
+
+void test('every document is precached without a pin, the fallback first', async () => {
+  const precache = precacheList(prerendered());
+  assert.deepEqual(precache.slice(0, 2), ['/index.html', '/login/index.html']);
+
+  const worker = loaded(serviceWorkerSource(prerendered()));
+  await worker.fire('install');
+  const unpinned = worker.fetched.filter((request) => request.integrity === '').map((request) => request.url);
+  assert.deepEqual(unpinned, ['/index.html', '/login/index.html']);
+});
+
+void test('every document is revalidated', async () => {
+  const worker = loaded(serviceWorkerSource(prerendered()));
+  const url = 'https://example.test/login/index.html';
+
+  await worker.fire('fetch', { request: { method: 'GET', mode: 'cors', url, integrity: '' } });
+  assert.deepEqual([...worker.stored()], ['/login/index.html'], 'network-first stores the answer');
+});
+
+void test('an offline navigation gets its route\'s document, or the fallback', async () => {
+  const worker = loaded(serviceWorkerSource(prerendered()));
+  await worker.fire('install');
+  worker.offline();
+
+  /** @param {string} path */
+  const navigate = async (path) => {
+    const request = { method: 'GET', mode: 'navigate', url: `https://example.test${path}` };
+    const [response] = await worker.fire('fetch', { request });
+    return /** @type {{ url: string }} */ (response).url;
+  };
+  assert.equal(await navigate('/login'), '/login/index.html');
+  assert.equal(await navigate('/login/'), '/login/index.html');
+  assert.equal(await navigate('/orders/42'), '/index.html');
+  assert.equal(await navigate('/'), '/index.html');
+});
+
 void test('a precached file without a pin is refused at build time', () => {
   const unpinned = {
     ...facts(),
@@ -352,6 +399,7 @@ function loaded(source, seeded = []) {
   const calls = [];
   /** @type {Map<string, (event: any) => void>} */
   const handlers = new Map();
+  let online = true;
 
   /** @param {string | { url: string }} request */
   const key = (request) =>
@@ -369,8 +417,9 @@ function loaded(source, seeded = []) {
     URL,
     Request: FakeRequest,
     fetch: (/** @type {{ url: string, integrity?: string }} */ request) => {
+      if (!online) return Promise.reject(new TypeError('Failed to fetch'));
       fetched.push({ url: request.url, integrity: request.integrity ?? '' });
-      const response = { ok: true, status: 200, type: 'basic', clone: () => response };
+      const response = { ok: true, status: 200, type: 'basic', url: key(request), clone: () => response };
       return Promise.resolve(response);
     },
     self: {
@@ -428,11 +477,16 @@ function loaded(source, seeded = []) {
     names,
     /** Every path stored under any cache name. */
     stored: () => new Set([...stores.values()].flatMap((store) => [...store.keys()])),
+    /** Make every later fetch fail, as it does with no network. */
+    offline: () => {
+      online = false;
+    },
     /**
      * Fire one event and wait for the work it handed to `waitUntil` or `respondWith`.
      *
      * @param {string} type
      * @param {object} [event]
+     * @returns {Promise<unknown[]>} what that work resolved to
      */
     fire: async (type, event = {}) => {
       const handler = handlers.get(type);
@@ -444,7 +498,7 @@ function loaded(source, seeded = []) {
         waitUntil: (/** @type {Promise<unknown>} */ work) => void pending.push(work),
         respondWith: (/** @type {Promise<unknown>} */ work) => void pending.push(work),
       });
-      await Promise.all(pending);
+      return Promise.all(pending);
     },
   };
 }
