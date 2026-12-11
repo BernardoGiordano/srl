@@ -231,6 +231,39 @@ describe('router attachment', () => {
     assert.equal(present(outlet.firstElementChild).localName, 'test-home-view');
   });
 
+  it('swaps a prerendered chain at its first commit, like any old screen', async () => {
+    const rendered = mount('<test-shell-host></test-shell-host>');
+    history.replaceState(null, '', '/users/7');
+    const user = { path: '/users/:id', component: 'test-user-view' };
+    app = await attachRouter(rendered, [user]);
+    await settled(rendered);
+    const page = rendered.outerHTML;
+    app.stop();
+    app = null;
+    unmountAll();
+
+    // The shell upgrades over its own render and keeps the routed view. ADR-0143.
+    const shell = mount(page);
+    const snapshot = present(shell.querySelector('main > test-user-view'));
+    assert.equal(shell.querySelectorAll('main').length, 1);
+
+    const gate = deferred();
+    const attaching = attachRouter(shell, [
+      { ...user, canActivate: () => gate.promise.then(() => true) },
+    ]);
+    await settled(shell);
+    assert.equal(present(shell.querySelector('main')).firstElementChild, snapshot);
+
+    gate.release();
+    app = await attaching;
+
+    const outlet = present(app.outlet);
+    assert.equal(outlet.children.length, 1);
+    assert.ok(outlet.firstElementChild !== snapshot, 'the router places its own view');
+    assert.notOk(snapshot.isConnected);
+    assert.equal(outlet.querySelector('.view')?.textContent, 'user:7');
+  });
+
   it('reports a host that renders no outlet', async () => {
     const host = mount('<div><section></section></div>');
     history.replaceState(null, '', '/');

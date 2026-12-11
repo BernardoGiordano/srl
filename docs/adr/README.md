@@ -113,6 +113,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0140](0140-a-pipe-is-a-call.md) | A pipe is a call | accepted | `source/lib/core/template/expression-parser.js`, `cli/message-catalog/index.mjs`, `tools/checks/dialect-reference.mjs` |
 | [ADR-0141](0141-every-component-bounds-its-own-markers.md) | Every component bounds its own markers | accepted | `source/lib/core/elements/projection.js` |
 | [ADR-0142](0142-the-palette-writes-each-colour-once.md) | The palette writes each colour once | accepted | `source/components/theme-default.css`, `example/src/brand.css` |
+| [ADR-0143](0143-a-host-replaces-its-own-earlier-render.md) | A host replaces its own earlier render | accepted | `source/lib/core/elements/projection.js`, `source/lib/core/elements/signal-element.js`, `source/lib/core/elements/mount.js` |
 
 <!-- /generated:adr-index -->
 

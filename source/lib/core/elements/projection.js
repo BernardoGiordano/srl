@@ -7,6 +7,10 @@
  * is manual. Authored children are captured before the first render and put back at
  * `<x-content>` markers after each render. The authoring syntax matches the native
  * API.
+ *
+ * This module decides who owns a host's children. A host that upgrades over its own
+ * earlier render, such as a prerendered page, keeps its authored and mounted nodes
+ * and replaces the rest. ADR-0143.
  */
 
 import { defineElementDefault } from '@core/elements/element-defaults.js';
@@ -18,6 +22,21 @@ const DEFAULT_SLOT = '';
 
 const MARKER_TAG = 'x-content';
 const HOST_ATTR = 'data-projects-content';
+const MOUNT_ATTR = 'data-mounts-view';
+
+/**
+ * What one mount point held in a host's earlier render. `path` gives the element
+ * indexes from the host down to the mount point.
+ *
+ * @typedef {{ path: readonly number[], tag: string, nodes: Node[] }} Handover
+ */
+
+/**
+ * Mounted nodes waiting for the host's first render to draw their mount point.
+ *
+ * @type {WeakMap<Element, Handover[]>}
+ */
+const handovers = new WeakMap();
 
 /**
  * The marker uses `display: contents`, so it disappears from layout. A wrapper
@@ -50,15 +69,85 @@ if (!customElements.get(MARKER_TAG)) {
  * Every host is marked, with or without children. The mark tells an ancestor's
  * `projectContent` where its markers end. ADR-0141.
  *
+ * A host that already carries the mark holds its own earlier render, because it was
+ * serialized or cloned after rendering. `takeOver` reads that render instead.
+ *
  * @param {Element} host
  * @returns {ContentBuckets}
  * @internal
  */
 export function captureContent(host) {
+  const rendered = host.hasAttribute(HOST_ATTR);
   host.setAttribute(HOST_ATTR, '');
 
-  const nodes = Array.from(host.childNodes);
+  return rendered ? takeOver(host) : sortIntoBuckets(Array.from(host.childNodes));
+}
 
+/**
+ * Read a host's earlier render and empty the host. ADR-0143.
+ *
+ * - The children of the host's own markers are authored content. They go to the
+ *   buckets, as a fresh host's children would.
+ * - The children of a mount point wait for the first render to draw the same mount
+ *   point. The mount that placed them replaces them later, as it replaces any view.
+ * - Everything else is the earlier render, and the first render replaces it.
+ *
+ * @param {Element} host
+ * @returns {ContentBuckets}
+ */
+function takeOver(host) {
+  /** @type {Node[]} */
+  const authored = [];
+  /** @type {Handover[]} */
+  const mounted = [];
+  readRender(host, host, [], authored, mounted);
+
+  const buckets = sortIntoBuckets(authored);
+  for (const { nodes } of mounted) {
+    for (const node of nodes) node.parentNode?.removeChild(node);
+  }
+  host.replaceChildren();
+
+  if (mounted.length > 0) handovers.set(host, mounted);
+  return buckets;
+}
+
+/**
+ * Collect the authored and mounted nodes under `parent`, in document order.
+ *
+ * A marker inside a nested host belongs to that host, so the walk passes through it
+ * like any other element of the render. Nodes under a marker or a mount point travel
+ * together, so the walk stops there.
+ *
+ * @param {Element} host
+ * @param {Element} parent
+ * @param {readonly number[]} path
+ * @param {Node[]} authored
+ * @param {Handover[]} mounted
+ */
+function readRender(host, parent, path, authored, mounted) {
+  for (const [index, child] of Array.from(parent.children).entries()) {
+    const at = [...path, index];
+
+    if (child.localName === MARKER_TAG && child.closest(`[${HOST_ATTR}]`) === host) {
+      authored.push(...child.childNodes);
+      continue;
+    }
+    if (child.hasAttribute(MOUNT_ATTR)) {
+      mounted.push({ path: at, tag: child.localName, nodes: Array.from(child.childNodes) });
+      continue;
+    }
+    readRender(host, child, at, authored, mounted);
+  }
+}
+
+/**
+ * Group nodes by slot name and detach them.
+ *
+ * @param {readonly Node[]} nodes
+ * @returns {ContentBuckets}
+ */
+function sortIntoBuckets(nodes) {
   // A host with only whitespace doesn't project. Treating it as projecting would
   // make its first render synchronous and keep its buckets alive.
   const meaningful = nodes.some(
@@ -104,6 +193,7 @@ export function captureContent(host) {
  * @internal
  */
 export function projectContent(host, buckets) {
+  handOver(host);
   if (buckets.size === 0) return;
 
   for (const marker of host.querySelectorAll(MARKER_TAG)) {
@@ -133,4 +223,66 @@ function liveNodes(bucket) {
     }
   }
   return Array.from(bucket);
+}
+
+/**
+ * Whether the host holds detached nodes that its first render puts back. Such a host
+ * renders synchronously on connect, because a parent's `firstUpdated` can observe
+ * the gap. ADR-0019.
+ *
+ * @param {Element} host
+ * @param {ContentBuckets} buckets
+ * @returns {boolean}
+ * @internal
+ */
+export function holdsDetachedNodes(host, buckets) {
+  return buckets.size > 0 || handovers.has(host);
+}
+
+/**
+ * Mark an element whose children a mount places. A host that takes over its earlier
+ * render keeps those children on screen until the mount places again. ADR-0143.
+ *
+ * @param {Element} container
+ * @internal
+ */
+export function markMountPoint(container) {
+  container.setAttribute(MOUNT_ATTR, '');
+}
+
+/**
+ * Give each mount point of the first render what the same mount point held in the
+ * earlier render. Runs once, after the first render.
+ *
+ * Nodes whose mount point the first render didn't draw, or already filled, are
+ * dropped. The view that mount places is the current one.
+ *
+ * @param {Element} host
+ */
+function handOver(host) {
+  const waiting = handovers.get(host);
+  if (waiting === undefined) return;
+  handovers.delete(host);
+
+  for (const { path, tag, nodes } of waiting) {
+    const point = elementAt(host, path);
+    if (point === undefined || point.localName !== tag || point.childElementCount > 0) continue;
+    markMountPoint(point);
+    point.append(...nodes);
+  }
+}
+
+/**
+ * @param {Element} root
+ * @param {readonly number[]} path
+ * @returns {Element | undefined}
+ */
+function elementAt(root, path) {
+  /** @type {Element | undefined} */
+  let element = root;
+  for (const index of path) {
+    element = element.children[index];
+    if (element === undefined) return undefined;
+  }
+  return element;
 }

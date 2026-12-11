@@ -1,7 +1,7 @@
 import { LitElement } from 'lit';
 import { effect } from '@core/foundation/reactive.js';
 import { beginElementUpdate, noteElementProperties } from '@core/diagnostics/updates.js';
-import { captureContent, projectContent } from '@core/elements/projection.js';
+import { captureContent, holdsDetachedNodes, projectContent } from '@core/elements/projection.js';
 import { templateFor } from '@core/template/template.js';
 
 /** @import { ElementUpdateCause } from '@core/diagnostics/types.js' */
@@ -155,9 +155,9 @@ export class SignalElement extends LitElement {
       this.requestUpdate();
     }
 
-    // A projecting component renders synchronously. Its children stay detached until
-    // this render puts them back, and a parent's `firstUpdated` can observe that.
-    if (this.#content !== undefined && this.#content.size > 0) this.performUpdate();
+    // A component holding detached children renders synchronously, because they stay
+    // detached until this render puts them back.
+    if (holdsDetachedNodes(this, this.#content)) this.performUpdate();
   }
 
   disconnectedCallback() {

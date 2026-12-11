@@ -15,6 +15,7 @@
  */
 
 import { resolveTag } from '@core/elements/component.js';
+import { markMountPoint } from '@core/elements/projection.js';
 import { assignProperty } from '@core/template/security.js';
 
 /** @import { MountRequest } from '@core/elements/types.js' */
@@ -269,7 +270,12 @@ export class MountAttempt {
    */
   async place(container, element, request) {
     if (!(await this.keep(element, request))) return false;
-    if (element !== null) container.replaceChildren(element);
+    if (element === null) return true;
+
+    // The mark keeps a placed view on screen when a host takes over its earlier
+    // render, until this mount places again. ADR-0143.
+    markMountPoint(container);
+    container.replaceChildren(element);
     return true;
   }
 }
