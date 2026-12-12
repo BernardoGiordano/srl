@@ -28,6 +28,7 @@ export * from '@core/forms/group.js';
 export * from '@core/forms/settled.js';
 export * from '@core/forms/validators.js';
 export * from '@core/foundation/clock.js';
+export { browserEnvironment, requestEnvironment, useEnvironment } from '@core/foundation/environment.js';
 export { token, provide, inject } from '@core/foundation/inject.js';
 export * from '@core/foundation/json.js';
 import '@core/foundation/paths.js';

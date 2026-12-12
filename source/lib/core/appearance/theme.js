@@ -6,8 +6,12 @@
  * linked palette stylesheet (`@components/theme-default.css` by default), so both work
  * before JavaScript runs and follow `prefers-color-scheme` under `system`. A registered
  * theme supplies its tokens through this module instead.
+ *
+ * The colour scheme and the default target come from the page environment, read when
+ * the theme is first configured or set. ADR-0147.
  */
 
+import { pageEnvironment } from '@core/foundation/environment.js';
 import { computed, signal } from '@core/foundation/reactive.js';
 import { migrateLegacyKey, savePreference } from '@core/preferences/persistence.js';
 
@@ -22,7 +26,6 @@ const STATE_COMPONENT = 'theme';
 const THEME_STATE_VERSION = 1;
 const DEFAULT_STORAGE_KEY = 'ui.theme';
 const BUILTIN_NAMES = /** @type {const} */ (['light', 'dark']);
-const media = window.matchMedia('(prefers-color-scheme: dark)');
 
 /** @type {Map<string, ThemeDefinition>} */
 const definitions = new Map([
@@ -34,7 +37,8 @@ const definitions = new Map([
 /** @type {import('@core/foundation/types.js').Signal<ThemePreference>} */
 export const theme = signal(/** @type {ThemePreference} */ ('system'));
 
-const systemDark = signal(media.matches);
+/** Whether the environment prefers dark. Light until the environment is first read. */
+const systemDark = signal(false);
 
 /** The concrete theme whose tokens are applied to the document. */
 export const resolvedTheme = computed(() =>
@@ -47,16 +51,24 @@ export const availableThemes = signal(
   /** @type {ReadonlyArray<ThemePreference>} */ (['system', ...BUILTIN_NAMES]),
 );
 
-let target = document.documentElement;
+/**
+ * The element the theme applies to, or null when there is none, as on a server.
+ * Undefined until the environment is first read.
+ *
+ * @type {HTMLElement | null | undefined}
+ */
+let target;
 let storageKey = DEFAULT_STORAGE_KEY;
 let configured = false;
 /** @type {Set<string>} */
 const appliedTokens = new Set();
 
-media.addEventListener('change', (event) => {
-  systemDark.value = event.matches;
-  if (theme.peek() === 'system') applyTheme();
-});
+/**
+ * Stops following the environment's colour scheme. Undefined until it is first read.
+ *
+ * @type {(() => void) | undefined}
+ */
+let unwatch;
 
 /**
  * Register custom themes and restore the starting preference.
@@ -64,8 +76,9 @@ media.addEventListener('change', (event) => {
  * @param {ThemeConfig} [next]
  */
 export function configureTheme(next = {}) {
-  const nextTarget = next.target ?? document.documentElement;
-  if (configured && target !== nextTarget) {
+  const environment = readEnvironment();
+  const nextTarget = next.target ?? environment.documentElement;
+  if (configured && target !== undefined && target !== null && target !== nextTarget) {
     for (const token of appliedTokens) target.style.removeProperty(token);
     delete target.dataset.theme;
     delete target.dataset.themePreference;
@@ -145,32 +158,52 @@ export function setTheme(name, options = {}) {
 }
 
 function applyTheme() {
+  // Null means no element, so only undefined reads the environment.
+  if (target === undefined) target = readEnvironment().documentElement;
+  const element = target;
   const resolved = resolvedTheme.peek();
   const definition = definitions.get(resolved);
-  if (definition === undefined) return;
+  if (definition === undefined || element === null) return;
 
-  target.dataset.theme = resolved;
-  target.dataset.themePreference = theme.peek();
-  target.style.colorScheme = definition.colorScheme;
+  element.dataset.theme = resolved;
+  element.dataset.themePreference = theme.peek();
+  element.style.colorScheme = definition.colorScheme;
 
-  for (const token of appliedTokens) target.style.removeProperty(token);
+  for (const token of appliedTokens) element.style.removeProperty(token);
   appliedTokens.clear();
 
   const entries = /** @type {Array<[string, string]>} */ (
     Object.entries(definition.tokens ?? {})
   );
   for (const [token, value] of entries) {
-    target.style.setProperty(token, value);
+    element.style.setProperty(token, value);
     appliedTokens.add(token);
   }
 
-  target.dispatchEvent(
+  element.dispatchEvent(
     new CustomEvent('themechange', {
       detail: { theme: theme.peek(), resolvedTheme: resolved },
       bubbles: true,
       composed: true,
     }),
   );
+}
+
+/**
+ * Read the colour scheme from the installed environment and follow it from now on.
+ * `configureTheme` reads afresh each time, so a newly installed environment takes over.
+ *
+ * @returns {import('@core/foundation/types.js').PageEnvironment}
+ */
+function readEnvironment() {
+  const environment = pageEnvironment();
+  unwatch?.();
+  systemDark.value = environment.colorScheme === 'dark';
+  unwatch = environment.watchColorScheme((scheme) => {
+    systemDark.value = scheme === 'dark';
+    if (theme.peek() === 'system') applyTheme();
+  });
+  return environment;
 }
 
 function publishAvailableThemes() {

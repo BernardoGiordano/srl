@@ -25,7 +25,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0011](0011-formcontrol-is-a-duck-typed-contract.md) | FormControl is a duck-typed contract, not a base class | accepted | `source/components/inputs/form-control.js`, `source/components/inputs/ui-field.js` |
 | [ADR-0013](0013-one-http-client-with-an-injected-transport.md) | One HTTP client with an injected transport | accepted | `source/lib/core/http/client.js`, `source/lib/auth/session-fetch.js` |
 | [ADR-0014](0014-compiled-templates-and-scopes-keep-their-identity.md) | Compiled templates and binding scopes keep their identity | accepted | `source/lib/core/template/template.js` |
-| [ADR-0015](0015-one-synchronous-preference-boundary.md) | One synchronous preference boundary | accepted | `source/lib/core/preferences/persistence.js`, `tools/checks/verify-deps.mjs` |
+| [ADR-0015](0015-one-synchronous-preference-boundary.md) | One synchronous preference boundary | accepted | `source/lib/core/preferences/persistence.js`, `source/lib/core/foundation/environment.js`, `tools/checks/verify-deps.mjs` |
 | [ADR-0016](0016-a-remote-reaches-the-shell-only-through-its-host-context.md) | A remote reaches the shell only through its host context | accepted | `source/lib/core/remotes/mfe.js`, `source/lib/host/remote-host.js` |
 | [ADR-0017](0017-remotes-share-dependencies-by-url-identity.md) | Remotes share dependencies by URL identity | accepted | `source/lib/core/remotes/mfe.js`, `app.manifest.json`, `index.html` |
 | [ADR-0019](0019-a-projecting-component-renders-synchronously.md) | A projecting component renders synchronously on connect | accepted | `source/lib/core/elements/signal-element.js`, `source/lib/core/elements/projection.js` |
@@ -117,6 +117,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0144](0144-the-artifact-report-names-every-document.md) | The artifact report names every document | accepted | `cli/delivery/artifact-report.mjs`, `cli/delivery/build.mjs`, `cli/delivery/service-worker.mjs`, `cli/delivery/verify-http.mjs`, `cli/test/support/artifact-origin.mjs`, `tools/benchmark/origin.mjs` |
 | [ADR-0145](0145-route-data-joins-the-navigation.md) | Route data joins the navigation | accepted | `source/lib/core/navigation/router.js`, `source/lib/core/navigation/types.d.ts` |
 | [ADR-0146](0146-one-template-reader.md) | One template reader | accepted | `source/lib/core/template/reader.js`, `source/lib/core/template/compiler.js`, `source/lib/core/template/dom-tree.js`, `source/lib/core/template/template.js`, `source/lib/core/template/security.js`, `source/lib/core/template/expression.js`, `cli/checks/template-tree.mjs`, `cli/checks/template-check.mjs`, `cli/delivery/template-html.mjs` |
+| [ADR-0147](0147-one-page-environment.md) | One page environment | accepted | `source/lib/core/foundation/environment.js`, `source/lib/core/application/runtime.js`, `source/lib/core/appearance/theme.js`, `source/lib/core/localization/i18n.js`, `source/lib/core/navigation/router.js`, `source/lib/core/http/client.js`, `source/lib/core/foundation/pins.js`, `source/lib/core/remotes/mfe.js`, `source/lib/core/preferences/persistence.js`, `tools/checks/verify-deps.mjs` |
 
 <!-- /generated:adr-index -->
 

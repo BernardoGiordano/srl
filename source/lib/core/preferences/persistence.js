@@ -1,11 +1,12 @@
 /**
  * The synchronous storage boundary for non-auth UI preferences. ADR-0015.
  *
- * Preferences are small and must be ready before the first render, so they use
- * `localStorage`. The store is injectable, and each owner and id pair gets its own
- * versioned key. Table columns, filters, sidebar state, theme and locale all go through
- * here. Nothing else in the library or the collection calls `localStorage`, and
- * `tools/checks/verify-deps.mjs` enforces that. Auth state stays outside.
+ * Preferences are small and must be ready before the first render, so they use the
+ * page environment's synchronous store, which is `localStorage` in a browser. The store
+ * is injectable, and each owner and id pair gets its own versioned key. Table columns,
+ * filters, sidebar state, theme and locale all go through here. Nothing else in the
+ * library or the collection calls `localStorage`, and `tools/checks/verify-deps.mjs`
+ * enforces that. Auth state stays outside.
  *
  * Every caller shares one failure policy.
  *
@@ -18,6 +19,8 @@
  * Nothing throws for storage reasons. Only caller mistakes throw, such as an empty
  * owner, id or prefix, or a schema version that isn't a positive integer.
  */
+
+import { pageEnvironment } from '@core/foundation/environment.js';
 
 /**
  * @import { KeyValueStorage, LegacyKeyOptions, PreferenceLoadOptions,
@@ -201,12 +204,7 @@ export function preferenceKey(owner, id) {
 
 /** @returns {KeyValueStorage | undefined} */
 function storage() {
-  if (configuredStorage !== undefined) return configuredStorage;
-  try {
-    return globalThis.localStorage;
-  } catch {
-    return undefined;
-  }
+  return configuredStorage ?? pageEnvironment().localStorage;
 }
 
 /** @param {string} value @param {string} field */

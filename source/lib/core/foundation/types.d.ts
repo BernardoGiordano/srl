@@ -1,9 +1,10 @@
 /**
- * Types every subsystem depends on: signals, injection tokens and the clock. Types that
- * belong to one subsystem live beside it.
+ * Types every subsystem depends on: signals, injection tokens, the clock and the page
+ * environment. Types that belong to one subsystem live beside it.
  */
 
 import type { ReadonlySignal, Signal } from '@preact/signals-core';
+import type { KeyValueStorage } from '@core/preferences/types.js';
 
 export type { ReadonlySignal, Signal };
 
@@ -39,4 +40,52 @@ export interface ManualClock extends Clock {
   readonly pending: number;
   /** Run everything waiting, in the order it came due. */
   flush(): void;
+}
+
+/**
+ * What startup reads about the page it runs in. ADR-0147.
+ *
+ * `browserEnvironment()` reads the live tab and `requestEnvironment()` an incoming
+ * request. Library modules read it through `pageEnvironment()` at call time.
+ */
+export interface PageEnvironment {
+  /** The page's address. Each read returns a new `URL`. */
+  readonly url: URL;
+  /** What a relative reference resolves against, `document.baseURI` in a browser. */
+  readonly base: string;
+  /** The visitor's languages, most preferred first. */
+  readonly languages: readonly string[];
+  /**
+   * Where preferences persist, or undefined when nothing can. Only
+   * `@core/preferences/persistence.js` reads it, and `configurePreferences({ storage })`
+   * overrides it. It shares the global's name, so `npm run verify` refuses any other
+   * reader.
+   */
+  readonly localStorage: KeyValueStorage | undefined;
+  /** The colour scheme the visitor prefers. */
+  readonly colorScheme: 'light' | 'dark';
+  /** Call `listener` when `colorScheme` changes. Returns the call that stops it. */
+  watchColorScheme(listener: (scheme: 'light' | 'dark') => void): () => void;
+  /** The text of the page's import map, or null when it has none. */
+  readonly importMap: string | null;
+  /**
+   * The element that takes `lang`, `dir` and the theme, or null when there is no
+   * document. A server then writes them from `locale`, `direction` and `resolvedTheme`.
+   */
+  readonly documentElement: HTMLElement | null;
+}
+
+/** The parts of an incoming request `requestEnvironment()` reads. A `Request` has them. */
+export interface IncomingRequest {
+  readonly url: string;
+  readonly headers: Headers;
+}
+
+export interface RequestEnvironmentOptions {
+  /** What relative references resolve against. Defaults to the request URL, and resolves against it. */
+  readonly base?: string;
+  /** The import map of the document the server sends. */
+  readonly importMap?: string;
+  /** Where preferences persist. Defaults to none, so each starts at its default. */
+  readonly localStorage?: KeyValueStorage;
 }

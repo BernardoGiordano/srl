@@ -1,5 +1,6 @@
 import { html } from 'lit';
 import { SignalElement } from '@core/elements/signal-element.js';
+import { requestEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { defineComponent } from '@core/elements/component.js';
 import {
   RouteOutlet,
@@ -259,6 +260,27 @@ describe('router attachment', () => {
     const outlet = present(app.outlet);
     assert.equal(outlet.localName, 'main');
     assert.equal(present(outlet.firstElementChild).localName, 'test-home-view');
+  });
+
+  it('resolves the entry URL the page environment names', async () => {
+    const host = mount('<div><main></main></div>');
+    history.replaceState(null, '', '/');
+    useEnvironment(
+      requestEnvironment({
+        url: new URL('/users/9?tab=orders', location.origin).href,
+        headers: new Headers(),
+      }),
+    );
+    try {
+      app = await attachRouter(host, [{ path: '/users/:id', component: 'test-user-view' }]);
+    } finally {
+      useEnvironment();
+    }
+
+    assert.equal(currentPath.value, '/users/9');
+    assert.equal(queryParams.value.get('tab'), 'orders');
+    assert.equal(routeParams.value.id, '9');
+    assert.equal(location.pathname, '/', 'starting reads the URL and writes none');
   });
 
   it('swaps a prerendered chain at its first commit, like any old screen', async () => {

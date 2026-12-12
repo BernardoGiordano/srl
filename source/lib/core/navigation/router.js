@@ -2,6 +2,7 @@ import { defineComponent } from '@core/elements/component.js';
 import { defineElementDefault } from '@core/elements/element-defaults.js';
 import { MountSequence, createElement, defineTag } from '@core/elements/mount.js';
 import { whenRendered } from '@core/elements/settled.js';
+import { pageEnvironment } from '@core/foundation/environment.js';
 import { destination } from '@core/foundation/paths.js';
 import { signal } from '@core/foundation/reactive.js';
 import { assignProperty } from '@core/template/security.js';
@@ -32,11 +33,19 @@ import { assignProperty } from '@core/template/security.js';
 /** Path parameters for the active route. Angular's `ActivatedRoute.params`. */
 export const routeParams = signal(/** @type {Readonly<Record<string, string>>} */ ({}));
 
-/** Parsed query string. Angular's `ActivatedRoute.queryParams`. */
-export const queryParams = signal(new URLSearchParams(location.search));
+/**
+ * Parsed query string. Angular's `ActivatedRoute.queryParams`.
+ *
+ * Empty until a router starts, which seeds it from the page environment's URL.
+ * ADR-0147.
+ */
+export const queryParams = signal(new URLSearchParams());
 
-/** Active pathname. Read this to mark navigation links active. */
-export const currentPath = signal(location.pathname);
+/**
+ * Active pathname. Read this to mark navigation links active. Empty until a router
+ * starts, like `queryParams`.
+ */
+export const currentPath = signal('');
 
 /** True while a navigation is resolving, including any lazy module fetch. */
 export const isNavigating = signal(false);
@@ -358,6 +367,11 @@ class AppRouter {
    */
   async start() {
     const { signal: abort } = this.#listeners;
+    const entry = pageEnvironment().url;
+
+    // Seeded before the entry navigation, so its guards read the entry URL.
+    queryParams.value = entry.searchParams;
+    currentPath.value = entry.pathname;
 
     window.addEventListener('popstate', () => void this.#dispatch(location.href, false), {
       signal: abort,
@@ -367,7 +381,7 @@ class AppRouter {
     // later.
     document.addEventListener('click', (event) => this.#onClick(event), { signal: abort });
 
-    await this.#dispatch(location.href, false);
+    await this.#dispatch(entry.href, false);
   }
 
   /** Detach listeners and release the whole active chain. */
@@ -1179,7 +1193,7 @@ function publish(url, params) {
  * @returns {URL}
  */
 function redirectUrl(href) {
-  const { kind, url } = destination(href, location.origin);
+  const { kind, url } = destination(href, pageEnvironment().url.origin);
   if (kind === 'external') {
     throw new Error(
       `Redirect to ${JSON.stringify(href)} leaves the origin. Guards and route redirects stay ` +

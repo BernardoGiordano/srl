@@ -13,6 +13,7 @@
  * reactive like `t`.
  */
 
+import { pageEnvironment } from '@core/foundation/environment.js';
 import { pinFor, pinned } from '@core/foundation/pins.js';
 import { batch, computed, signal } from '@core/foundation/reactive.js';
 import { registerTemplateGlobals } from '@core/template/expression.js';
@@ -150,9 +151,12 @@ export async function setLocale(requested) {
       schemaVersion: LOCALE_STATE_VERSION,
     });
 
-    const root = document.documentElement;
-    root.lang = next;
-    root.dir = direction.value;
+    // A server has no element here, and writes both from the signals.
+    const root = pageEnvironment().documentElement;
+    if (root !== null) {
+      root.lang = next;
+      root.dir = direction.value;
+    }
   } finally {
     isLoadingLocale.value = false;
   }
@@ -458,8 +462,9 @@ function emptyTable() {
 /* ── Negotiation ───────────────────────────────────────────────────────── */
 
 /**
- * Pick the starting locale, from `?lang=`, then the stored choice, then the browser's
- * languages, then the default.
+ * Pick the starting locale, from `?lang=`, then the stored choice, then the visitor's
+ * languages, then the default. The URL and the languages come from the page
+ * environment.
  *
  * `?lang=` wins, so a link can pin a language for a screenshot without changing the
  * user's saved choice.
@@ -467,7 +472,8 @@ function emptyTable() {
  * @returns {string}
  */
 function preferredLocale() {
-  const requested = new URLSearchParams(location.search).get('lang');
+  const environment = pageEnvironment();
+  const requested = environment.url.searchParams.get('lang');
   if (requested !== null && requested !== '') return requested;
 
   // `accept` checks only an old bare key. A saved preference comes back as stored, and
@@ -481,7 +487,7 @@ function preferredLocale() {
   );
   if (typeof stored === 'string' && isSupported(stored)) return stored;
 
-  for (const candidate of navigator.languages) {
+  for (const candidate of environment.languages) {
     if (isSupported(candidate)) return candidate;
   }
   return config.defaultLocale;

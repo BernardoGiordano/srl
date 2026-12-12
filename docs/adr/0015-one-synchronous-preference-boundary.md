@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-08-12
-- Affects: `source/lib/core/preferences/persistence.js`, `tools/checks/verify-deps.mjs`
+- Affects: `source/lib/core/preferences/persistence.js`, `source/lib/core/foundation/environment.js`, `tools/checks/verify-deps.mjs`
 
 ## Context
 
@@ -12,7 +12,7 @@ If every owner calls `localStorage` directly, an application that swaps the stor
 
 ## Decision
 
-Every non-auth preference goes through `@core/preferences/persistence.js`. Nothing else in the library or the collection calls `localStorage`, and `npm run verify` fails if something does. The store is injectable. Each owner and id pair gets its own versioned key, so two owners never race over one serialized map.
+Every non-auth preference goes through `@core/preferences/persistence.js`. Nothing else in the library or the collection calls `localStorage`, and `npm run verify` fails if something does. The one exception is the page environment's browser adapter, which hands the store to this module as the environment's `localStorage` (ADR-0147). The store is injectable, and `configurePreferences({ storage })` wins over the environment's. Each owner and id pair gets its own versioned key, so two owners never race over one serialized map.
 
 Auth state stays outside this boundary. Tokens live behind `@auth/` stores, which never hand out a credential.
 

@@ -46,6 +46,39 @@ Every hook is optional. The library awaits each step before moving to the next.
 | `ready` | Settle work needed before mounting, such as session restoration. |
 | `root` | Load, define, and mount the root element. |
 
+## The page environment
+
+Startup reads the page through one environment. It holds the URL and base, the
+visitor's languages and colour scheme, the preference store, the import map and
+the `<html>` element. The library reads it at call time, so an environment
+installed after the imports still applies.
+
+| Adapter | Reads |
+|---|---|
+| `browserEnvironment()` | The live tab, on every access. Installed by default. |
+| `requestEnvironment(request, options)` | A request's URL, `Accept-Language` and `Sec-CH-Prefers-Color-Scheme`. It has no element, and no store unless `options` gives one. |
+
+`startApplication({ environment })` installs one before the first step.
+`useEnvironment()` installs one directly, which lets a test fix the visitor
+without touching the tab.
+
+```js
+import { requestEnvironment, useEnvironment } from '@srljs/core';
+
+useEnvironment(
+  requestEnvironment({
+    url: 'https://shop.example/orders?lang=it',
+    headers: new Headers({ 'Accept-Language': 'it-CH, en;q=0.5' }),
+  }),
+);
+// …
+useEnvironment(); // the browser's again
+```
+
+`requestEnvironment` is the input side of a server renderer, which the library
+does not ship yet. The injector, the manifest and the message table are still
+one per process. ADR-0147.
+
 ## The manifest
 
 `app.manifest.json` sits beside `index.html`. Every section is optional, so an

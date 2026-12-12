@@ -17,6 +17,7 @@
  * and a remote may only use the bare specifiers it declares as shared. ADR-0017.
  */
 
+import { pageEnvironment } from '@core/foundation/environment.js';
 import { inject, token } from '@core/foundation/inject.js';
 import { requireElement } from '@core/elements/mount.js';
 import { readJson } from '@core/foundation/json.js';
@@ -101,7 +102,7 @@ export async function loadManifest(url = '/app.manifest.json') {
   }
 
   const value = /** @type {unknown} */ (await response.json());
-  return admitManifest(value, { url, base: document.baseURI, pins: pageIntegrity });
+  return admitManifest(value, { url, base: pageEnvironment().base, pins: pageIntegrity });
 }
 
 /**
@@ -232,7 +233,7 @@ function seedRemoteTemplates(remote) {
   }
   let pending = loadedAssets.get(url);
   if (pending !== undefined) return pending;
-  const base = new URL('./', new URL(remote.url, document.baseURI));
+  const base = new URL('./', new URL(remote.url, pageEnvironment().base));
   pending = fetch(url, pinned(url, { cache: 'force-cache' }))
     .then(async (response) => {
       if (response.ok) seedTemplates(await readJson(response), base);
