@@ -116,6 +116,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0143](0143-a-host-replaces-its-own-earlier-render.md) | A host replaces its own earlier render | accepted | `source/lib/core/elements/projection.js`, `source/lib/core/elements/signal-element.js`, `source/lib/core/elements/mount.js` |
 | [ADR-0144](0144-the-artifact-report-names-every-document.md) | The artifact report names every document | accepted | `cli/delivery/artifact-report.mjs`, `cli/delivery/build.mjs`, `cli/delivery/service-worker.mjs`, `cli/delivery/verify-http.mjs`, `cli/test/support/artifact-origin.mjs`, `tools/benchmark/origin.mjs` |
 | [ADR-0145](0145-route-data-joins-the-navigation.md) | Route data joins the navigation | accepted | `source/lib/core/navigation/router.js`, `source/lib/core/navigation/types.d.ts` |
+| [ADR-0146](0146-one-template-reader.md) | One template reader | accepted | `source/lib/core/template/reader.js`, `source/lib/core/template/compiler.js`, `source/lib/core/template/dom-tree.js`, `source/lib/core/template/template.js`, `source/lib/core/template/security.js`, `source/lib/core/template/expression.js`, `cli/checks/template-tree.mjs`, `cli/checks/template-check.mjs`, `cli/delivery/template-html.mjs` |
 
 <!-- /generated:adr-index -->
 

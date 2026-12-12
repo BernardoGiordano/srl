@@ -82,6 +82,168 @@ export interface TemplateChunks {
 /** Result of compiling a `.html` file. Returns a lit `TemplateResult`. */
 export type CompiledTemplate = (host: object) => unknown;
 
+/* ── Template tree (reader.js) ─────────────────────────────────────────── */
+
+/** Template source with each `{{ }}` parked in a numbered placeholder. */
+export interface LiftedTemplate {
+  readonly source: string;
+  /** The source with every `{{ }}` replaced by `⟦n⟧`. Adapters parse this. */
+  readonly prepared: string;
+  /** Each `{{ }}` body, by placeholder number. */
+  readonly expressions: readonly string[];
+  /** Where each placeholder stands in `prepared` and its `{{ }}` stood in `source`. */
+  readonly lifts: readonly {
+    readonly at: number;
+    readonly length: number;
+    readonly from: number;
+    readonly sourceLength: number;
+  }[];
+}
+
+/** Parses prepared template text into a tree. One per HTML parser. */
+export type TreeAdapter = (lifted: LiftedTemplate) => readonly TemplateNode[];
+
+/** A template as a parser read it. Comments are not part of it. */
+export interface TemplateTree {
+  readonly nodes: readonly TemplateNode[];
+  /** Each `{{ }}` body, by placeholder number. */
+  readonly expressions: readonly string[];
+}
+
+export type TemplateNode = TemplateElement | TemplateText;
+
+/**
+ * Authored bytes, entities and `{{ }}` included, and their offset into the template
+ * source. Only an adapter asked for positions writes it.
+ */
+export interface SourceText {
+  readonly text: string;
+  readonly at: number;
+}
+
+export interface TemplateElement {
+  readonly kind: 'element';
+  /** As the DOM's `localName` gives it, so SVG keeps its camel case. */
+  readonly tag: string;
+  readonly attributes: readonly TemplateAttribute[];
+  /** A `<template>`'s children are its content. */
+  readonly children: readonly TemplateNode[];
+  /** The offset of `<` in the source. Absent on an element the parser implied. */
+  readonly at?: number;
+}
+
+export interface TemplateAttribute {
+  /** The qualified name, as the DOM's `Attr.name` gives it. */
+  readonly name: string;
+  /** Decoded, with each `{{ }}` as a placeholder. */
+  readonly value: string;
+  /** The value as written. Valueless attributes point at their name. */
+  readonly source?: SourceText;
+}
+
+export interface TemplateText {
+  readonly kind: 'text';
+  /** Decoded, with each `{{ }}` as a placeholder. */
+  readonly value: string;
+  readonly source?: SourceText;
+}
+
+/* ── Compiled template (compiler.js) ───────────────────────────────────── */
+
+/**
+ * One lit template as data. `strings` has one more entry than `holes`, and each hole
+ * sits between two strings, as in a tagged template literal.
+ */
+export interface CompiledBody {
+  readonly strings: readonly string[];
+  readonly holes: readonly Hole[];
+  /** The markup sits inside `<svg>`. */
+  readonly svg: boolean;
+}
+
+/** A parsed expression and the label its errors and diagnostics quote. */
+export interface CompiledExpression {
+  readonly source: string;
+  readonly node: ExprNode;
+  readonly where: string;
+}
+
+/**
+ * An attribute value's literal runs and expressions in order. A lone expression
+ * yields its value unchanged, and anything else joins to a string.
+ */
+export type ValueParts = readonly (string | CompiledExpression)[];
+
+/** One binding, with the label a diagnostics report shows for it. */
+export type Hole =
+  | { readonly kind: 'text'; readonly expression: CompiledExpression; readonly where: string }
+  | { readonly kind: 'event'; readonly handler: CompiledExpression; readonly where: string }
+  | {
+      readonly kind: 'property';
+      readonly tag: string;
+      readonly name: string;
+      readonly expression: CompiledExpression;
+      readonly where: string;
+    }
+  | { readonly kind: 'boolean'; readonly expression: CompiledExpression; readonly where: string }
+  | {
+      readonly kind: 'attribute';
+      readonly tag: string;
+      readonly name: string;
+      readonly value: ValueParts;
+      readonly where: string;
+    }
+  | MergedHole
+  | {
+      readonly kind: 'fragment';
+      readonly property: string;
+      readonly params: readonly string[];
+      readonly body: CompiledBody;
+      readonly where: string;
+    }
+  | ConditionalHole
+  | {
+      readonly kind: 'for';
+      readonly alias: string;
+      readonly indexAlias: string;
+      readonly list: CompiledExpression;
+      readonly key: CompiledExpression | undefined;
+      readonly row: CompiledBody;
+      readonly where: string;
+    };
+
+/** `*if`, and the `*else` or `*else *if` after it. */
+export interface ConditionalHole {
+  readonly kind: 'if';
+  readonly test: CompiledExpression;
+  readonly branch: CompiledBody;
+  readonly alternate: ConditionalHole | { readonly kind: 'else'; readonly body: CompiledBody } | undefined;
+  readonly where: string;
+}
+
+/** Every source of one element's `class` or `style`. ADR-0135. */
+export interface MergedHole {
+  readonly kind: 'merged';
+  readonly name: 'class' | 'style';
+  /** Authored values, trimmed, without the empty ones. */
+  readonly statics: readonly string[];
+  readonly pieces: readonly MergedPiece[];
+  readonly where: string;
+}
+
+export type MergedPiece =
+  | { readonly kind: 'class-toggle'; readonly token: string; readonly test: CompiledExpression }
+  | { readonly kind: 'class'; readonly value: ValueParts }
+  | { readonly kind: 'style'; readonly tag: string; readonly value: ValueParts; readonly where: string }
+  | {
+      readonly kind: 'style-property';
+      readonly tag: string;
+      readonly property: string;
+      readonly unit: string | undefined;
+      readonly value: CompiledExpression;
+      readonly where: string;
+    };
+
 /**
  * Opaque values only the security bypass functions return. Application code can't
  * construct them or use one in another context.

@@ -3,10 +3,9 @@
  * thing the source did.
  *
  * A template is authored HTML, indented to be read and commented to be understood.
- * The runtime compiler reads it with `innerHTML` and a tree walk that skips comments
- * outright, so every byte of that indentation and every comment is paid for over the
- * wire and thrown away on arrival. In this repository's own applications it is a
- * third of the markup.
+ * The runtime compiler reads it through a tree that has no comments, so every byte
+ * of that indentation and every comment is paid for over the wire and thrown away
+ * on arrival. In this repository's own applications it is a third of the markup.
  *
  * Development serves the authored bytes and production serves these, so the "same
  * compiler over the same bytes" property that makes the optional bundle
@@ -20,8 +19,8 @@
  *
  * What it does:
  *
- *   - Drops comments, which the compiler skips anyway
- *     (`source/lib/core/template/template.js`, `COMMENT_NODE`).
+ *   - Drops comments, which the template reader leaves out anyway
+ *     (`source/lib/core/template/reader.js`).
  *   - Collapses each run of ASCII whitespace in text to one space. Conservative
  *     on purpose, because a run is never removed. `a<span> </span>b` and
  *     `a<span></span>b` are two different renderings, and only the author knows
@@ -41,9 +40,10 @@
  * whitespace collapsed. Both escape hatches above are markup the author writes on
  * the element, and `<pre>` is the one to reach for first.
  *
- * `{{ ... }}` bodies are lifted out before parsing and put back after, exactly as
- * the runtime compiler does and for the same reason, because `{{ a < b }}` in text
- * would otherwise be parsed as a tag.
+ * `{{ ... }}` bodies are lifted out before parsing and put back after, by the same
+ * reader the runtime compiler uses, because `{{ a < b }}` in text would otherwise be
+ * parsed as a tag. The proof compares the tree that reader builds, through parse5,
+ * which is the tree the compiler would walk. ADR-0146.
  *
  * parse5 owns HTML syntax here, as it does for `index.html` (ADR-0041). Its
  * normalisations, such as an implied `<tbody>`, lowercased attribute names and
@@ -59,7 +59,10 @@
 
 import { parseFragment, serialize } from 'parse5';
 
-import { INTERPOLATION } from '@srljs/core/lib/core/template/dialect.js';
+import { liftInterpolations, restoreInterpolations } from '@srljs/core/lib/core/template/reader.js';
+import { readTemplateTree, treeOf } from '../checks/template-tree.mjs';
+
+/** @import { TemplateElement, TemplateNode } from '@srljs/core/lib/core/template/types.js' */
 
 /**
  * The subset of a parse5 tree this module reads, spelled out for the same reason
@@ -92,9 +95,6 @@ const VERBATIM_CLASS = /^(?:whitespace-pre|whitespace-break-spaces)|white-space:
 /** `white-space` in an inline style, set to a value that keeps whitespace. */
 const VERBATIM_STYLE = /white-space\s*:\s*(?:pre|pre-wrap|pre-line|break-spaces)/u;
 
-/** The placeholder an interpolation is parked in. Matches `template.js`. */
-const PLACEHOLDER = /⟦(\d+)⟧/gu;
-
 /** A start tag's name, as the tokenizer reads it. */
 const START_TAG = /<([a-z][^\t\n\f\r />]*)/giu;
 
@@ -110,7 +110,7 @@ const START_TAG = /<([a-z][^\t\n\f\r />]*)/giu;
 export function minifyTemplate(source) {
   const { prepared, expressions } = liftInterpolations(source);
   const fragment = parseFragment(prepared);
-  if (dropsStartTag(prepared, fragment)) return source.trim();
+  if (dropsStartTag(prepared, treeOf(fragment, undefined, undefined))) return source.trim();
   squeeze(fragment, false);
   const minified = restoreInterpolations(serialize(fragment), expressions).trim();
 
@@ -133,15 +133,19 @@ export function minifyTemplate(source) {
  * Adjacent text nodes are joined because the DOM renders them as one. Runs of
  * whitespace are normalised because that is the change under test. A run that
  * existed still has to exist, which is what makes "collapse, never delete"
- * checkable. An element, an attribute or a word has to survive byte for byte, and
- * text inside a verbatim element has to survive exactly.
+ * checkable. An element, an attribute, a word or an expression has to survive byte
+ * for byte, and text inside a verbatim element has to survive exactly.
+ *
+ * The tokens come from the template tree, not from compiled output. Compiled strings
+ * join text and markup, so a whitespace rule there couldn't tell `<pre>` text from
+ * the rest.
  *
  * @param {string} source
  * @returns {string[]}
  */
 export function templateShape(source) {
-  const { prepared } = liftInterpolations(source);
-  const tokens = shapeOf(parseFragment(prepared), false, []);
+  const { nodes, expressions } = readTemplateTree(source);
+  const tokens = shapeOf(nodes, false, []).map((token) => restoreInterpolations(token, expressions));
   // The template's own edges. `trim()` is part of the transform, so leading and
   // trailing whitespace at the top level is not a difference.
   while (tokens[0] === 'text: ') tokens.shift();
@@ -150,12 +154,12 @@ export function templateShape(source) {
 }
 
 /**
- * @param {HtmlNode} node
+ * @param {readonly TemplateNode[]} nodes
  * @param {boolean} verbatim
  * @param {string[]} tokens
  * @returns {string[]}
  */
-function shapeOf(node, verbatim, tokens) {
+function shapeOf(nodes, verbatim, tokens) {
   let text = '';
   const flush = () => {
     if (text === '') return;
@@ -164,17 +168,15 @@ function shapeOf(node, verbatim, tokens) {
     text = '';
   };
 
-  for (const child of node.childNodes ?? []) {
-    if (child.nodeName === '#comment') continue;
-    if (child.nodeName === '#text') {
-      text += child.value ?? '';
+  for (const node of nodes) {
+    if (node.kind === 'text') {
+      text += node.value;
       continue;
     }
-    if (child.tagName === undefined) continue;
     flush();
-    tokens.push(`<${child.tagName} ${describeAttributes(child)}>`);
-    shapeOf(contentOf(child), verbatim || isVerbatim(child), tokens);
-    tokens.push(`</${child.tagName}>`);
+    tokens.push(`<${node.tag} ${describeAttributes(node)}>`);
+    shapeOf(node.children, verbatim || isVerbatim(node.tag, node.attributes), tokens);
+    tokens.push(`</${node.tag}>`);
   }
   flush();
   return tokens;
@@ -184,11 +186,11 @@ function shapeOf(node, verbatim, tokens) {
  * `class` is compared as a token list because collapsing it is the transform;
  * every other attribute is compared exactly.
  *
- * @param {HtmlNode} element
+ * @param {TemplateElement} element
  * @returns {string}
  */
 function describeAttributes(element) {
-  return (element.attrs ?? [])
+  return element.attributes
     .map(
       (attribute) =>
         `${attribute.name}=${
@@ -229,10 +231,10 @@ function describeToken(token) {
  * counts too, which costs that template its minification and nothing else.
  *
  * @param {string} source
- * @param {HtmlNode} fragment
+ * @param {readonly TemplateNode[]} nodes
  * @returns {boolean}
  */
-function dropsStartTag(source, fragment) {
+function dropsStartTag(source, nodes) {
   /** @type {Map<string, number>} */
   const written = new Map();
   for (const [, name = ''] of source.matchAll(START_TAG)) {
@@ -241,16 +243,16 @@ function dropsStartTag(source, fragment) {
   }
   /** @type {Map<string, number>} */
   const built = new Map();
-  /** @param {HtmlNode} node */
-  const count = (node) => {
-    for (const child of contentOf(node).childNodes ?? []) {
-      if (child.tagName === undefined) continue;
-      const tag = child.tagName.toLowerCase();
+  /** @param {readonly TemplateNode[]} children */
+  const count = (children) => {
+    for (const child of children) {
+      if (child.kind !== 'element') continue;
+      const tag = child.tag.toLowerCase();
       built.set(tag, (built.get(tag) ?? 0) + 1);
-      count(child);
+      count(child.children);
     }
   };
-  count(fragment);
+  count(nodes);
   return [...written].some(([tag, times]) => (built.get(tag) ?? 0) < times);
 }
 
@@ -295,7 +297,7 @@ function squeeze(node, verbatim) {
         attribute.value = attribute.value.replace(ASCII_WHITESPACE, ' ').trim();
       }
     }
-    squeeze(contentOf(child), verbatim || isVerbatim(child));
+    squeeze(contentOf(child), verbatim || isVerbatim(child.tagName, child.attrs ?? []));
     kept.push(child);
   }
 
@@ -303,14 +305,15 @@ function squeeze(node, verbatim) {
 }
 
 /**
- * Whether this element's whitespace is significant, by its own markup.
+ * Whether an element's whitespace is significant, by its own markup.
  *
- * @param {HtmlNode} element
+ * @param {string} tag
+ * @param {readonly { name: string, value: string }[]} attributes
  * @returns {boolean}
  */
-function isVerbatim(element) {
-  if (element.tagName !== undefined && VERBATIM_ELEMENTS.has(element.tagName)) return true;
-  for (const attribute of element.attrs ?? []) {
+function isVerbatim(tag, attributes) {
+  if (VERBATIM_ELEMENTS.has(tag)) return true;
+  for (const attribute of attributes) {
     if (attribute.name === 'class') {
       const tokens = attribute.value.split(ASCII_WHITESPACE);
       if (tokens.some((token) => VERBATIM_CLASS.test(token))) return true;
@@ -331,36 +334,4 @@ function contentOf(element) {
   return element.tagName === 'template' && element.content !== undefined
     ? element.content
     : element;
-}
-
-/**
- * Park every `{{ ... }}` body in a placeholder before the HTML parser sees it.
- *
- * The same pre-pass the runtime compiler runs, for the same reason. `{{ a < b }}`
- * in text content would be parsed as the start of a tag named `b`, and the
- * expression would be silently mangled into markup.
- *
- * @param {string} source
- * @returns {{ prepared: string, expressions: string[] }}
- */
-function liftInterpolations(source) {
-  /** @type {string[]} */
-  const expressions = [];
-  const prepared = source.replace(INTERPOLATION, (_all, body) => {
-    expressions.push(typeof body === 'string' ? body : '');
-    return `⟦${String(expressions.length - 1)}⟧`;
-  });
-  return { prepared, expressions };
-}
-
-/**
- * @param {string} text
- * @param {string[]} expressions
- * @returns {string}
- */
-function restoreInterpolations(text, expressions) {
-  return text.replace(PLACEHOLDER, (all, index) => {
-    const body = expressions[Number(index)];
-    return body === undefined ? all : `{{${body}}}`;
-  });
 }

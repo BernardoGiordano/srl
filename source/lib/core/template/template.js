@@ -18,28 +18,14 @@ import { html, nothing, svg } from 'lit';
 // `Directive` and `AsyncDirective` both come from lit's async-directive module.
 import { AsyncDirective, Directive, directive } from 'lit/async-directive.js';
 import { repeat } from 'lit/directives/repeat.js';
-import { compileExpression } from '@core/template/expression.js';
-import {
-  classifyAttributeName,
-  classifyBindingTarget,
-  FOR_HEAD,
-  FOR_INDEX_CLAUSE,
-  FOR_KEY_CLAUSE,
-  FOR_LOCALS,
-  INTERPOLATION,
-  isAnimationSink,
-  parseFragmentHead,
-  refusedContent,
-  refusedProperty,
-  refusedStaticAttribute,
-  REFUSED_ELEMENTS,
-  securityContextFor,
-  VOID_ELEMENTS,
-} from '@core/template/dialect.js';
+import { compileTree, trimPart } from '@core/template/compiler.js';
+import { domTree } from '@core/template/dom-tree.js';
+import { compileParsed } from '@core/template/expression.js';
+import { FOR_LOCALS } from '@core/template/dialect.js';
+import { readTemplate } from '@core/template/reader.js';
 import { effect } from '@core/foundation/reactive.js';
 import { pinned } from '@core/foundation/pins.js';
 import { beginBindingUpdate, labelBinding } from '@core/diagnostics/updates.js';
-import { OWNER_ATTRIBUTE } from '@core/elements/style-scope.js';
 import {
   attributeSinkFor,
   propertySinkFor,
@@ -50,32 +36,23 @@ import {
 import '@core/localization/i18n.js';
 
 /** @import { BindingUpdateCause } from '@core/diagnostics/types.js' */
-/** @import { CompiledTemplate, Evaluator, Scope, TemplateChunks, TemplateFragment, TemplateLocals } from '@core/template/types.js' */
-
 /**
- * A Trusted Types policy for framework-owned template source. It stays private to
- * this module, so application code can't use it to bypass sanitization.
- *
- * It returns its input. Its only sink is the inert `<template>` the compiler walks,
- * and the compiler refuses what a template may not hold before anything reaches lit.
- * Sanitizing here would strip the bindings the compiler needs.
- *
- * @typedef {{ createHTML(value: string): unknown }} TemplatePolicy
- * @typedef {{ createPolicy(name: string, rules: { createHTML(value: string): string }): TemplatePolicy }} TemplatePolicyFactory
+ * @import {
+ *   CompiledBody,
+ *   CompiledExpression,
+ *   CompiledTemplate,
+ *   ConditionalHole,
+ *   Evaluator,
+ *   Hole,
+ *   MergedHole,
+ *   MergedPiece,
+ *   Scope,
+ *   TemplateChunks,
+ *   TemplateFragment,
+ *   TemplateLocals,
+ *   ValueParts,
+ * } from '@core/template/types.js'
  */
-const templatePolicyFactory = /** @type {{ trustedTypes?: TemplatePolicyFactory }} */ (
-  /** @type {unknown} */ (globalThis)
-).trustedTypes;
-const templatePolicy = templatePolicyFactory?.createPolicy('ui-test-template', {
-  createHTML: (value) => value,
-});
-
-/** @param {HTMLTemplateElement} template @param {string} source */
-function setTemplateSource(template, source) {
-  template.innerHTML = /** @type {string} */ (
-    /** @type {unknown} */ (templatePolicy?.createHTML(source) ?? source)
-  );
-}
 
 /* ── Registry ──────────────────────────────────────────────────────────── */
 
@@ -413,81 +390,7 @@ function renderRevision(compiled) {
   }
 }
 
-/* ── Interpolation pre-pass ────────────────────────────────────────────── */
-
-/**
- * `{{ ... }}` bodies are replaced with `⟦n⟧` placeholders before the HTML parser sees
- * the source. Otherwise `{{ a < b }}` would parse as the start of a `<b>` tag.
- */
-const PLACEHOLDER = /⟦(\d+)⟧/u;
-const PLACEHOLDER_ALL = /⟦(\d+)⟧/gu;
-
-/**
- * @param {string} source
- * @returns {{ prepared: string, expressions: string[] }}
- */
-function liftInterpolations(source) {
-  /** @type {string[]} */
-  const expressions = [];
-  const prepared = source.replace(INTERPOLATION, (_all, body) => {
-    expressions.push(typeof body === 'string' ? body : '');
-    return `⟦${String(expressions.length - 1)}⟧`;
-  });
-  return { prepared, expressions };
-}
-
-/* ── Chunk accumulation ────────────────────────────────────────────────── */
-
-/**
- * Collects the static strings and binding evaluators that become one lit template.
- * The strings array is built once, because lit caches on its identity.
- */
-class Chunks {
-  /** @type {string[]} */
-  #parts = [];
-  #current = '';
-  /** @type {Evaluator[]} */
-  #values = [];
-  #svg;
-
-  /** @param {boolean} svg The markup sits inside `<svg>`. */
-  constructor(svg) {
-    this.#svg = svg;
-  }
-
-  /** @param {string} text */
-  text(text) {
-    this.#current += text;
-  }
-
-  /**
-   * @param {Evaluator} evaluator
-   * @param {string} where Where the expression is written, for a diagnostics report.
-   */
-  hole(evaluator, where) {
-    // Every binding passes through here with its final evaluator, so the diagnostics
-    // label attaches here.
-    labelBinding(evaluator, where);
-    this.#parts.push(this.#current);
-    this.#current = '';
-    this.#values.push(evaluator);
-  }
-
-  /** @returns {TemplateChunks} */
-  finish() {
-    this.#parts.push(this.#current);
-
-    const strings = /** @type {string[] & { raw?: readonly string[] }} */ ([...this.#parts]);
-    // lit reads `strings.raw`. It is non-enumerable, so the array still looks plain.
-    Object.defineProperty(strings, 'raw', { value: Object.freeze([...this.#parts]) });
-
-    return {
-      strings: /** @type {TemplateStringsArray} */ (/** @type {unknown} */ (strings)),
-      values: this.#values,
-      svg: this.#svg,
-    };
-  }
-}
+/* ── Bindings ──────────────────────────────────────────────────────────── */
 
 /**
  * Gives each compiled binding its own signal dependencies and lit Part, so a signal
@@ -672,6 +575,9 @@ const fragmentInstance = directive(FragmentDirective);
  * Compile template source into a render function. Application code uses
  * `loadTemplate`.
  *
+ * The browser's `<template>` reads the source, compiler.js walks the tree, and
+ * `link` turns its plan into lit strings and evaluators. ADR-0146.
+ *
  * @param {string} source
  * @param {string} where URL or label used in error messages.
  * @param {string} [owner] The styled Element whose tag every rendered element carries.
@@ -679,16 +585,7 @@ const fragmentInstance = directive(FragmentDirective);
  * @internal
  */
 export function compileTemplate(source, where, owner) {
-  const { prepared, expressions } = liftInterpolations(source);
-
-  const holder = document.createElement('template');
-  setTemplateSource(holder, prepared);
-
-  /** @type {CompileContext} */
-  const context = { where, expressions, owner, svg: false };
-  const chunks = new Chunks(false);
-  compileNodes([...holder.content.childNodes], context, chunks);
-  const compiled = chunks.finish();
+  const compiled = link(compileTree(readTemplate(source, domTree), where, owner));
 
   /**
    * One scope per host, for the host's lifetime. Each render bumps its version
@@ -743,431 +640,155 @@ function childLocals(parent) {
 }
 
 /**
- * @typedef {object} CompileContext
- * @property {string} where
- * @property {string[]} expressions
- * @property {string | undefined} owner
- * @property {boolean} svg The element being compiled sits inside `<svg>`.
- */
-
-/**
  * One `*for` row's scope, and the parent version it was last refreshed against.
  *
  * @typedef {{ scope: Scope, parentVersion: number }} Row
  */
 
-/**
- * @param {Node[]} nodes
- * @param {CompileContext} context
- * @param {Chunks} chunks
- */
-function compileNodes(nodes, context, chunks) {
-  /** @type {Set<Node>} */
-  const consumed = new Set();
-
-  for (const node of nodes) {
-    if (consumed.has(node)) continue;
-
-    if (node.nodeType === Node.TEXT_NODE) {
-      compileText(node.textContent ?? '', context, chunks);
-      continue;
-    }
-    if (node.nodeType === Node.COMMENT_NODE) continue;
-    if (!(node instanceof Element)) continue;
-
-    compileElement(node, context, chunks, consumed);
-  }
-}
+/* ── Linking ───────────────────────────────────────────────────────────── */
 
 /**
- * @param {string} text
- * @param {CompileContext} context
- * @param {Chunks} chunks
- */
-function compileText(text, context, chunks) {
-  for (const piece of splitPlaceholders(text)) {
-    if (typeof piece === 'string') chunks.text(escapeText(piece));
-    else chunks.hole(expressionAt(piece, context, false), interpolationWhere(piece, context));
-  }
-}
-
-/**
- * @param {Element} element
- * @param {CompileContext} context
- * @param {Chunks} chunks
- * @param {Set<Node>} consumed
- */
-function compileElement(element, context, chunks, consumed) {
-  const tag = element.localName;
-
-  const refused = REFUSED_ELEMENTS.get(tag);
-  if (refused !== undefined) throw new Error(`${context.where} contains <${tag}>. ${refused}`);
-
-  const structuralFor = element.getAttribute('*for');
-  const structuralIf = element.getAttribute('*if');
-
-  if (structuralFor !== null && structuralIf !== null) {
-    throw new Error(
-      `<${tag}> in ${context.where} carries both *for and *if. Wrap one in an ` +
-        `element of its own, so which applies first is written down rather than guessed.`,
-    );
-  }
-
-  if (structuralFor !== null) {
-    element.removeAttribute('*for');
-    chunks.hole(
-      compileFor(element, structuralFor, context),
-      `${context.where} *for="${structuralFor}"`,
-    );
-    return;
-  }
-
-  if (structuralIf !== null) {
-    element.removeAttribute('*if');
-    chunks.hole(
-      compileIf(element, structuralIf, context, consumed),
-      `${context.where} *if="${structuralIf}"`,
-    );
-    return;
-  }
-
-  if (element.hasAttribute('*else')) {
-    throw new Error(
-      `<${tag}> in ${context.where} has *else but the element before it has no *if.`,
-    );
-  }
-
-  // A `<template>` reaching here lacks a fragment head or an element to belong to.
-  // Its children sit in `content`, where nothing would compile them, so throw.
-  if (tag === 'template') {
-    throw new Error(
-      element.hasAttribute('*fragment')
-        ? `<template *fragment> in ${context.where} has no element to belong to. ` +
-          `A fragment is a property of the element it is written inside.`
-        : `<template> in ${context.where} has no *fragment. A template element renders ` +
-          `nothing on its own; declare it as <template *fragment="name(row)"> inside ` +
-          `the element that renders it.`,
-    );
-  }
-
-  if (element.hasAttribute('*fragment')) {
-    throw new Error(
-      `<${tag}> in ${context.where} has *fragment. Only <template> may declare one, ` +
-        `so unrendered markup is never mistaken for markup that renders.`,
-    );
-  }
-
-  // Fragments first, because they compile to property bindings inside the start tag.
-  const fragments = takeFragments(element, context);
-
-  chunks.text(`<${tag}`);
-  compileAttributes(element, context, chunks);
-  if (context.owner !== undefined) chunks.text(` ${OWNER_ATTRIBUTE}="${context.owner}"`);
-  for (const fragment of fragments) {
-    chunks.text(` .${fragment.property}=`);
-    chunks.hole(fragment.evaluate, `${context.where} *fragment ${fragment.property}`);
-  }
-  chunks.text('>');
-
-  if (!VOID_ELEMENTS.has(tag)) {
-    const content = refusedContent(tag);
-    if (content !== undefined && PLACEHOLDER.test(element.textContent ?? '')) {
-      throw new Error(`<${tag}> in ${context.where} holds a {{ }} binding. ${content}`);
-    }
-    compileNodes([...element.childNodes], childContext(tag, context), chunks);
-    chunks.text(`</${tag}>`);
-  }
-}
-
-/**
- * The context an element's children compile in. `<svg>` switches its children to
- * SVG, and `<foreignObject>` switches them back to HTML.
+ * Turn a compiled body into the strings and evaluators lit renders. The strings
+ * array is built once, because lit caches on its identity.
  *
- * @param {string} tag
- * @param {CompileContext} context
- * @returns {CompileContext}
+ * @param {CompiledBody} body
+ * @returns {TemplateChunks}
  */
-function childContext(tag, context) {
-  if (tag === 'svg' && !context.svg) return { ...context, svg: true };
-  if (tag === 'foreignObject' && context.svg) return { ...context, svg: false };
-  return context;
-}
+function link(body) {
+  const strings = /** @type {string[] & { raw?: readonly string[] }} */ ([...body.strings]);
+  // lit reads `strings.raw`. It is non-enumerable, so the array still looks plain.
+  Object.defineProperty(strings, 'raw', { value: Object.freeze([...body.strings]) });
 
-/**
- * Remove this element's `<template *fragment>` children and compile each into a
- * property binding on the element.
- *
- * @param {Element} element
- * @param {CompileContext} context
- * @returns {{ property: string, evaluate: Evaluator }[]}
- */
-function takeFragments(element, context) {
-  /** @type {{ property: string, evaluate: Evaluator }[]} */
-  const fragments = [];
-  /** @type {Set<string>} */
-  const seen = new Set();
+  const values = body.holes.map((hole) => {
+    const evaluate = linkHole(hole);
+    // Every binding passes through here with its final evaluator, so the diagnostics
+    // label attaches here.
+    labelBinding(evaluate, hole.where);
+    return evaluate;
+  });
 
-  for (const child of [...element.children]) {
-    const source = child.getAttribute('*fragment');
-    if (source === null) continue;
-    if (child.localName !== 'template') continue;
-
-    const head = parseFragmentHead(source);
-    if (head === undefined) {
-      throw new Error(
-        `Cannot read *fragment="${source}" in ${context.where}. ` +
-          `Expected *fragment="name(local, local)" with distinct local names.`,
-      );
-    }
-
-    const { property, params } = head;
-
-    // A fragment is a function, and these names only accept strings (event
-    // properties, forbidden members, markup or URL sinks), so the name is refused.
-    if (
-      refusedProperty(property, element.localName) !== undefined ||
-      securityContextFor(element.localName, property) !== undefined
-    ) {
-      throw new Error(
-        `<${element.localName}> in ${context.where} declares *fragment ${property}. ` +
-          `That property is a text sink, not a place a fragment can go.`,
-      );
-    }
-
-    if (seen.has(property)) {
-      throw new Error(
-        `<${element.localName}> in ${context.where} declares *fragment ${property} twice.`,
-      );
-    }
-    seen.add(property);
-
-    child.remove();
-    fragments.push({
-      property,
-      // `of` only matters to the checker. At runtime a local is whatever was passed.
-      evaluate: compileFragment(
-        /** @type {HTMLTemplateElement} */ (child),
-        property,
-        params.map((param) => param.name),
-        context,
-      ),
-    });
-  }
-
-  return fragments;
-}
-
-/**
- * Compile a fragment body and return the evaluator that binds it to a scope.
- *
- * The function is cached per declaring scope, so the property keeps the same value
- * across renders. A new function on each render would retrigger elements that react
- * to the property, such as `<ui-table-column>`.
- *
- * @param {HTMLTemplateElement} element
- * @param {string} property
- * @param {readonly string[]} params
- * @param {CompileContext} context
- * @returns {Evaluator}
- */
-function compileFragment(element, property, params, context) {
-  const chunks = new Chunks(context.svg);
-  // The HTML parser puts a template's children in `content`.
-  compileNodes([...element.content.childNodes], { ...context, where: `${context.where} *fragment ${property}` }, chunks);
-  const body = chunks.finish();
-
-  /** @type {WeakMap<Scope, TemplateFragment>} */
-  const byScope = new WeakMap();
-
-  return (scope) => {
-    let fragment = byScope.get(scope);
-    if (fragment === undefined) {
-      fragment = (...args) => fragmentInstance(body, scope, params, args);
-      byScope.set(scope, fragment);
-    }
-    return fragment;
+  return {
+    strings: /** @type {TemplateStringsArray} */ (/** @type {unknown} */ (strings)),
+    values,
+    svg: body.svg,
   };
 }
 
 /**
- * @param {Element} element
- * @param {CompileContext} context
- * @param {Chunks} chunks
+ * @param {Hole} hole
+ * @returns {Evaluator}
  */
-function compileAttributes(element, context, chunks) {
-  /** @type {MergedAttribute} */
-  const classes = { name: 'class', statics: [], pieces: [] };
-  /** @type {MergedAttribute} */
-  const styles = { name: 'style', statics: [], pieces: [] };
-
-  for (const attribute of [...element.attributes]) {
-    const { name, value } = attribute;
-
-    if (name === '*else') continue;
-
-    // Only the compiler writes ownership. ADR-0119.
-    if (name === OWNER_ATTRIBUTE || name === `[${OWNER_ATTRIBUTE}]`) {
-      throw new Error(
-        `<${element.localName}> in ${context.where} writes ${OWNER_ATTRIBUTE}, which the ` +
-          "template compiler stamps to scope an Element's stylesheet.",
-      );
-    }
-
-    const syntax = classifyAttributeName(name);
-    const target = syntax.kind === 'binding' ? classifyBindingTarget(syntax.target).name : name;
-    if (isAnimationSink(element.localName, target) &&
-        (syntax.kind === 'binding' || splitPlaceholders(value).some((piece) => typeof piece !== 'string'))) {
-      throw new Error(`${context.where} binds an SVG animation target or value. Use static animation attributes.`);
-    }
-
-    if (syntax.kind === 'inline-handler') {
-      throw new Error(
-        `<${element.localName} ${name}> in ${context.where}: inline event handler ` +
-          `attributes are not supported. Use (${syntax.event})="handler()".`,
-      );
-    }
-
-    if (syntax.kind === 'reserved-name') {
-      throw new Error(`<${element.localName}> in ${context.where}: ${syntax.reason}`);
-    }
-
-    if (syntax.kind === 'event') {
-      const { event } = syntax;
-      const handler = compileExpression(value, `${context.where} (${event})`, {
-        allowAssignment: true,
-      });
-      chunks.text(` @${event}=`);
-      chunks.hole(
-        (scope) =>
-          /** @param {Event} domEvent */
-          (domEvent) => {
-            // `childLocals`, because a spread would drop inherited `*for` variables.
-            const locals = childLocals(scope.locals);
-            locals.$event = domEvent;
-            handler({ host: scope.host, locals, version: scope.version });
-          },
-        `${context.where} (${event})`,
-      );
-      continue;
-    }
-
-    if (syntax.kind === 'binding') {
-      const classified = classifyBindingTarget(syntax.target);
-      const where = `${context.where} [${syntax.target}]`;
-      if (classified.kind === 'class-toggle') {
-        const test = compileExpression(value, where);
-        const token = classified.name;
-        classes.pieces.push((scope) => (test(scope) ? token : null));
-        continue;
-      }
-      if (classified.kind === 'style-property') {
-        styles.pieces.push(
-          styleProperty(element, classified.name, classified.unit, compileExpression(value, where), where),
-        );
-        continue;
-      }
-      if (classified.kind === 'attribute' && classified.name === 'class') {
-        const evaluate = compileExpression(value, where);
-        classes.pieces.push((scope) => classTokens(evaluate(scope)));
-        continue;
-      }
-      if (classified.kind === 'attribute' && classified.name === 'style') {
-        styles.pieces.push(
-          throughStyle(compileExpression(value, where), attributeSinkFor(element.localName, 'style', where)),
-        );
-        continue;
-      }
-      compileBinding(element, syntax.target, value, context, chunks);
-      continue;
-    }
-
-    // A plain attribute may still interpolate, for example
-    //   class="rounded border {{ active ? 'bg-sky-50' : 'bg-white' }}"
-    const pieces = splitPlaceholders(value);
-    const merged = name === 'class' ? classes : name === 'style' ? styles : undefined;
-    if (pieces.length === 1 && typeof pieces[0] === 'string') {
-      const refused = refusedStaticAttribute(element.localName, name);
-      if (refused !== undefined) throw new Error(`<${element.localName}> in ${context.where}: ${refused}`);
-      if (merged !== undefined) {
-        merged.statics.push(value);
-        continue;
-      }
-      chunks.text(value === '' ? ` ${name}` : ` ${name}="${escapeAttribute(value)}"`);
-      continue;
-    }
-
-    const evaluate = compileInterpolatedAttribute(pieces, context);
-    const where = `${context.where} ${name} interpolation`;
-    if (merged === classes) {
-      classes.pieces.push((scope) => classTokens(evaluate(scope)));
-      continue;
-    }
-    if (merged === styles) {
-      styles.pieces.push(throughStyle(evaluate, attributeSinkFor(element.localName, name, where)));
-      continue;
-    }
-    chunks.text(` ${name}="`);
-    chunks.hole(throughSink(evaluate, attributeSinkFor(element.localName, name, where)), where);
-    chunks.text('"');
+function linkHole(hole) {
+  switch (hole.kind) {
+    case 'text':
+    case 'boolean':
+      return evaluator(hole.expression);
+    case 'event':
+      return linkEvent(hole.handler);
+    case 'property':
+      return throughSink(evaluator(hole.expression), propertySinkFor(hole.tag, hole.name, hole.where));
+    case 'attribute':
+      return throughSink(valueOf(hole.value), attributeSinkFor(hole.tag, hole.name, hole.where));
+    case 'merged':
+      return linkMerged(hole);
+    case 'fragment':
+      return linkFragment(link(hole.body), hole.params);
+    case 'if':
+      return linkIf(hole);
+    case 'for':
+      return linkFor(hole);
   }
-
-  compileMerged(classes, ' ', context, chunks);
-  compileMerged(styles, '; ', context, chunks);
 }
 
 /**
- * Every source of one `class` or `style` attribute on an element. ADR-0135.
- *
- * `statics` are the authored values, which need no sanitizing. Each piece evaluates to
- * a part of the value, or null when it contributes nothing.
- *
- * @typedef {{ name: 'class' | 'style', statics: string[], pieces: Evaluator[] }} MergedAttribute
+ * @param {CompiledExpression} expression
+ * @returns {Evaluator}
  */
+function evaluator(expression) {
+  return compileParsed(expression.node, expression.where);
+}
 
 /**
- * Write one `class` or `style` attribute from all its sources.
+ * A plain attribute keeps lit's string coercion, so an object renders as its
+ * JavaScript string. A lone expression keeps its value, which lets TrustedHTML reach
+ * sinks such as `srcdoc` without string concatenation.
  *
- * Angular merges `class="base"` with `[class]` and `[class.on]`, and an application
- * coming from it writes them together. lit allows one binding per attribute name, so
- * the sources are joined into one value and the binding owns the whole attribute. An
- * attribute with no dynamic source stays static markup.
- *
- * @param {MergedAttribute} merged
- * @param {string} separator
- * @param {CompileContext} context
- * @param {Chunks} chunks
+ * @param {ValueParts} parts
+ * @returns {Evaluator}
  */
-function compileMerged(merged, separator, context, chunks) {
-  const statics = merged.statics.map((value) => trimPart(value, merged.name)).filter((value) => value !== '');
-  if (merged.pieces.length === 0) {
-    if (merged.statics.length > 0) chunks.text(` ${merged.name}="${escapeAttribute(statics.join(separator))}"`);
-    return;
-  }
+function valueOf(parts) {
+  const compiled = parts.map((part) => (typeof part === 'string' ? part : evaluator(part)));
+  const [only] = compiled;
+  if (compiled.length === 1 && typeof only === 'function') return only;
 
-  const where = `${context.where} ${merged.name}`;
-  const { pieces } = merged;
-  chunks.text(` ${merged.name}="`);
-  chunks.hole((scope) => {
+  return (scope) =>
+    compiled
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string
+      .map((part) => (typeof part === 'string' ? part : String(part(scope) ?? '')))
+      .join('');
+}
+
+/**
+ * @param {CompiledExpression} expression
+ * @returns {Evaluator}
+ */
+function linkEvent(expression) {
+  const handler = evaluator(expression);
+  return (scope) =>
+    /** @param {Event} domEvent */
+    (domEvent) => {
+      // `childLocals`, because a spread would drop inherited `*for` variables.
+      const locals = childLocals(scope.locals);
+      locals.$event = domEvent;
+      handler({ host: scope.host, locals, version: scope.version });
+    };
+}
+
+/**
+ * Write one `class` or `style` attribute from all its sources. ADR-0135.
+ *
+ * @param {MergedHole} hole
+ * @returns {Evaluator}
+ */
+function linkMerged(hole) {
+  const { name, statics } = hole;
+  const separator = name === 'class' ? ' ' : '; ';
+  const pieces = hole.pieces.map(linkPiece);
+
+  return (scope) => {
     const parts = [...statics];
     for (const piece of pieces) {
       const part = piece(scope);
       if (typeof part !== 'string') continue;
-      const trimmed = trimPart(part, merged.name);
+      const trimmed = trimPart(part, name);
       if (trimmed !== '') parts.push(trimmed);
     }
     return parts.length === 0 ? nothing : parts.join(separator);
-  }, where);
-  chunks.text('"');
+  };
 }
 
 /**
- * @param {string} value
- * @param {'class' | 'style'} name
- * @returns {string}
+ * Each piece evaluates to a part of the value, or null when it contributes nothing.
+ *
+ * @param {MergedPiece} piece
+ * @returns {Evaluator}
  */
-function trimPart(value, name) {
-  const trimmed = value.trim();
-  return name === 'style' ? trimmed.replace(/;+$/u, '').trim() : trimmed;
+function linkPiece(piece) {
+  switch (piece.kind) {
+    case 'class-toggle': {
+      const test = evaluator(piece.test);
+      const { token } = piece;
+      return (scope) => (test(scope) ? token : null);
+    }
+    case 'class': {
+      const evaluate = valueOf(piece.value);
+      return (scope) => classTokens(evaluate(scope));
+    }
+    case 'style':
+      return throughStyle(valueOf(piece.value), attributeSinkFor(piece.tag, 'style', piece.where));
+    case 'style-property':
+      return styleProperty(piece.tag, piece.property, piece.unit, evaluator(piece.value), piece.where);
+  }
 }
 
 /**
@@ -1214,15 +835,15 @@ const STYLE_VALUE_BREAK = /[;{}]/u;
  * One `[style.property.unit]` declaration. Null, undefined, false and the empty string
  * leave the property unset, as `style.setProperty` does for them.
  *
- * @param {Element} element
+ * @param {string} tag
  * @param {string} property
  * @param {string | undefined} unit
  * @param {Evaluator} evaluate
  * @param {string} where
  * @returns {Evaluator}
  */
-function styleProperty(element, property, unit, evaluate, where) {
-  const sink = attributeSinkFor(element.localName, 'style', where);
+function styleProperty(tag, property, unit, evaluate, where) {
+  const sink = attributeSinkFor(tag, 'style', where);
   return (scope) => {
     const value = evaluate(scope);
     if (value === null || value === undefined || value === false || value === '') return null;
@@ -1237,91 +858,45 @@ function styleProperty(element, property, unit, evaluate, where) {
 }
 
 /**
- * @param {Element} element
- * @param {string} target Inside of the brackets: `href`, `?disabled`, `.limit`.
- * @param {string} source
- * @param {CompileContext} context
- * @param {Chunks} chunks
+ * The evaluator that binds a fragment body to a scope.
+ *
+ * The function is cached per declaring scope, so the property keeps the same value
+ * across renders. A new function on each render would retrigger elements that react
+ * to the property, such as `<ui-table-column>`.
+ *
+ * @param {TemplateChunks} body
+ * @param {readonly string[]} params
+ * @returns {Evaluator}
  */
-function compileBinding(element, target, source, context, chunks) {
-  const where = `${context.where} [${target}]`;
-  const classified = classifyBindingTarget(target);
-  const { name } = classified;
+function linkFragment(body, params) {
+  /** @type {WeakMap<Scope, TemplateFragment>} */
+  const byScope = new WeakMap();
 
-  switch (classified.kind) {
-    case 'inline-handler':
-      throw new Error(
-        `<${element.localName}> in ${context.where} binds inline event attribute ${target}. ` +
-          `Use (${target.slice(2)})="handler()".`,
-      );
-    case 'empty-property':
-      throw new Error(`<${element.localName}> in ${context.where} has an empty property binding.`);
-    case 'empty-attribute':
-      throw new Error(`<${element.localName}> in ${context.where} has an empty [] binding.`);
-    case 'reserved-name':
-    case 'refused':
-      throw new Error(`<${element.localName}> in ${context.where}: ${classified.reason ?? ''}`);
-    default:
-      break;
-  }
-
-  const evaluate = compileExpression(source, where);
-
-  if (classified.kind === 'property') {
-    // Resolving the sink also rejects a dangerous target at compile time.
-    chunks.text(` .${name}=`);
-    chunks.hole(throughSink(evaluate, propertySinkFor(element.localName, name, where)), where);
-    return;
-  }
-
-  if (classified.kind === 'boolean') {
-    chunks.text(` ?${name}=`);
-    chunks.hole(evaluate, where);
-    return;
-  }
-
-  chunks.text(` ${name}="`);
-  chunks.hole(throughSink(evaluate, attributeSinkFor(element.localName, name, where)), where);
-  chunks.text('"');
+  return (scope) => {
+    let fragment = byScope.get(scope);
+    if (fragment === undefined) {
+      fragment = (...args) => fragmentInstance(body, scope, params, args);
+      byScope.set(scope, fragment);
+    }
+    return fragment;
+  };
 }
 
 /**
- * @param {Element} element
- * @param {string} source
- * @param {CompileContext} context
- * @param {Set<Node>} consumed
+ * @param {ConditionalHole} hole
  * @returns {Evaluator}
  */
-function compileIf(element, source, context, consumed) {
-  const test = compileExpression(source, `${context.where} *if`);
-  const branch = compileSubtree(element, context);
+function linkIf(hole) {
+  const test = evaluator(hole.test);
+  const branch = link(hole.branch);
 
   /** @type {Evaluator | undefined} */
   let alternate;
-  const next = nextElement(element);
-  if (next?.hasAttribute('*else') === true) {
-    next.removeAttribute('*else');
-    consumed.add(next);
-    // Whitespace between the pair goes with the `*else` branch, or it would render as
-    // a stray text node.
-    for (const between of nodesBetween(element, next)) consumed.add(between);
-
-    // `*else *if` continues the chain. Compiling it here, with the caller's
-    // `consumed`, keeps the walk from rendering the chain's own `*else` again.
-    const chained = next.getAttribute('*if');
-    if (chained === null) {
-      const chunks = compileSubtree(next, context);
-      alternate = (scope) => renderChunks(chunks, scope);
-    } else {
-      if (next.hasAttribute('*for')) {
-        throw new Error(
-          `<${next.localName}> in ${context.where} carries both *for and *if. Wrap one in an ` +
-            `element of its own, so which applies first is written down rather than guessed.`,
-        );
-      }
-      next.removeAttribute('*if');
-      alternate = compileIf(next, chained, context, consumed);
-    }
+  if (hole.alternate?.kind === 'else') {
+    const chunks = link(hole.alternate.body);
+    alternate = (scope) => renderChunks(chunks, scope);
+  } else if (hole.alternate !== undefined) {
+    alternate = linkIf(hole.alternate);
   }
 
   return (scope) => {
@@ -1331,50 +906,17 @@ function compileIf(element, source, context, consumed) {
 }
 
 /**
- * `*for="user of users"`, with optional clauses defined in dialect.js. Without `key`,
- * a reorder re-renders every row. The locals in `FOR_LOCALS` are always in scope.
+ * `*for`. Without `key`, a reorder re-renders every row. The locals in `FOR_LOCALS`
+ * are always in scope.
  *
- * @param {Element} element
- * @param {string} source
- * @param {CompileContext} context
+ * @param {Extract<Hole, { kind: 'for' }>} hole
  * @returns {Evaluator}
  */
-function compileFor(element, source, context) {
-  const where = `${context.where} *for`;
-  const [head = '', ...clauses] = source.split(';');
-
-  const parsed = FOR_HEAD.exec(head);
-  if (parsed === null) {
-    throw new Error(
-      `Cannot read *for="${source}" in ${context.where}. ` +
-        `Expected *for="item of items", optionally followed by "; key: expr" or "; index as name".`,
-    );
-  }
-  const [, alias = '', listSource = ''] = parsed;
-
-  /** @type {Evaluator | undefined} */
-  let key;
-  let indexAlias = '$index';
-
-  for (const clause of clauses) {
-    const trimmed = clause.trim();
-    if (trimmed === '') continue;
-
-    const keyed = FOR_KEY_CLAUSE.exec(trimmed);
-    if (keyed?.[1] !== undefined) {
-      key = compileExpression(keyed[1], `${where} key`);
-      continue;
-    }
-    const indexed = FOR_INDEX_CLAUSE.exec(trimmed);
-    if (indexed?.[1] !== undefined) {
-      indexAlias = indexed[1];
-      continue;
-    }
-    throw new Error(`Cannot read *for clause "${trimmed}" in ${context.where}.`);
-  }
-
-  const list = compileExpression(listSource, `${where} list`);
-  const row = compileSubtree(element, context);
+function linkFor(hole) {
+  const { alias, indexAlias } = hole;
+  const key = hole.key === undefined ? undefined : evaluator(hole.key);
+  const list = evaluator(hole.list);
+  const row = link(hole.row);
 
   /**
    * Row scopes held by position, per enclosing scope. One compiled `*for` serves
@@ -1439,88 +981,7 @@ function compileFor(element, source, context) {
   };
 }
 
-/**
- * Compile one element as its own template, so lit can insert and remove a structural
- * directive's body as a unit.
- *
- * @param {Element} element
- * @param {CompileContext} context
- * @returns {TemplateChunks}
- */
-function compileSubtree(element, context) {
-  const chunks = new Chunks(context.svg);
-  compileElement(element, context, chunks, new Set());
-  return chunks.finish();
-}
-
 /* ── Small helpers ─────────────────────────────────────────────────────── */
-
-/**
- * @param {string} text
- * @returns {(string | number)[]}
- */
-function splitPlaceholders(text) {
-  if (!PLACEHOLDER.test(text)) return [text];
-
-  /** @type {(string | number)[]} */
-  const pieces = [];
-  let last = 0;
-  PLACEHOLDER_ALL.lastIndex = 0;
-
-  for (const match of text.matchAll(PLACEHOLDER_ALL)) {
-    if (match.index > last) pieces.push(text.slice(last, match.index));
-    pieces.push(Number(match[1]));
-    last = match.index + match[0].length;
-  }
-  if (last < text.length) pieces.push(text.slice(last));
-  return pieces;
-}
-
-/**
- * @param {number} index
- * @param {CompileContext} context
- * @param {boolean} allowAssignment
- * @returns {Evaluator}
- */
-function expressionAt(index, context, allowAssignment) {
-  const source = context.expressions[index];
-  if (source === undefined) throw new Error(`Lost interpolation ${String(index)} in ${context.where}.`);
-  return compileExpression(source, interpolationWhere(index, context), { allowAssignment });
-}
-
-/**
- * How one `{{ }}` is named in an error and in a diagnostics report.
- *
- * @param {number} index
- * @param {CompileContext} context
- * @returns {string}
- */
-function interpolationWhere(index, context) {
-  return `${context.where} {{ ${(context.expressions[index] ?? '').trim()} }}`;
-}
-
-/**
- * Compile a plain attribute with `{{ }}` expressions into one value. A single Part
- * lets TrustedHTML reach sinks such as `srcdoc` without string concatenation.
- *
- * @param {(string | number)[]} pieces
- * @param {CompileContext} context
- * @returns {Evaluator}
- */
-function compileInterpolatedAttribute(pieces, context) {
-  const compiled = pieces.map((piece) =>
-    typeof piece === 'string' ? piece : expressionAt(piece, context, false),
-  );
-  if (compiled.length === 1 && typeof compiled[0] === 'function') return compiled[0];
-
-  return (scope) =>
-    compiled
-      // Plain attributes keep lit's string coercion, so an object renders as its
-      // JavaScript string.
-      // eslint-disable-next-line @typescript-eslint/no-base-to-string
-      .map((piece) => (typeof piece === 'string' ? piece : String(piece(scope) ?? '')))
-      .join('');
-}
 
 /**
  * Wrap a binding's evaluator in the sink chosen at compile time.
@@ -1549,44 +1010,4 @@ function toArray(value) {
   }
   // A non-iterable renders nothing. `npm run templates:check` catches it statically.
   return [];
-}
-
-/**
- * @param {Element} element
- * @returns {Element | null}
- */
-function nextElement(element) {
-  return element.nextElementSibling;
-}
-
-/**
- * @param {Element} start
- * @param {Element} end
- * @returns {Node[]}
- */
-function nodesBetween(start, end) {
-  /** @type {Node[]} */
-  const between = [];
-  let node = start.nextSibling;
-  while (node !== null && node !== end) {
-    between.push(node);
-    node = node.nextSibling;
-  }
-  return between;
-}
-
-/**
- * @param {string} text
- * @returns {string}
- */
-function escapeText(text) {
-  return text.replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;');
-}
-
-/**
- * @param {string} text
- * @returns {string}
- */
-function escapeAttribute(text) {
-  return text.replace(/&/gu, '&amp;').replace(/"/gu, '&quot;');
 }
