@@ -148,7 +148,7 @@ async function dispatch(method, params, answerable) {
           workspaceSymbolProvider: true,
           codeActionProvider: { codeActionKinds: ['quickfix'] },
         },
-        serverInfo: { name: 'srl', version: '1.2.4' },
+        serverInfo: { name: 'srl', version: '1.3.0-ssr.0' },
       };
     }
     case 'initialized': {
