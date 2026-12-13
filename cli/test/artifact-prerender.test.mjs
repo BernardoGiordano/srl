@@ -223,19 +223,43 @@ void test("the example's /login prerenders through its upstream, and the applica
     /** @type {string[]} */
     const thrown = [];
     live.on('pageerror', (error) => thrown.push(String(error)));
+
+    // Once parsing ends, before any module runs, remember the page the document
+    // carried and count every frame that paints without its form. ADR-0150.
+    await live.evaluateOnNewDocument(() => {
+      const watch = /** @type {{ carried?: Element | null, emptyFrames?: number }} */ (window);
+      document.addEventListener('readystatechange', () => {
+        if (document.readyState !== 'interactive') return;
+        watch.carried = document.querySelector('login-page');
+        watch.emptyFrames = 0;
+        const sample = () => {
+          if (document.querySelectorAll('login-page form').length === 0) {
+            watch.emptyFrames = (watch.emptyFrames ?? 0) + 1;
+          }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      });
+    });
+
     await live.goto(`${origin.url}/login`, { waitUntil: 'load' });
     await live.waitForFunction(() => performance.getEntriesByName('srl:navigation').length > 0, {
       timeout: 15_000,
     });
     assert.deepEqual(
-      await live.evaluate(() => ({
-        pages: document.querySelectorAll('login-page').length,
-        forms: document.querySelectorAll('form').length,
-        mains: document.querySelectorAll('app-root main').length,
-        upgraded: document.querySelector('login-page') instanceof (customElements.get('login-page') ?? Object),
-      })),
-      { pages: 1, forms: 1, mains: 1, upgraded: true },
-      'takeover replaces the render instead of adding to it',
+      await live.evaluate(() => {
+        const watch = /** @type {{ carried?: Element | null, emptyFrames?: number }} */ (window);
+        return {
+          pages: document.querySelectorAll('login-page').length,
+          forms: document.querySelectorAll('form').length,
+          mains: document.querySelectorAll('app-root main').length,
+          upgraded: document.querySelector('login-page') instanceof (customElements.get('login-page') ?? Object),
+          carried: watch.carried !== null && document.querySelector('login-page') === watch.carried,
+          emptyFrames: watch.emptyFrames,
+        };
+      }),
+      { pages: 1, forms: 1, mains: 1, upgraded: true, carried: true, emptyFrames: 0 },
+      'the router keeps the carried page, and takeover replaces its render instead of adding to it',
     );
     assert.deepEqual(thrown, []);
   } finally {

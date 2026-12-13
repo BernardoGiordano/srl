@@ -169,7 +169,7 @@ describe('a host over its own earlier render', () => {
     assert.equal(element.outerHTML, page);
   });
 
-  it('takes over after a nested host already took over inside it', async () => {
+  it('holds a nested host until the host whose render carries it takes over', async () => {
     const rendered = mount('<takeover-panel><em slot="aside">Aside</em></takeover-panel>');
     await settled(rendered);
 
@@ -180,9 +180,15 @@ describe('a host over its own earlier render', () => {
     unmountAll();
 
     const element = mount(page);
-    await settled(present(element.querySelector('takeover-card')));
+    const carried = present(element.querySelector('takeover-card'));
+    await settled(carried);
+    assert.ok(carried instanceof TakeoverCard);
+    assert.equal(element.outerHTML, page, 'the card waits for the panel');
+
     customElements.define(late, class extends TakeoverPanel {});
     await settled(element);
+
+    assert.notOk(carried.isConnected, "the panel's render replaces the card it carried");
 
     assert.equal(element.querySelectorAll('.panel').length, 1);
     assert.equal(element.querySelectorAll('takeover-card').length, 1);
@@ -211,12 +217,37 @@ describe('a host over its own earlier render', () => {
     assert.equal(copy.querySelectorAll('.chrome').length, 1);
     assert.equal(main.firstElementChild, view, 'the earlier view stays until the mount places');
     assert.ok(main.hasAttribute('data-mounts-view'), 'a second snapshot still knows the mount point');
+    await settled(copy);
+    assert.equal(view.querySelectorAll('.view').length, 1, 'the view waits for its mount');
 
     const next = document.createElement('takeover-view');
     await sequence.begin().place(main, next, request);
 
     assert.equal(main.children.length, 1);
     assert.equal(main.firstElementChild, next, 'the mount replaces it like any view');
+  });
+
+  it('lets a carried view take over when its mount places it again', async () => {
+    const shell = mount('<takeover-shell></takeover-shell>');
+    await settled(shell);
+    const sequence = new MountSequence();
+    const request = { where: 'test', tag: 'takeover-view' };
+    await sequence
+      .begin()
+      .place(present(shell.querySelector('main')), document.createElement('takeover-view'), request);
+    await settled(shell);
+
+    const copy = cloneOf(shell);
+    const view = present(copy.querySelector('main > takeover-view'));
+    shell.replaceWith(copy);
+    const main = present(copy.querySelector('main'));
+
+    await sequence.begin().place(main, /** @type {HTMLElement} */ (view), request);
+    await settled(copy);
+
+    assert.equal(main.firstElementChild, view, 'placing the view it holds keeps it');
+    assert.equal(view.querySelectorAll('.view').length, 1, 'and it takes over once');
+    assert.ok(view.isConnected);
   });
 
   it('drops a mounted view whose mount point the first render does not draw', async () => {

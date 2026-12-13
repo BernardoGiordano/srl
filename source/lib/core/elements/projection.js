@@ -11,6 +11,10 @@
  * This module decides who owns a host's children. A host that upgrades over its own
  * earlier render, such as a prerendered page, keeps its authored and mounted nodes
  * and replaces the rest. ADR-0143.
+ *
+ * It also decides when such a host may take over. A carried host waits while the
+ * host whose render carries it hasn't taken over, and a carried view waits for its
+ * mount to place it again. ADR-0150.
  */
 
 import { defineElementDefault } from '@core/elements/element-defaults.js';
@@ -44,6 +48,28 @@ const MOUNT_ATTR = 'data-mounts-view';
  * @type {WeakMap<Element, Handover[]>}
  */
 const handovers = new WeakMap();
+
+/**
+ * Hosts that captured their content. A host that carries the mark and is missing
+ * here still shows the render a snapshot carried.
+ *
+ * @type {WeakSet<Element>}
+ */
+const captured = new WeakSet();
+
+/**
+ * Carried views whose mount placed them again, so they may take over.
+ *
+ * @type {WeakSet<Element>}
+ */
+const released = new WeakSet();
+
+/**
+ * How each waiting host resumes its connect.
+ *
+ * @type {WeakMap<Element, () => void>}
+ */
+const resumes = new WeakMap();
 
 /**
  * The marker uses `display: contents`, so it disappears from layout. A wrapper
@@ -86,8 +112,66 @@ if (!customElements.get(MARKER_TAG)) {
 export function captureContent(host) {
   const rendered = host.hasAttribute(HOST_ATTR);
   host.setAttribute(HOST_ATTR, '');
+  captured.add(host);
 
   return rendered ? takeOver(host) : sortIntoBuckets(Array.from(host.childNodes));
+}
+
+/**
+ * Whether a host must keep showing its earlier render instead of taking over now.
+ * ADR-0150.
+ *
+ * - A carried host inside another host's earlier render waits. That host's takeover
+ *   drops it or moves it, and a move connects it again.
+ * - A carried view, the child of a mount point, waits until its mount places it
+ *   again. `releaseView` lets it go.
+ *
+ * `resume` runs when a released view may take over. A host that waits is asked
+ * again on every connect.
+ *
+ * @param {Element} host
+ * @param {() => void} resume
+ * @returns {boolean}
+ * @internal
+ */
+export function waitsForTakeover(host, resume) {
+  resumes.delete(host);
+  if (!isCarried(host)) return false;
+
+  const parent = host.parentElement;
+  const owner = parent?.closest(`[${HOST_ATTR}]`);
+  const waits =
+    (owner !== null && owner !== undefined && !captured.has(owner)) ||
+    (parent?.hasAttribute(MOUNT_ATTR) === true && !released.has(host));
+
+  if (waits) resumes.set(host, resume);
+  return waits;
+}
+
+/**
+ * Whether an element still shows the render a snapshot carried, because it hasn't
+ * taken over.
+ *
+ * @param {Element} element
+ * @returns {boolean}
+ * @internal
+ */
+export function isCarried(element) {
+  return element.hasAttribute(HOST_ATTR) && !captured.has(element);
+}
+
+/**
+ * Let a carried view take over, because its mount placed it again. A view still
+ * inside another host's earlier render keeps waiting for that host. ADR-0150.
+ *
+ * @param {Element} view
+ * @internal
+ */
+export function releaseView(view) {
+  released.add(view);
+  const resume = resumes.get(view);
+  resumes.delete(view);
+  resume?.();
 }
 
 /**
@@ -96,7 +180,7 @@ export function captureContent(host) {
  * - The children of the host's own markers are authored content. They go to the
  *   buckets, as a fresh host's children would.
  * - The children of a mount point wait for the first render to draw the same mount
- *   point. The mount that placed them replaces them later, as it replaces any view.
+ *   point. The mount that placed them later keeps them or replaces them.
  * - Everything else is the earlier render, and the first render replaces it.
  *
  * @param {Element} host
@@ -253,6 +337,17 @@ export function holdsDetachedNodes(host, buckets) {
  */
 export function markMountPoint(container) {
   container.setAttribute(MOUNT_ATTR, '');
+}
+
+/**
+ * Whether a mount placed this element's children.
+ *
+ * @param {Element} container
+ * @returns {boolean}
+ * @internal
+ */
+export function isMountPoint(container) {
+  return container.hasAttribute(MOUNT_ATTR);
 }
 
 /**

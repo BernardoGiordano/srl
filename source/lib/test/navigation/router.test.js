@@ -284,7 +284,7 @@ describe('router attachment', () => {
     assert.equal(location.pathname, '/', 'starting reads the URL and writes none');
   });
 
-  it('swaps a prerendered chain at its first commit, like any old screen', async () => {
+  it('keeps a prerendered view at its first commit', async () => {
     const rendered = mount('<test-shell-host></test-shell-host>');
     history.replaceState(null, '', '/users/7');
     const user = { path: '/users/:id', component: 'test-user-view' };
@@ -306,14 +306,17 @@ describe('router attachment', () => {
     ]);
     await settled(shell);
     assert.equal(present(shell.querySelector('main')).firstElementChild, snapshot);
+    assert.equal(snapshot.querySelectorAll('.view').length, 1, 'the view waits for its router');
 
     gate.release();
     app = await attaching;
 
+    // The view was defined before the page loaded, and the router still keeps it.
+    // ADR-0150.
     const outlet = present(app.outlet);
     assert.equal(outlet.children.length, 1);
-    assert.ok(outlet.firstElementChild !== snapshot, 'the router places its own view');
-    assert.notOk(snapshot.isConnected);
+    assert.equal(outlet.firstElementChild, snapshot, 'the router keeps the carried view');
+    assert.equal(snapshot.querySelectorAll('.view').length, 1);
     assert.equal(outlet.querySelector('.view')?.textContent, 'user:7');
   });
 

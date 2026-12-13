@@ -54,8 +54,9 @@ A host holding handed-over nodes renders synchronously on connect, as a projecti
 host does (ADR-0019). The takeover and the hand-over then finish before anything
 can paint.
 
-The router treats a prerendered chain as any old screen. Its first commit calls
-`replaceChildren` on an outlet that still shows the chain.
+A carried host waits to take over until the host whose render carries it has taken
+over, and a carried view waits until its mount places it again. The router's first
+commit keeps the carried views its chain names. ADR-0150 records both.
 
 ## Consequences
 
@@ -66,8 +67,8 @@ The router treats a prerendered chain as any old screen. Its first commit calls
 - A mount point that the first render draws behind a nested component rendering
   asynchronously is not found, so its view is dropped. It stays empty until its
   mount places again.
-- Components inside a carried chain upgrade and run their lifecycle before the
-  router replaces them.
+- Components inside a carried chain upgrade and wait. They render once the router
+  places them (ADR-0150).
 - A failed entry navigation leaves the prerendered chain on screen, as a failed
   navigation leaves the old screen (ADR-0003).
 - Authored content for a marker the earlier render did not draw is not in the

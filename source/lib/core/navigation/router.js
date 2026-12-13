@@ -1,6 +1,7 @@
 import { defineComponent } from '@core/elements/component.js';
 import { defineElementDefault } from '@core/elements/element-defaults.js';
-import { MountSequence, createElement, defineTag } from '@core/elements/mount.js';
+import { MountSequence, assignProps, createElement, defineTag } from '@core/elements/mount.js';
+import { isCarried, isMountPoint } from '@core/elements/projection.js';
 import { whenRendered } from '@core/elements/settled.js';
 import { pageEnvironment } from '@core/foundation/environment.js';
 import { destination } from '@core/foundation/paths.js';
@@ -26,6 +27,10 @@ import { assignProperty } from '@core/template/security.js';
  * A navigation settles as one transaction. Every entering level is built before
  * anything is torn down, so what is published always matches what is mounted.
  * ADR-0002. A route's `resolve` data is part of that transaction. ADR-0145.
+ *
+ * A prerendered page arrives with the chain already on screen. The first navigation
+ * keeps each carried view its chain names and gives it the level's data before it
+ * renders. ADR-0150.
  */
 
 /* ── Navigation state, as signals ──────────────────────────────────────── */
@@ -340,6 +345,15 @@ class AppRouter {
    */
   #committed = '';
 
+  /**
+   * The views a snapshot carried into the outlet when the router started, root
+   * first. The first navigation that places a chain keeps the ones it names and
+   * removes the rest. ADR-0150.
+   *
+   * @type {HTMLElement[]}
+   */
+  #carried = [];
+
   #listeners = new AbortController();
 
   /**
@@ -383,6 +397,8 @@ class AppRouter {
     // Seeded before the entry navigation, so its guards read the entry URL.
     queryParams.value = entry.searchParams;
     currentPath.value = entry.pathname;
+
+    this.#carried = carriedChain(this.#outlet);
 
     window.addEventListener('popstate', () => void this.#dispatch(location.href, false), {
       signal: abort,
@@ -571,7 +587,8 @@ class AppRouter {
         if (match === null) {
           // Release before publishing the URL, so the empty screen and the route
           // state agree.
-          if (this.#frames.length > 0) staged.mutated = true;
+          if (this.#frames.length > 0 || this.#carried.length > 0) staged.mutated = true;
+          this.#dropCarried([]);
           await this.#deactivateFrom(0);
           if (!attempt.live) return;
           publish(url, {});
@@ -882,6 +899,9 @@ class AppRouter {
    * already loaded the modules, so only a route's `mount` factory still waits here.
    * `#place` handles ordering at commit.
    *
+   * A level the snapshot carried keeps its view instead. The view receives the
+   * level's data while it still waits to take over. ADR-0150.
+   *
    * Returns null when the navigation was superseded mid-build, after releasing
    * whatever it built.
    *
@@ -890,9 +910,14 @@ class AppRouter {
    * @returns {Promise<EnteringLevel[] | null>}
    */
   async #prepare(entering, attempt) {
+    const carried = this.#frames.length === 0 ? claimCarried(entering, this.#carried) : [];
+
     const staging = entering.map(async (level, index) => {
       const request = mountRequest(level);
-      const element = await this.#instantiate(level.route, request, index === entering.length - 1);
+      const view = carried[index];
+      if (view !== undefined) assignProps(view, request);
+      const element =
+        view ?? (await this.#instantiate(level.route, request, index === entering.length - 1));
       return /** @type {EnteringLevel} */ ({
         route: level.route,
         request,
@@ -967,6 +992,8 @@ class AppRouter {
       }
     }
 
+    this.#dropCarried(entering.map((level) => level.element));
+
     for (const [index, level] of entering.entries()) {
       const { route, request, element, paramsKey, data } = level;
 
@@ -1040,6 +1067,20 @@ class AppRouter {
   }
 
   /**
+   * Remove the carried views no level kept, and stop offering any. They are the old
+   * screen, so they go when the new chain is placed.
+   *
+   * @param {readonly (HTMLElement | null)[]} kept
+   */
+  #dropCarried(kept) {
+    const carried = this.#carried;
+    this.#carried = [];
+    for (const view of [...carried].reverse()) {
+      if (!kept.includes(view)) view.remove();
+    }
+  }
+
+  /**
    * Release the levels at `depth` and below, deepest first, so a child goes before
    * its layout.
    *
@@ -1090,15 +1131,72 @@ async function outletIn(element, route) {
 /**
  * Release levels that were built and will never be placed, deepest first.
  *
+ * A carried view stays as it is. It belongs to the screen until a navigation places
+ * the chain.
+ *
  * @param {readonly EnteringLevel[]} levels
  * @returns {Promise<void>}
  */
 async function releaseAll(levels) {
   for (let index = levels.length - 1; index >= 0; index -= 1) {
     const level = levels[index];
-    if (level === undefined || level.element === null) continue;
+    if (level === undefined || level.element === null || isCarried(level.element)) continue;
     await level.request.release?.(level.element);
   }
+}
+
+/**
+ * The views a snapshot carried, root first. Each is the only child of a mount
+ * point and still waits to take over. The next mount point is the view's own
+ * `<x-route-outlet>`, found as `outletIn` finds it. ADR-0150.
+ *
+ * @param {HTMLElement} outlet
+ * @returns {HTMLElement[]}
+ */
+function carriedChain(outlet) {
+  /** @type {HTMLElement[]} */
+  const chain = [];
+  /** @type {Element | null} */
+  let container = outlet;
+
+  while (container !== null && isMountPoint(container) && container.childElementCount === 1) {
+    /** @type {Element | null} */
+    const view = container.firstElementChild;
+    if (!(view instanceof HTMLElement) || !isCarried(view)) break;
+    chain.push(view);
+    container = view.querySelector(ROUTE_OUTLET_TAG);
+  }
+  return chain;
+}
+
+/**
+ * Which entering level keeps which carried view, by index into `entering`.
+ *
+ * Views and levels pair in order, skipping componentless levels, which render
+ * nothing. Pairing stops at the first level whose element differs, because the
+ * views below it sit in an outlet that element will not have. A route with `mount`
+ * always builds its own element.
+ *
+ * @param {readonly FetchedLevel[]} entering
+ * @param {readonly HTMLElement[]} carried
+ * @returns {(HTMLElement | undefined)[]}
+ */
+function claimCarried(entering, carried) {
+  /** @type {(HTMLElement | undefined)[]} */
+  const claimed = [];
+  let next = 0;
+
+  for (const { route, tag } of entering) {
+    if (route.mount === undefined && tag === undefined) {
+      claimed.push(undefined);
+      continue;
+    }
+    const view = carried[next];
+    if (route.mount !== undefined || view === undefined || view.localName !== tag) break;
+    claimed.push(view);
+    next += 1;
+  }
+  return claimed;
 }
 
 /**

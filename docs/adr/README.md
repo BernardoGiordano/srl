@@ -120,6 +120,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0147](0147-one-page-environment.md) | One page environment | accepted | `source/lib/core/foundation/environment.js`, `source/lib/core/application/runtime.js`, `source/lib/core/appearance/theme.js`, `source/lib/core/localization/i18n.js`, `source/lib/core/navigation/router.js`, `source/lib/core/http/client.js`, `source/lib/core/foundation/pins.js`, `source/lib/core/remotes/mfe.js`, `source/lib/core/preferences/persistence.js`, `tools/checks/verify-deps.mjs` |
 | [ADR-0148](0148-the-build-gets-a-document-stage.md) | The build gets a document stage | accepted | `cli/delivery/build.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/artifact-report.mjs`, `cli/test/support/artifact-origin.mjs`, `source/lib/core/navigation/router.js`, `cli/package.json` |
 | [ADR-0149](0149-one-forwarding-rule-for-the-dev-server-and-the-prerender.md) | One forwarding rule for the dev server and the prerender | accepted | `cli/origin/forwarding.mjs`, `cli/dev/serve.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/build.mjs`, `cli/bin/srl.mjs` |
+| [ADR-0150](0150-the-entry-navigation-keeps-the-carried-chain.md) | The entry navigation keeps the carried chain | accepted | `source/lib/core/elements/projection.js`, `source/lib/core/elements/signal-element.js`, `source/lib/core/elements/mount.js`, `source/lib/core/navigation/router.js` |
 
 <!-- /generated:adr-index -->
 

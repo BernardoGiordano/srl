@@ -192,8 +192,12 @@ import map. It then serves the artifact, opens each route, waits for the
 `srl:navigation` measure and for the render to settle, and writes
 `public/<route>/index.html`. That document is the fallback with its
 `<app-root>` filled, so its head, import map and hints are the fallback's.
-When the application starts on it, each host replaces its earlier render.
-[ADR-0148](../adr/0148-the-build-gets-a-document-stage.md) records the stage.
+When the application starts on it, the document stays on screen until the
+entry navigation has its data. The router then keeps each routed view the
+document carried, and each host replaces its earlier render once.
+[ADR-0148](../adr/0148-the-build-gets-a-document-stage.md) records the stage,
+and [ADR-0150](../adr/0150-the-entry-navigation-keeps-the-carried-chain.md)
+the takeover.
 
 - The page reads the fallback's `<html lang>` as the visitor's language.
 - Chrome reaches only the artifact and the upstreams `--proxy` names. A route
