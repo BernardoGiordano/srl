@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,6 +9,7 @@ import { buildArtifact, buildRemoteArtifact } from '../delivery/build.mjs';
 import { within, writeWithin } from '../delivery/output-tree.mjs';
 import { launchChrome, prerenderStage } from '../delivery/prerender.mjs';
 import { REPO, apps } from '../layout.mjs';
+import { parseUpstream } from '../origin/forwarding.mjs';
 import { serveOrigin } from '../origin/index.mjs';
 
 /** @import { DocumentStage } from '../delivery/build.mjs' */
@@ -118,6 +120,10 @@ void test('a document stage the seal cannot admit fails the build', async () => 
     );
     await assert.rejects(build(prerenderStage(['/sw.js/x'])), /would sit inside \/sw\.js/u);
     await assert.rejects(build(prerenderStage(['/a', '/a'])), /\/a is listed twice/u);
+    await assert.rejects(
+      build(prerenderStage(['/api/site'], { upstreams: [parseUpstream('/api/=http://127.0.0.1:9')] })),
+      /\/api\/site is forwarded to http:\/\/127\.0\.0\.1:9, so it has no document/u,
+    );
   });
 });
 
@@ -132,8 +138,31 @@ const signedOut = (_request, response, url) => {
   return Promise.resolve(true);
 };
 
-void test("the example's /login prerenders, and the application takes its document over", async () => {
+/** The example's auth backend as an upstream, recording what the prerender asked. */
+async function signedOutUpstream() {
+  /** @type {string[]} */
+  const seen = [];
+  const server = createServer((request, response) => {
+    seen.push(`${request.method ?? ''} ${request.url ?? ''}`);
+    response.writeHead(401, { 'Content-Type': 'application/json' }).end('{}');
+  });
+  await new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => { resolve(undefined); });
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+  return {
+    upstream: parseUpstream(`/auth/=http://127.0.0.1:${String(port)}`),
+    seen,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+void test("the example's /login prerenders through its upstream, and the application takes its document over", async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'example-prerender-'));
+  const auth = await signedOutUpstream();
   /** @type {Awaited<ReturnType<typeof serveOrigin>> | undefined} */
   let origin;
   /** @type {import('puppeteer-core').Browser | undefined} */
@@ -151,8 +180,10 @@ void test("the example's /login prerenders, and the application takes its docume
       outDir: join(temporary, 'shell'),
       release: RELEASE,
       remotes,
-      documents: prerenderStage(['/login'], { route: signedOut }),
+      documents: prerenderStage(['/login'], { upstreams: [auth.upstream] }),
     });
+
+    assert.ok(auth.seen.includes('GET /auth/session'), 'the page read its session through the upstream');
 
     assert.deepEqual(
       shell.documents.map((document) => document.route),
@@ -210,6 +241,7 @@ void test("the example's /login prerenders, and the application takes its docume
   } finally {
     await browser?.close();
     await origin?.close();
+    auth.close();
     await rm(temporary, { recursive: true, force: true });
   }
 });

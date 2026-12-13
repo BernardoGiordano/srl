@@ -10,13 +10,18 @@
  * Every route is read before any document is written, so the origin answers every
  * navigation with the fallback.
  *
+ * A page's reads reach an API through the forwarding rule `srl serve --proxy` uses,
+ * with GET and HEAD only, so a prerender never writes. ADR-0149.
+ *
  * Chrome is driven through `puppeteer-core` and found by `chrome-launcher`. Both are
  * optional peers of the toolchain and load only when a build prerenders.
  */
 
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { format } from 'node:util';
 
+import { forwarding, upstreamFor } from '../origin/forwarding.mjs';
 import { send, serveOrigin } from '../origin/index.mjs';
 import { LIB } from '../package/interface.mjs';
 import { PUBLIC, documentPath, isDocumentRoute } from './artifact-report.mjs';
@@ -25,6 +30,7 @@ import { WORKER } from './service-worker.mjs';
 
 /** @import { ArtifactDocument } from './artifact-report.mjs' */
 /** @import { DocumentStage } from './build.mjs' */
+/** @import { Upstream } from '../origin/forwarding.mjs' */
 
 /**
  * The router's measure name. Repeated because the stage reads the page's timeline,
@@ -48,9 +54,10 @@ const EMPTY_ROOT = '<app-root></app-root>';
 /**
  * @typedef {(request: import('node:http').IncomingMessage, response: import('node:http').ServerResponse, url: URL) => Promise<boolean>} PrerenderRoute
  *
- * `route` answers the requests a page makes beyond the artifact, such as an API's
- * reads. It is the origin's own `route` hook, consulted before the artifact's files.
- * @typedef {{ timeout?: number, route?: PrerenderRoute }} PrerenderOptions
+ * `upstreams` forwards a page's reads under each prefix, as `--proxy` does. `route`
+ * is an origin `route` hook for any other request beyond the artifact, consulted
+ * before the upstreams and the artifact's files.
+ * @typedef {{ timeout?: number, upstreams?: ReadonlyArray<Upstream>, route?: PrerenderRoute }} PrerenderOptions
  */
 
 /**
@@ -64,9 +71,10 @@ const EMPTY_ROOT = '<app-root></app-root>';
 export function prerenderStage(routes, options = {}) {
   const timeout = options.timeout ?? ROUTE_TIMEOUT_MS;
   const respond = options.route ?? (() => Promise.resolve(false));
+  const upstreams = options.upstreams ?? [];
   return async ({ root, fallback, csp }) => {
     const publicDir = join(root, PUBLIC);
-    await admitRoutes(routes, publicDir);
+    await admitRoutes(routes, publicDir, upstreams);
     const shell = await readFile(within(root, fallback.path), 'utf8');
     if (shell.split(EMPTY_ROOT).length !== 2) {
       throw new Error(`${fallback.path} must hold one empty ${EMPTY_ROOT}.`);
@@ -78,6 +86,7 @@ export function prerenderStage(routes, options = {}) {
       csp,
       timeout,
       respond,
+      upstreams,
       lang: /<html\b[^>]*\slang="([^"]+)"/u.exec(shell)?.[1] ?? null,
     });
 
@@ -97,12 +106,14 @@ export function prerenderStage(routes, options = {}) {
  *
  * `/` is the fallback, which stays empty because it answers every URL no document
  * names. A first segment that names a file or directory the build emits would put a
- * document inside it, or collide with the worker written after this stage.
+ * document inside it, or collide with the worker written after this stage. A
+ * forwarded path belongs to the upstream, so the page never loads there.
  *
  * @param {readonly string[]} routes
  * @param {string} publicDir
+ * @param {ReadonlyArray<Upstream>} upstreams
  */
-async function admitRoutes(routes, publicDir) {
+async function admitRoutes(routes, publicDir, upstreams) {
   const taken = new Set([...(await readdir(publicDir)), WORKER]);
   const seen = new Set();
   for (const route of routes) {
@@ -119,6 +130,10 @@ async function admitRoutes(routes, publicDir) {
     if (taken.has(first)) {
       throw new Error(`prerender: ${route} would sit inside /${first}, which the build emits.`);
     }
+    const upstream = upstreamFor(route, upstreams);
+    if (upstream !== null) {
+      throw new Error(`prerender: ${route} is forwarded to ${upstream.origin.origin}, so it has no document.`);
+    }
     if (seen.has(route)) throw new Error(`prerender: ${route} is listed twice.`);
     seen.add(route);
   }
@@ -131,12 +146,21 @@ async function admitRoutes(routes, publicDir) {
  * language, so the render agrees with the document it is written into rather than
  * with the machine that built it.
  *
+ * The routes render one at a time, so `unreachable` holds only the current route's
+ * failed forwards.
+ *
  * @param {readonly string[]} routes
- * @param {{ publicDir: string, fallbackFile: string, csp: string, timeout: number, respond: PrerenderRoute, lang: string | null }} options
+ * @param {{ publicDir: string, fallbackFile: string, csp: string, timeout: number, respond: PrerenderRoute, upstreams: ReadonlyArray<Upstream>, lang: string | null }} options
  * @returns {Promise<Map<string, string>>}
  */
-async function renderRoutes(routes, { publicDir, fallbackFile, csp, timeout, respond, lang }) {
+async function renderRoutes(routes, { publicDir, fallbackFile, csp, timeout, respond, upstreams, lang }) {
   const settledModule = await readFile(SETTLED_FILE);
+  /** @type {string[]} */
+  const unreachable = [];
+  const forwards = forwarding(upstreams, {
+    readOnly: true,
+    log: (line, ...values) => unreachable.push(format(line, ...values).trim().replace(/\s+/gu, ' ')),
+  });
   const origin = await serveOrigin({
     mounts: [['/', publicDir]],
     fallback: fallbackFile,
@@ -144,10 +168,12 @@ async function renderRoutes(routes, { publicDir, fallbackFile, csp, timeout, res
       'Cache-Control': 'no-store',
       ...(file === fallbackFile ? { 'Content-Security-Policy': csp } : {}),
     }),
-    route: (request, response, url) => {
-      if (url.pathname !== SETTLED_URL) return respond(request, response, url);
-      send(response, { type: 'text/javascript; charset=utf-8', body: settledModule });
-      return Promise.resolve(true);
+    route: async (request, response, url) => {
+      if (url.pathname === SETTLED_URL) {
+        send(response, { type: 'text/javascript; charset=utf-8', body: settledModule });
+        return true;
+      }
+      return (await respond(request, response, url)) || forwards.route(request, response, url);
     },
   });
   /** @type {import('puppeteer-core').Browser | undefined} */
@@ -157,7 +183,9 @@ async function renderRoutes(routes, { publicDir, fallbackFile, csp, timeout, res
     /** @type {Map<string, string>} */
     const renders = new Map();
     for (const route of routes) {
-      renders.set(route, await renderRoute(browser, `${origin.url}${route}`, route, { timeout, lang }));
+      unreachable.length = 0;
+      const url = `${origin.url}${route}`;
+      renders.set(route, await renderRoute(browser, url, route, { timeout, lang, unreachable }));
     }
     return renders;
   } finally {
@@ -168,15 +196,17 @@ async function renderRoutes(routes, { publicDir, fallbackFile, csp, timeout, res
 
 /**
  * One route in a fresh browser context, so no route reads another's storage. The
- * first uncaught error in the page fails the route, as the timeout does.
+ * first uncaught error in the page fails the route, as the timeout does. A failure
+ * names any upstream that didn't answer, because a page that saw a 502 reports only
+ * a failed navigation.
  *
  * @param {import('puppeteer-core').Browser} browser
  * @param {string} url
  * @param {string} route
- * @param {{ timeout: number, lang: string | null }} options
+ * @param {{ timeout: number, lang: string | null, unreachable: readonly string[] }} options
  * @returns {Promise<string>}
  */
-async function renderRoute(browser, url, route, { timeout, lang }) {
+async function renderRoute(browser, url, route, { timeout, lang, unreachable }) {
   const context = await browser.createBrowserContext();
   /** @type {string[]} */
   const logged = [];
@@ -215,9 +245,12 @@ async function renderRoute(browser, url, route, { timeout, lang }) {
     ]);
     return admitCapture(route, capture);
   } catch (cause) {
-    const seen = logged.length === 0 ? '' : ` The console logged: ${logged.join(' | ')}`;
+    const notes = [
+      ...(logged.length === 0 ? [] : [`The console logged: ${logged.join(' | ')}.`]),
+      ...(unreachable.length === 0 ? [] : [`No upstream answered: ${unreachable.join(' | ')}.`]),
+    ];
     throw new Error(
-      `prerender: ${route}: ${cause instanceof Error ? cause.message : String(cause)}.${seen}`,
+      [`prerender: ${route}: ${cause instanceof Error ? cause.message : String(cause)}.`, ...notes].join(' '),
       { cause },
     );
   } finally {

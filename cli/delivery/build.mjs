@@ -27,6 +27,7 @@ import { admitManifest } from '@srljs/core/lib/core/remotes/manifest-policy.js';
 import { checkProject } from '../checks/index.mjs';
 import { errors, formatText } from '../diagnostics/index.mjs';
 import { REPO, readText, selectedApp, walk } from '../layout.mjs';
+import { parseUpstream } from '../origin/forwarding.mjs';
 import { ENTRY_SPECIFIERS, extractImportMap, PACKAGE, PROBE_CSP, urlToFile } from '../package/interface.mjs';
 import { readProject } from '../project-model/index.mjs';
 import {
@@ -3154,6 +3155,16 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     if (prerender.some((route) => route === undefined || route.startsWith('--'))) {
       throw new Error('usage: --prerender <route>, once per route');
     }
+    const proxies = process.argv.flatMap((argument, index) =>
+      argument === '--proxy' ? [process.argv[index + 1]] : [],
+    );
+    if (proxies.some((value) => value === undefined || value.startsWith('--'))) {
+      throw new Error('usage: --proxy <prefix>=<origin>, once per prefix');
+    }
+    if (proxies.length > 0 && prerender.length === 0) {
+      throw new Error("--proxy forwards a prerender's reads, so it needs --prerender.");
+    }
+    const upstreams = /** @type {string[]} */ (proxies).map(parseUpstream);
     const remoteReports = [];
     for (const [index, argument] of process.argv.entries()) {
       if (argument !== '--remote-report') continue;
@@ -3200,7 +3211,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
             documents:
               prerender.length === 0
                 ? fallbackStage
-                : prerenderStage(/** @type {string[]} */ (prerender)),
+                : prerenderStage(/** @type {string[]} */ (prerender), { upstreams }),
           })
         : await buildRemoteArtifact({
             app,

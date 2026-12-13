@@ -63,8 +63,9 @@ The shell build seals the fallback, then runs one document stage, then checks.
 - A route fails the build when it is `/`, isn't a plain path, or starts with a name the
   build emits. It also fails when it redirects, fails its navigation, throws, renders a
   `<script>`, or doesn't settle within 30 seconds.
-- `options.route` is an origin `route` hook for requests beyond the artifact. The CLI
-  passes none yet.
+- `options.upstreams` forwards a page's reads, and `srl build --proxy` sets it
+  (ADR-0149). `options.route` is an origin `route` hook for any other request beyond
+  the artifact.
 - `launchChrome` lives in `prerender.mjs`, and test support re-exports it.
   `puppeteer-core` and `chrome-launcher` are optional peers of `@srljs/cli`, loaded only
   when a build prerenders.
@@ -75,8 +76,8 @@ This replaces the `SHELL_DOCUMENTS` bullet of ADR-0144. The rest of that record 
 
 - Every document carries the fallback's import map because it is a copy of the
   fallback, so ADR-0144's one-map rule holds without a second write.
-- From the CLI, a prerendered page sees no API. It shows what a signed-out visitor sees
-  when every read fails, until the build forwards reads to an upstream.
+- A prerendered page sees an API only through `--proxy`. Without one, a route whose
+  resolvers read an API fails its navigation.
 - The route list is declared, because the project model holds no routes (ADR-0038).
 - A prerendered document is as old as its build. Takeover redraws live data.
 - The build machine's clock and timezone reach the render.

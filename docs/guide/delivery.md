@@ -196,15 +196,27 @@ When the application starts on it, each host replaces its earlier render.
 [ADR-0148](../adr/0148-the-build-gets-a-document-stage.md) records the stage.
 
 - The page reads the fallback's `<html lang>` as the visitor's language.
-- Chrome reaches only the artifact, so a route whose resolvers read an API
-  fails its navigation. `prerenderStage(routes, { route })` takes an origin
-  `route` hook that answers those requests.
+- Chrome reaches only the artifact and the upstreams `--proxy` names. A route
+  whose resolvers read an API fails its navigation without one.
 - The build fails for `/`, which stays the empty fallback, and for a path that
   isn't plain or whose first segment names a file the build emits.
 - It also fails when a route redirects, its navigation fails, the page throws,
   the render holds a `<script>`, or nothing settles within 30 seconds.
 - A static host serves the document by its directory index. `verify-http`
   checks that each route answers with its document's bytes.
+
+`--proxy` takes the same `<prefix>=<origin>` as `srl serve`, repeatable, and
+forwards the page's GET and HEAD requests under the prefix. Any other method
+gets a 405, so a prerender never counts a visit or writes data. The build
+reads what the upstream answers, so an upstream with real data gives a
+document with real data.
+
+```bash
+npx srl build --prerender /projects --proxy /api/=http://127.0.0.1:8001
+```
+
+[ADR-0149](../adr/0149-one-forwarding-rule-for-the-dev-server-and-the-prerender.md)
+records the shared rule.
 
 Prerendering needs `puppeteer-core` and `chrome-launcher` at the versions
 `@srljs/cli` names as peers. `CHROME_PATH` names the Chrome to drive, and

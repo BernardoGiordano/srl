@@ -134,7 +134,7 @@ Checks
 Delivery
   build [--app <name>] [--out <dir>] [--force] [--remote <name>]
         [--templates split|split-lazy|bundle] [--worker cache|retire]
-        [--prerender <route> ...]
+        [--prerender <route> ...] [--proxy <prefix>=<origin> ...]
                             the production artifact: minified, hash-named
                             chunks, a production index.html pinning a sha384
                             for each, and artifact.json describing all of it.
@@ -147,7 +147,9 @@ Delivery
                             retires every installed worker. --prerender,
                             once per route, renders that route in headless
                             Chrome and ships its document beside the
-                            fallback. --out replaces only a directory a
+                            fallback. --proxy forwards the page's GET and
+                            HEAD requests under a prefix, as serve does.
+                            --out replaces only a directory a
                             build wrote, and --force replaces any other
                             except one that holds the project or the home
                             directory

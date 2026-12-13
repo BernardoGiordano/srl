@@ -34,7 +34,8 @@
  *                 disk, which lets an application with an API develop on one
  *                 origin, the arrangement it is deployed into, rather than on two.
  *                 Upgrades under the prefix are forwarded too, so a WebSocket
- *                 opens on the page's own origin. ADR-0075, ADR-0134.
+ *                 opens on the page's own origin. `cli/origin/forwarding.mjs`
+ *                 owns the rule, which the prerender shares. ADR-0134, ADR-0149.
  *   templates     `app.manifest.json` is announced with `templateFiles`, computed
  *                 from `cli/project-model/` the way the build computes it from
  *                 what it emitted. Same manifest key, same runtime step, same
@@ -59,8 +60,6 @@
  */
 
 import { readFile, stat } from 'node:fs/promises';
-import { STATUS_CODES, request as httpRequest } from 'node:http';
-import { request as httpsRequest } from 'node:https';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -69,196 +68,11 @@ import { printable } from '../diagnostics/index.mjs';
 import { inlineTailwindSource } from './tailwind-source.mjs';
 import { startUpdateSession } from './updates.mjs';
 import { REPO, selectedApp } from '../layout.mjs';
-import { admitsHost, serveOrigin } from '../origin/index.mjs';
+import { forwarding, parseUpstream } from '../origin/forwarding.mjs';
+import { serveOrigin } from '../origin/index.mjs';
 import { MOUNTS as PACKAGE_MOUNTS } from '../package/interface.mjs';
 
-/** @import { IncomingMessage, ServerResponse } from 'node:http' */
-/** @import { Duplex } from 'node:stream' */
-
-/**
- * One backend this server forwards to instead of serving from disk.
- *
- * @typedef {{ prefix: string, origin: URL }} Proxy
- */
-
-/* ── Proxying ──────────────────────────────────────────────────────────── */
-
-/**
- * The proxy a path belongs to, or null when it belongs to the filesystem.
- *
- * Matched on a segment boundary for the same reason the mounts are: /api must
- * not claim /apiary. First match wins, so a more specific prefix works by being
- * given first.
- *
- * @param {string} pathname
- * @param {ReadonlyArray<Proxy>} proxies
- * @returns {Proxy | null}
- */
-function proxyFor(pathname, proxies) {
-  for (const proxy of proxies) {
-    if (pathname === proxy.prefix || pathname.startsWith(`${proxy.prefix}/`)) return proxy;
-  }
-  return null;
-}
-
-/**
- * Forward one request upstream and stream the answer back, headers and status
- * untouched.
- *
- * Untouched is what makes it useful. Set-Cookie arrives with whatever Path,
- * SameSite and HttpOnly the backend chose, a 401 stays a 401, and a redirect is
- * followed by the browser rather than by this server, so the application sees what
- * it will see through nginx. The one header rewritten is Host, which has to name the
- * upstream for a backend that routes on it. That rewrite hides the browser's Host
- * from the backend, so the origin admits the Host before this runs.
- *
- * The request body is piped rather than buffered, so an upload is not held in this
- * process's memory. The method is passed through, because the static branch answers
- * 405 to anything but GET, which is correct for files and wrong for an API.
- *
- * @param {IncomingMessage} request
- * @param {ServerResponse} response
- * @param {URL} origin
- * @param {(format: string, ...values: string[]) => void} log
- */
-function forward(request, response, origin, log) {
-  const send = origin.protocol === 'https:' ? httpsRequest : httpRequest;
-
-  const upstream = send(
-    {
-      protocol: origin.protocol,
-      hostname: origin.hostname,
-      port: origin.port,
-      path: request.url,
-      method: request.method,
-      headers: { ...request.headers, host: origin.host },
-    },
-    (upstreamResponse) => {
-      response.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.headers);
-      upstreamResponse.pipe(response);
-    },
-  );
-
-  // A backend that is not running is the ordinary case, since it is a separate
-  // process a developer starts separately. It reads as one line naming the origin
-  // nothing answered on, rather than a stack trace.
-  upstream.on('error', (cause) => {
-    log('  502  %s  %s', printable(request.url ?? '/'), printable(String(cause)));
-    if (!response.headersSent) {
-      response.writeHead(502, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    }
-    response.end(
-      JSON.stringify({
-        error: 'backend_unavailable',
-        detail: `nothing answered on ${origin.origin}`,
-      }),
-    );
-  });
-
-  request.pipe(upstream);
-}
-
-/**
- * A status line and nothing else, for a socket no `ServerResponse` owns.
- *
- * @param {Duplex} socket
- * @param {number} status
- */
-function refuseUpgrade(socket, status) {
-  socket.end(
-    `HTTP/1.1 ${String(status)} ${STATUS_CODES[status] ?? ''}\r\n` +
-      'Connection: close\r\nContent-Length: 0\r\n\r\n',
-  );
-}
-
-/**
- * The head of an upstream response, as bytes for the browser's socket. Raw headers
- * keep the backend's casing and every repeated header, Set-Cookie included.
- *
- * @param {IncomingMessage} message
- * @param {ReadonlyArray<string>} [dropped] lowercase names to leave out
- * @param {string} [extra] header lines to append, each ending in CRLF
- */
-function responseHead(message, dropped = [], extra = '') {
-  let head = `HTTP/1.1 ${String(message.statusCode)} ${message.statusMessage ?? ''}\r\n`;
-  for (let index = 0; index < message.rawHeaders.length; index += 2) {
-    const name = message.rawHeaders[index] ?? '';
-    if (dropped.includes(name.toLowerCase())) continue;
-    head += `${name}: ${message.rawHeaders[index + 1] ?? ''}\r\n`;
-  }
-  return `${head}${extra}\r\n`;
-}
-
-/**
- * Forward one upgrade upstream and, once the backend switches protocols, join the
- * two sockets byte for byte.
- *
- * A WebSocket is the case that needs it. Without this, a page developed behind
- * `--proxy` has to open its socket on the backend's own origin, which is an address
- * it never has once nginx serves both on one.
- *
- * The rules are `forward`'s. Host is the one header rewritten, after the origin's Host
- * admission. Origin reaches the backend untouched, so the backend's own check decides
- * whether a page may connect, as it does behind nginx. A backend that declines answers
- * an ordinary response, which reaches the browser as written.
- *
- * @param {IncomingMessage} request
- * @param {Duplex} socket
- * @param {Buffer} head bytes the browser sent after its request head
- * @param {URL} origin
- * @param {(format: string, ...values: string[]) => void} log
- * @param {Set<Duplex>} open the joined sockets, so closing the server can end them
- */
-function forwardUpgrade(request, socket, head, origin, log, open) {
-  const send = origin.protocol === 'https:' ? httpsRequest : httpRequest;
-
-  const upstream = send({
-    protocol: origin.protocol,
-    hostname: origin.hostname,
-    port: origin.port,
-    path: request.url,
-    method: request.method,
-    headers: { ...request.headers, host: origin.host },
-  });
-
-  socket.on('error', () => {
-    upstream.destroy();
-  });
-
-  upstream.on('upgrade', (response, tunnel, tunnelHead) => {
-    open.add(socket);
-    open.add(tunnel);
-    const drop = () => {
-      open.delete(socket);
-      open.delete(tunnel);
-      socket.destroy();
-      tunnel.destroy();
-    };
-    tunnel.on('error', drop);
-    tunnel.on('close', drop);
-    socket.on('close', drop);
-
-    socket.write(responseHead(response));
-    if (tunnelHead.length > 0) socket.write(tunnelHead);
-    if (head.length > 0) tunnel.write(head);
-    tunnel.pipe(socket);
-    socket.pipe(tunnel);
-  });
-
-  // The body arrives decoded, so the chunked framing goes and the connection's close
-  // ends the body instead.
-  upstream.on('response', (response) => {
-    socket.write(responseHead(response, ['transfer-encoding', 'connection'], 'Connection: close\r\n'));
-    response.pipe(socket);
-  });
-
-  upstream.on('error', (cause) => {
-    log('  502  %s  %s', printable(request.url ?? '/'), printable(String(cause)));
-    if (socket.writable) refuseUpgrade(socket, 502);
-  });
-
-  upstream.end();
-}
+/** @import { Upstream } from '../origin/forwarding.mjs' */
 
 /* ── The server ────────────────────────────────────────────────────────── */
 
@@ -272,7 +86,7 @@ function forwardUpgrade(request, socket, head, origin, log, open) {
  * @param {ReadonlyArray<string>} [options.allowedHosts] Hostnames beyond the loopback
  *   names and IP literals that the origin answers for.
  * @param {boolean} [options.watch] Watch the mounts and reload the page.
- * @param {ReadonlyArray<Proxy>} [options.proxies]
+ * @param {ReadonlyArray<Upstream>} [options.proxies]
  * @param {(format: string, ...values: string[]) => void} [options.log]
  * @returns {Promise<{ url: string, port: number, mounts: Array<[string, string]>, close: () => Promise<void> }>}
  */
@@ -302,6 +116,8 @@ export async function serveApplication(options) {
    * can start.
    */
   const updates = watching ? startUpdateSession({ mounts, log }) : null;
+
+  const forwards = forwarding(proxies, { allowedHosts: options.allowedHosts ?? [], log });
 
   const running = await serveOrigin(
     {
@@ -345,15 +161,7 @@ export async function serveApplication(options) {
 
       route: async (request, response, url) => {
         if (updates !== null && (await updates.route(request, response, url))) return true;
-
-        // Ahead of the method check and the history fallback, both of which are
-        // rules about files. A POST to /api/session must reach the backend, and a
-        // GET of a path the backend owns must 404 from the backend rather than
-        // quietly return index.html.
-        const proxy = proxyFor(url.pathname, proxies);
-        if (proxy === null) return false;
-        forward(request, response, proxy.origin, log);
-        return true;
+        return forwards.route(request, response, url);
       },
     },
     {
@@ -371,24 +179,8 @@ export async function serveApplication(options) {
   // for a server rather than for a warm cache.
   if (updates !== null) manifest.warm();
 
-  // An upgrade skips the request handler, so it meets the origin's Host admission
-  // here. Only a proxied prefix upgrades, since nothing on disk speaks a socket.
-  /** @type {Set<Duplex>} */
-  const tunnels = new Set();
-  running.server.on('upgrade', (request, socket, head) => {
-    socket.on('error', () => undefined);
-    if (!admitsHost(request.headers.host, options.allowedHosts ?? [])) {
-      refuseUpgrade(socket, 403);
-      return;
-    }
-    const url = new URL(request.url ?? '/', 'http://origin.invalid');
-    const proxy = proxyFor(url.pathname, proxies);
-    if (proxy === null) {
-      refuseUpgrade(socket, 404);
-      return;
-    }
-    forwardUpgrade(request, socket, head, proxy.origin, log, tunnels);
-  });
+  // Only a proxied prefix upgrades, since nothing on disk speaks a socket.
+  running.server.on('upgrade', forwards.upgrade);
 
   return {
     url: running.url,
@@ -399,7 +191,7 @@ export async function serveApplication(options) {
     // are the connections that would otherwise never close on their own. A joined
     // socket has left the server's books, so it is ended here.
     close: async () => {
-      for (const socket of tunnels) socket.destroy();
+      forwards.close();
       await running.close();
       await updates?.close();
     },
@@ -457,47 +249,15 @@ function flags(name) {
  * nginx, and a flag that could rewrite paths would be a second routing table to keep
  * in step with that one.
  *
- * Refused at startup rather than at the first request, because a typo in an origin is
- * a startup error rather than a 502 half an hour later.
- *
- * @returns {Proxy[]}
+ * @returns {Upstream[]}
  */
 function proxiesFromArgv() {
-  return flags('proxy').map((value) => {
-    const separator = value.indexOf('=');
-    if (separator === -1) {
-      console.error('\n  --proxy %s is not <prefix>=<origin>.', value);
-      console.error('  For example: --proxy /api/=http://127.0.0.1:8001\n');
-      process.exit(1);
-    }
-
-    const prefix = value.slice(0, separator);
-    const target = value.slice(separator + 1);
-
-    if (!prefix.startsWith('/')) {
-      console.error('\n  --proxy prefix %s does not start with "/".\n', prefix);
-      process.exit(1);
-    }
-
-    let origin;
-    try {
-      origin = new URL(target);
-    } catch {
-      console.error('\n  --proxy origin %s is not a URL.', target);
-      console.error('  For example: --proxy %s=http://127.0.0.1:8001\n', prefix);
-      process.exit(1);
-    }
-
-    if (origin.protocol !== 'http:' && origin.protocol !== 'https:') {
-      console.error('\n  --proxy origin %s is not http or https.\n', target);
-      process.exit(1);
-    }
-
-    // Stored without its trailing slash and matched on a segment boundary, so that
-    // --proxy /api/ and --proxy /api mean the same thing and neither catches
-    // /apiary.
-    return { prefix: prefix.endsWith('/') ? prefix.slice(0, -1) : prefix, origin };
-  });
+  try {
+    return flags('proxy').map(parseUpstream);
+  } catch (cause) {
+    console.error('\n  %s\n', cause instanceof Error ? cause.message : String(cause));
+    process.exit(1);
+  }
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

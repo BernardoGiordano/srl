@@ -1,0 +1,335 @@
+/**
+ * The forwarding rule. A URL prefix goes to an upstream instead of the mounts.
+ * ADR-0149.
+ *
+ * Two adapters use it, and each enters it through its own `route`, so the origin's
+ * interface stays proxy-free (ADR-0075).
+ *
+ *   srl serve --proxy           every method, and upgrades. ADR-0134.
+ *   srl build --proxy           a prerender's reads, GET and HEAD only, so a page that
+ *                               counts a visit or saves a draft writes nothing.
+ *
+ * Both take the same flag, `--proxy <prefix>=<origin>`, repeatable. A prefix matches
+ * on a segment boundary and stays in the forwarded path. Status and headers come
+ * back untouched, and only Host is rewritten.
+ *
+ * Zero dependencies, like the origin it sits beside.
+ */
+
+import { STATUS_CODES, request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+
+import { printable } from '../diagnostics/index.mjs';
+import { admitsHost } from './index.mjs';
+
+/** @import { IncomingMessage, ServerResponse } from 'node:http' */
+/** @import { Duplex } from 'node:stream' */
+
+/**
+ * One prefix and the upstream it forwards to.
+ *
+ * @typedef {{ prefix: string, origin: URL }} Upstream
+ */
+
+/** @typedef {(format: string, ...values: string[]) => void} Log */
+
+/**
+ * @typedef {object} Forwarding
+ * @property {(request: IncomingMessage, response: ServerResponse, url: URL) => Promise<boolean>} route
+ *   An origin `route` hook. True when the request was forwarded or refused.
+ * @property {(request: IncomingMessage, socket: Duplex, head: Buffer) => void} upgrade
+ *   A listener for the server's `upgrade` event.
+ * @property {() => void} close Ends every joined socket.
+ */
+
+/** The methods a read-only forwarding passes. */
+const READS = new Set(['GET', 'HEAD']);
+
+/**
+ * `/api/=http://127.0.0.1:8001` as an upstream.
+ *
+ * Refused when parsed rather than at the first request, because a typo in an origin
+ * is a startup error and not a 502 half an hour later. The trailing slash is dropped,
+ * so `/api/` and `/api` mean the same prefix.
+ *
+ * @param {string} value
+ * @returns {Upstream}
+ */
+export function parseUpstream(value) {
+  const separator = value.indexOf('=');
+  if (separator === -1) {
+    throw new Error(
+      `--proxy ${value} is not <prefix>=<origin>. For example: --proxy /api/=http://127.0.0.1:8001`,
+    );
+  }
+
+  const prefix = value.slice(0, separator);
+  const target = value.slice(separator + 1);
+  if (!prefix.startsWith('/')) {
+    throw new Error(`--proxy prefix ${prefix} does not start with "/".`);
+  }
+
+  let origin;
+  try {
+    origin = new URL(target);
+  } catch {
+    throw new Error(
+      `--proxy origin ${target} is not a URL. For example: --proxy ${prefix}=http://127.0.0.1:8001`,
+    );
+  }
+  if (origin.protocol !== 'http:' && origin.protocol !== 'https:') {
+    throw new Error(`--proxy origin ${target} is not http or https.`);
+  }
+
+  return { prefix: prefix.endsWith('/') ? prefix.slice(0, -1) : prefix, origin };
+}
+
+/**
+ * The upstream a path belongs to, or null when it belongs to the mounts.
+ *
+ * Matched on a segment boundary, so /api never claims /apiary. The first match
+ * wins, so a more specific prefix goes first.
+ *
+ * @param {string} pathname
+ * @param {ReadonlyArray<Upstream>} upstreams
+ * @returns {Upstream | null}
+ */
+export function upstreamFor(pathname, upstreams) {
+  for (const upstream of upstreams) {
+    if (pathname === upstream.prefix || pathname.startsWith(`${upstream.prefix}/`)) return upstream;
+  }
+  return null;
+}
+
+/**
+ * Forwarding over `upstreams`, for one origin.
+ *
+ * The route runs before the origin's method check and history fallback. A
+ * `POST /api/session` must reach the backend, and a GET of a path the backend owns
+ * must 404 from the backend, not return index.html.
+ *
+ * `readOnly` answers anything but GET and HEAD with a 405, and any upgrade too, so
+ * the upstream never sees them.
+ *
+ * @param {ReadonlyArray<Upstream>} upstreams
+ * @param {{ readOnly?: boolean, allowedHosts?: ReadonlyArray<string>, log?: Log }} [options]
+ *   `allowedHosts` is the origin's, for the upgrade listener's Host admission.
+ * @returns {Forwarding}
+ */
+export function forwarding(upstreams, options = {}) {
+  const readOnly = options.readOnly ?? false;
+  const allowedHosts = options.allowedHosts ?? [];
+  const log = options.log ?? (() => undefined);
+
+  /** @type {Set<Duplex>} */
+  const tunnels = new Set();
+
+  return {
+    route: (request, response, url) => {
+      const upstream = upstreamFor(url.pathname, upstreams);
+      if (upstream === null) return Promise.resolve(false);
+      if (readOnly && (!READS.has(request.method ?? '') || request.headers.upgrade !== undefined)) {
+        refuseWrite(response);
+        return Promise.resolve(true);
+      }
+      forward(request, response, upstream.origin, log);
+      return Promise.resolve(true);
+    },
+
+    // An upgrade skips the request handler, so it meets Host admission here.
+    upgrade: (request, socket, head) => {
+      socket.on('error', () => undefined);
+      if (!admitsHost(request.headers.host, allowedHosts)) {
+        refuseUpgrade(socket, 403);
+        return;
+      }
+      const url = new URL(request.url ?? '/', 'http://origin.invalid');
+      const upstream = upstreamFor(url.pathname, upstreams);
+      if (upstream === null) {
+        refuseUpgrade(socket, 404);
+        return;
+      }
+      if (readOnly) {
+        refuseUpgrade(socket, 405);
+        return;
+      }
+      forwardUpgrade(request, socket, head, upstream.origin, log, tunnels);
+    },
+
+    // A joined socket has left the server's books, so closing the server would
+    // leave it open.
+    close: () => {
+      for (const socket of tunnels) socket.destroy();
+      tunnels.clear();
+    },
+  };
+}
+
+/**
+ * The answer a read-only forwarding gives a write.
+ *
+ * @param {ServerResponse} response
+ */
+function refuseWrite(response) {
+  response.writeHead(405, {
+    Allow: 'GET, HEAD',
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+  });
+  response.end(JSON.stringify({ error: 'read_only', detail: 'this origin forwards GET and HEAD only' }));
+}
+
+/**
+ * Forward one request upstream and stream the answer back, headers and status
+ * untouched.
+ *
+ * Untouched is what makes it useful. Set-Cookie arrives with whatever Path,
+ * SameSite and HttpOnly the backend chose, a 401 stays a 401, and the browser
+ * follows a redirect itself, so the application sees what it will see through nginx.
+ * Host is rewritten, because a backend may route on it. That hides the browser's
+ * Host from the backend, so the origin admits the Host before this runs.
+ *
+ * The body is piped, not buffered, so an upload never sits in this process's memory.
+ *
+ * @param {IncomingMessage} request
+ * @param {ServerResponse} response
+ * @param {URL} origin
+ * @param {Log} log
+ */
+function forward(request, response, origin, log) {
+  const send = origin.protocol === 'https:' ? httpsRequest : httpRequest;
+
+  const upstream = send(
+    {
+      protocol: origin.protocol,
+      hostname: origin.hostname,
+      port: origin.port,
+      path: request.url,
+      method: request.method,
+      headers: { ...request.headers, host: origin.host },
+    },
+    (upstreamResponse) => {
+      response.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.headers);
+      upstreamResponse.pipe(response);
+    },
+  );
+
+  // A backend that is not running is the ordinary case, since it is a separate
+  // process. It reads as one line naming the origin nothing answered on.
+  upstream.on('error', (cause) => {
+    log('  502  %s  %s', printable(request.url ?? '/'), printable(String(cause)));
+    if (!response.headersSent) {
+      response.writeHead(502, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    }
+    response.end(
+      JSON.stringify({
+        error: 'backend_unavailable',
+        detail: `nothing answered on ${origin.origin}`,
+      }),
+    );
+  });
+
+  request.pipe(upstream);
+}
+
+/**
+ * A status line and nothing else, for a socket no `ServerResponse` owns.
+ *
+ * @param {Duplex} socket
+ * @param {number} status
+ */
+function refuseUpgrade(socket, status) {
+  socket.end(
+    `HTTP/1.1 ${String(status)} ${STATUS_CODES[status] ?? ''}\r\n` +
+      'Connection: close\r\nContent-Length: 0\r\n\r\n',
+  );
+}
+
+/**
+ * The head of an upstream response, as bytes for the browser's socket. Raw headers
+ * keep the backend's casing and every repeated header, Set-Cookie included.
+ *
+ * @param {IncomingMessage} message
+ * @param {ReadonlyArray<string>} [dropped] lowercase names to leave out
+ * @param {string} [extra] header lines to append, each ending in CRLF
+ */
+function responseHead(message, dropped = [], extra = '') {
+  let head = `HTTP/1.1 ${String(message.statusCode)} ${message.statusMessage ?? ''}\r\n`;
+  for (let index = 0; index < message.rawHeaders.length; index += 2) {
+    const name = message.rawHeaders[index] ?? '';
+    if (dropped.includes(name.toLowerCase())) continue;
+    head += `${name}: ${message.rawHeaders[index + 1] ?? ''}\r\n`;
+  }
+  return `${head}${extra}\r\n`;
+}
+
+/**
+ * Forward one upgrade upstream and, once the backend switches protocols, join the
+ * two sockets byte for byte.
+ *
+ * A WebSocket needs it. Without this, a page developed behind `--proxy` opens its
+ * socket on the backend's own origin, an address it never has once nginx serves
+ * both on one.
+ *
+ * The rules are `forward`'s. Host is rewritten after the Host admission, and Origin
+ * reaches the backend untouched, so the backend's own check decides whether a page
+ * may connect, as it does behind nginx. A backend that declines answers an ordinary
+ * response, which reaches the browser as written.
+ *
+ * @param {IncomingMessage} request
+ * @param {Duplex} socket
+ * @param {Buffer} head bytes the browser sent after its request head
+ * @param {URL} origin
+ * @param {Log} log
+ * @param {Set<Duplex>} open the joined sockets, so closing can end them
+ */
+function forwardUpgrade(request, socket, head, origin, log, open) {
+  const send = origin.protocol === 'https:' ? httpsRequest : httpRequest;
+
+  const upstream = send({
+    protocol: origin.protocol,
+    hostname: origin.hostname,
+    port: origin.port,
+    path: request.url,
+    method: request.method,
+    headers: { ...request.headers, host: origin.host },
+  });
+
+  socket.on('error', () => {
+    upstream.destroy();
+  });
+
+  upstream.on('upgrade', (response, tunnel, tunnelHead) => {
+    open.add(socket);
+    open.add(tunnel);
+    const drop = () => {
+      open.delete(socket);
+      open.delete(tunnel);
+      socket.destroy();
+      tunnel.destroy();
+    };
+    tunnel.on('error', drop);
+    tunnel.on('close', drop);
+    socket.on('close', drop);
+
+    socket.write(responseHead(response));
+    if (tunnelHead.length > 0) socket.write(tunnelHead);
+    if (head.length > 0) tunnel.write(head);
+    tunnel.pipe(socket);
+    socket.pipe(tunnel);
+  });
+
+  // The body arrives decoded, so the chunked framing goes and the connection's close
+  // ends the body instead.
+  upstream.on('response', (response) => {
+    socket.write(responseHead(response, ['transfer-encoding', 'connection'], 'Connection: close\r\n'));
+    response.pipe(socket);
+  });
+
+  upstream.on('error', (cause) => {
+    log('  502  %s  %s', printable(request.url ?? '/'), printable(String(cause)));
+    if (socket.writable) refuseUpgrade(socket, 502);
+  });
+
+  upstream.end();
+}
