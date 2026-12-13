@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { buildArtifact, buildRemoteArtifact } from '../delivery/build.mjs';
+import { within, writeWithin } from '../delivery/output-tree.mjs';
+import { launchChrome, prerenderStage } from '../delivery/prerender.mjs';
+import { REPO, apps } from '../layout.mjs';
+import { serveOrigin } from '../origin/index.mjs';
+
+/** @import { DocumentStage } from '../delivery/build.mjs' */
+/** @import { PrerenderRoute } from '../delivery/prerender.mjs' */
+
+const RELEASE = {
+  commit: '0000000000000000000000000000000000000000',
+  sourceDateEpoch: 0,
+};
+
+/** @param {string} html */
+function importMapOf(html) {
+  return /<script type="importmap">([^<]*)<\/script>/u.exec(html)?.[1];
+}
+
+/** @param {string} html */
+function headOf(html) {
+  return html.slice(0, html.indexOf('<body'));
+}
+
+/**
+ * A stage that writes `/about` from the fallback, with `render` in its root.
+ *
+ * @param {string} render
+ * @returns {DocumentStage}
+ */
+function aboutStage(render) {
+  return async ({ root, fallback }) => {
+    const shell = await readFile(within(root, fallback.path), 'utf8');
+    const about = { path: 'public/about/index.html', route: '/about', fallback: false };
+    await writeWithin(root, about.path, shell.replace('<app-root></app-root>', render));
+    return [fallback, about];
+  };
+}
+
+/**
+ * Build the plain fixture from a copy, because a build refuses modules under a test
+ * directory.
+ *
+ * @param {(build: (documents: DocumentStage) => ReturnType<typeof buildArtifact>, outDir: string) => Promise<void>} body
+ */
+async function withPlainFixture(body) {
+  const dir = await mkdtemp(join(REPO, '.artifact-prerender-'));
+  const temporary = await mkdtemp(join(tmpdir(), 'artifact-prerender-'));
+  try {
+    await cp(join(REPO, 'cli/test/fixtures/artifact-plain'), dir, { recursive: true });
+    let builds = 0;
+    await body((documents) => {
+      builds += 1;
+      return buildArtifact({
+        app: { name: 'artifact-plain', dir },
+        outDir: join(temporary, `output-${String(builds)}`),
+        release: RELEASE,
+        documents,
+      });
+    }, join(temporary, 'output-1'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(temporary, { recursive: true, force: true });
+  }
+}
+
+void test("a document stage's documents are sealed with the fallback", async () => {
+  await withPlainFixture(async (build, outDir) => {
+    const report = await build(aboutStage('<app-root data-projects-content=""><p>about</p></app-root>'));
+
+    assert.deepEqual(report.documents, [
+      { path: 'public/index.html', route: '/', fallback: true },
+      { path: 'public/about/index.html', route: '/about', fallback: false },
+    ]);
+    assert.equal(
+      report.files.find((file) => file.path === 'public/about/index.html')?.cache,
+      'revalidate',
+    );
+    const fallback = await readFile(join(outDir, 'public', 'index.html'), 'utf8');
+    const about = await readFile(join(outDir, 'public', 'about', 'index.html'), 'utf8');
+    assert.equal(headOf(about), headOf(fallback), 'a stage document keeps the fallback head');
+    assert.equal(importMapOf(about), report.security.importMap.source);
+    assert.match(about, /<app-root data-projects-content=""><p>about<\/p><\/app-root>/u);
+    // The worker answers an offline /about with its own document.
+    assert.match(await readFile(join(outDir, 'public', 'sw.js'), 'utf8'), /"\/about"/u);
+  });
+});
+
+void test('a document stage the seal cannot admit fails the build', async () => {
+  await withPlainFixture(async (build) => {
+    /** @type {DocumentStage} */
+    const reversed = async (artifact) => [...(await aboutStage('<app-root>x</app-root>')(artifact))].reverse();
+    await assert.rejects(build(reversed), /must return the fallback first, and only once/u);
+
+    /** @type {DocumentStage} */
+    const unmapped = async ({ root, fallback }) => {
+      const about = { path: 'public/about/index.html', route: '/about', fallback: false };
+      await writeWithin(
+        root,
+        about.path,
+        '<!doctype html><html><head></head><body><app-root>x</app-root><noscript></noscript></body></html>',
+      );
+      return [fallback, about];
+    };
+    await assert.rejects(build(unmapped), /public\/about\/index\.html does not carry the import map/u);
+
+    await assert.rejects(build(prerenderStage(['/'])), /\/ is the fallback document/u);
+    await assert.rejects(build(prerenderStage(['/About'])), /\/About is not a plain path/u);
+    await assert.rejects(
+      build(prerenderStage(['/app.manifest.json'])),
+      /would sit inside \/app\.manifest\.json, which the build emits/u,
+    );
+    await assert.rejects(build(prerenderStage(['/sw.js/x'])), /would sit inside \/sw\.js/u);
+    await assert.rejects(build(prerenderStage(['/a', '/a'])), /\/a is listed twice/u);
+  });
+});
+
+/**
+ * The example's session endpoint, answering that nobody is signed in.
+ *
+ * @type {PrerenderRoute}
+ */
+const signedOut = (_request, response, url) => {
+  if (url.pathname !== '/auth/session') return Promise.resolve(false);
+  response.writeHead(401, { 'Content-Type': 'application/json' }).end('{}');
+  return Promise.resolve(true);
+};
+
+void test("the example's /login prerenders, and the application takes its document over", async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'example-prerender-'));
+  /** @type {Awaited<ReturnType<typeof serveOrigin>> | undefined} */
+  let origin;
+  /** @type {import('puppeteer-core').Browser | undefined} */
+  let browser;
+  try {
+    const app = (await apps()).find((candidate) => candidate.name === 'example');
+    assert.ok(app !== undefined);
+    const remotes = await Promise.all(
+      ['billing', 'analytics'].map((name) =>
+        buildRemoteArtifact({ app, name, outDir: join(temporary, name), release: RELEASE }),
+      ),
+    );
+    const shell = await buildArtifact({
+      app,
+      outDir: join(temporary, 'shell'),
+      release: RELEASE,
+      remotes,
+      documents: prerenderStage(['/login'], { route: signedOut }),
+    });
+
+    assert.deepEqual(
+      shell.documents.map((document) => document.route),
+      ['/', '/login'],
+    );
+    const publicDir = join(String(shell.root), 'public');
+    const fallback = await readFile(join(publicDir, 'index.html'), 'utf8');
+    const login = await readFile(join(publicDir, 'login', 'index.html'), 'utf8');
+    assert.equal(headOf(login), headOf(fallback));
+    assert.match(login, /<app-root data-projects-content="">/u);
+    assert.match(login, /<main [^>]*data-mounts-view="">\s*<login-page data-projects-content="">/u);
+    // The page read the document's own language, not the machine's.
+    assert.match(login, /<h1[^>]*><!--\?lit\$\d+\$-->Sign in<\/h1>/u);
+
+    const documents = new Set([join(publicDir, 'index.html'), join(publicDir, 'login', 'index.html')]);
+    origin = await serveOrigin({
+      mounts: [['/', publicDir]],
+      fallback: join(publicDir, 'index.html'),
+      headers: (_pathname, file) => ({
+        'Cache-Control': 'no-store',
+        ...(documents.has(file) ? { 'Content-Security-Policy': shell.security.csp } : {}),
+      }),
+      route: signedOut,
+    });
+    browser = await launchChrome(origin.url);
+
+    const still = await browser.newPage();
+    await still.setJavaScriptEnabled(false);
+    await still.goto(`${origin.url}/login`, { waitUntil: 'load' });
+    assert.equal(
+      await still.evaluate(() => document.querySelectorAll('login-page form').length),
+      1,
+      'without JavaScript the document already shows the form',
+    );
+
+    const live = await browser.newPage();
+    /** @type {string[]} */
+    const thrown = [];
+    live.on('pageerror', (error) => thrown.push(String(error)));
+    await live.goto(`${origin.url}/login`, { waitUntil: 'load' });
+    await live.waitForFunction(() => performance.getEntriesByName('srl:navigation').length > 0, {
+      timeout: 15_000,
+    });
+    assert.deepEqual(
+      await live.evaluate(() => ({
+        pages: document.querySelectorAll('login-page').length,
+        forms: document.querySelectorAll('form').length,
+        mains: document.querySelectorAll('app-root main').length,
+        upgraded: document.querySelector('login-page') instanceof (customElements.get('login-page') ?? Object),
+      })),
+      { pages: 1, forms: 1, mains: 1, upgraded: true },
+      'takeover replaces the render instead of adding to it',
+    );
+    assert.deepEqual(thrown, []);
+  } finally {
+    await browser?.close();
+    await origin?.close();
+    await rm(temporary, { recursive: true, force: true });
+  }
+});

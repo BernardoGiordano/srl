@@ -24,13 +24,15 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { Launcher } from 'chrome-launcher';
 import { parse, serialize } from 'parse5';
-import puppeteer from 'puppeteer-core';
 
 import { documentFiles } from '../../delivery/artifact-report.mjs';
+import { launchChrome } from '../../delivery/prerender.mjs';
 import { send, serveOrigin } from '../../origin/index.mjs';
 import { MOUNTS, PROBE_CSP } from '../../package/interface.mjs';
+
+// The prerender stage launches the same Chrome, so suites keep importing it here.
+export { launchChrome };
 
 /** @import { ArtifactDocument } from '../../delivery/artifact-report.mjs' */
 
@@ -103,32 +105,6 @@ function testEntryHtml(source, entry) {
   visit(document);
   assert.equal(replaced, 1, 'production HTML must contain exactly one reported entry script');
   return { html: serialize(/** @type {never} */ (document)), inlineScripts };
-}
-
-/**
- * @param {string} origin
- */
-export async function launchChrome(origin) {
-  const executablePath = process.env.CHROME_PATH ?? Launcher.getInstallations()[0];
-  if (executablePath === undefined || executablePath === '') {
-    throw new Error('No Chrome installation found for production-artifact browser tests.');
-  }
-  const host = new URL(origin).hostname;
-  return puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: [
-      `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE ${host}`,
-      '--proxy-server=http://127.0.0.1:1',
-      `--proxy-bypass-list=${host}`,
-      '--disable-background-timer-throttling',
-      '--disable-backgrounding-occluded-windows',
-      '--disable-renderer-backgrounding',
-      '--disable-extensions',
-      '--no-first-run',
-      '--no-default-browser-check',
-    ],
-  });
 }
 
 /**

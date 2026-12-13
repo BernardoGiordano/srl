@@ -1,0 +1,332 @@
+/**
+ * The prerender document stage, and the Chrome it drives. ADR-0148.
+ *
+ * The stage serves the sealed fallback through the application origin and opens each
+ * declared route in headless Chrome. It waits for the router's navigation measure,
+ * then for the rendered tree to settle, and reads the live `<app-root>`. Each route's
+ * document is the fallback's bytes with that element in place of the empty one, so the
+ * head, the import map and the entry hints are the fallback's own.
+ *
+ * Every route is read before any document is written, so the origin answers every
+ * navigation with the fallback.
+ *
+ * Chrome is driven through `puppeteer-core` and found by `chrome-launcher`. Both are
+ * optional peers of the toolchain and load only when a build prerenders.
+ */
+
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { send, serveOrigin } from '../origin/index.mjs';
+import { LIB } from '../package/interface.mjs';
+import { PUBLIC, documentPath, isDocumentRoute } from './artifact-report.mjs';
+import { within, writeWithin } from './output-tree.mjs';
+import { WORKER } from './service-worker.mjs';
+
+/** @import { ArtifactDocument } from './artifact-report.mjs' */
+/** @import { DocumentStage } from './build.mjs' */
+
+/**
+ * The router's measure name. Repeated because the stage reads the page's timeline,
+ * and importing the router would load the browser runtime into Node. A rename that
+ * misses this line makes every prerender time out.
+ */
+const NAVIGATION_MEASURE = 'srl:navigation';
+
+/** Where the prerender origin serves the settle helper the page imports. */
+const SETTLED_URL = '/__srl-prerender/settled.js';
+
+/** The library's own settle helper. ADR-0079. */
+const SETTLED_FILE = join(LIB, 'core', 'elements', 'settled.js');
+
+/** How long one route may take to settle before the build fails. */
+const ROUTE_TIMEOUT_MS = 30_000;
+
+/** The fallback's empty root, which each route's render replaces. */
+const EMPTY_ROOT = '<app-root></app-root>';
+
+/**
+ * @typedef {(request: import('node:http').IncomingMessage, response: import('node:http').ServerResponse, url: URL) => Promise<boolean>} PrerenderRoute
+ *
+ * `route` answers the requests a page makes beyond the artifact, such as an API's
+ * reads. It is the origin's own `route` hook, consulted before the artifact's files.
+ * @typedef {{ timeout?: number, route?: PrerenderRoute }} PrerenderOptions
+ */
+
+/**
+ * A document stage that prerenders `routes`. The returned documents are the fallback
+ * first, then one per route in the order given.
+ *
+ * @param {readonly string[]} routes
+ * @param {PrerenderOptions} [options]
+ * @returns {DocumentStage}
+ */
+export function prerenderStage(routes, options = {}) {
+  const timeout = options.timeout ?? ROUTE_TIMEOUT_MS;
+  const respond = options.route ?? (() => Promise.resolve(false));
+  return async ({ root, fallback, csp }) => {
+    const publicDir = join(root, PUBLIC);
+    await admitRoutes(routes, publicDir);
+    const shell = await readFile(within(root, fallback.path), 'utf8');
+    if (shell.split(EMPTY_ROOT).length !== 2) {
+      throw new Error(`${fallback.path} must hold one empty ${EMPTY_ROOT}.`);
+    }
+
+    const renders = await renderRoutes(routes, {
+      publicDir,
+      fallbackFile: within(root, fallback.path),
+      csp,
+      timeout,
+      respond,
+      lang: /<html\b[^>]*\slang="([^"]+)"/u.exec(shell)?.[1] ?? null,
+    });
+
+    /** @type {ArtifactDocument[]} */
+    const documents = [fallback];
+    for (const [route, render] of renders) {
+      const path = documentPath(route);
+      await writeWithin(root, path, shell.split(EMPTY_ROOT).join(render));
+      documents.push({ path, route, fallback: false });
+    }
+    return documents;
+  };
+}
+
+/**
+ * Refuse a route list the artifact can't serve, before Chrome starts.
+ *
+ * `/` is the fallback, which stays empty because it answers every URL no document
+ * names. A first segment that names a file or directory the build emits would put a
+ * document inside it, or collide with the worker written after this stage.
+ *
+ * @param {readonly string[]} routes
+ * @param {string} publicDir
+ */
+async function admitRoutes(routes, publicDir) {
+  const taken = new Set([...(await readdir(publicDir)), WORKER]);
+  const seen = new Set();
+  for (const route of routes) {
+    if (route === '/') {
+      throw new Error('prerender: / is the fallback document, which stays empty.');
+    }
+    if (!isDocumentRoute(route)) {
+      throw new Error(
+        `prerender: ${route} is not a plain path. Each segment is lowercase letters, digits, ` +
+          'dots, dashes or underscores, and the path stays outside /assets/.',
+      );
+    }
+    const first = route.split('/')[1] ?? '';
+    if (taken.has(first)) {
+      throw new Error(`prerender: ${route} would sit inside /${first}, which the build emits.`);
+    }
+    if (seen.has(route)) throw new Error(`prerender: ${route} is listed twice.`);
+    seen.add(route);
+  }
+}
+
+/**
+ * Open each route in Chrome and return its rendered `<app-root>`.
+ *
+ * `lang` is the fallback's `<html lang>`. Each page reads it as the visitor's only
+ * language, so the render agrees with the document it is written into rather than
+ * with the machine that built it.
+ *
+ * @param {readonly string[]} routes
+ * @param {{ publicDir: string, fallbackFile: string, csp: string, timeout: number, respond: PrerenderRoute, lang: string | null }} options
+ * @returns {Promise<Map<string, string>>}
+ */
+async function renderRoutes(routes, { publicDir, fallbackFile, csp, timeout, respond, lang }) {
+  const settledModule = await readFile(SETTLED_FILE);
+  const origin = await serveOrigin({
+    mounts: [['/', publicDir]],
+    fallback: fallbackFile,
+    headers: (_pathname, file) => ({
+      'Cache-Control': 'no-store',
+      ...(file === fallbackFile ? { 'Content-Security-Policy': csp } : {}),
+    }),
+    route: (request, response, url) => {
+      if (url.pathname !== SETTLED_URL) return respond(request, response, url);
+      send(response, { type: 'text/javascript; charset=utf-8', body: settledModule });
+      return Promise.resolve(true);
+    },
+  });
+  /** @type {import('puppeteer-core').Browser | undefined} */
+  let browser;
+  try {
+    browser = await launchChrome(origin.url);
+    /** @type {Map<string, string>} */
+    const renders = new Map();
+    for (const route of routes) {
+      renders.set(route, await renderRoute(browser, `${origin.url}${route}`, route, { timeout, lang }));
+    }
+    return renders;
+  } finally {
+    await browser?.close();
+    await origin.close();
+  }
+}
+
+/**
+ * One route in a fresh browser context, so no route reads another's storage. The
+ * first uncaught error in the page fails the route, as the timeout does.
+ *
+ * @param {import('puppeteer-core').Browser} browser
+ * @param {string} url
+ * @param {string} route
+ * @param {{ timeout: number, lang: string | null }} options
+ * @returns {Promise<string>}
+ */
+async function renderRoute(browser, url, route, { timeout, lang }) {
+  const context = await browser.createBrowserContext();
+  /** @type {string[]} */
+  const logged = [];
+  /** @type {(error: Error) => void} */
+  let fail = () => {};
+  /** @type {Promise<never>} */
+  const failed = new Promise((_resolve, reject) => {
+    fail = reject;
+  });
+  // A failure after the capture has nobody racing it.
+  failed.catch(() => undefined);
+  const timer = setTimeout(() => {
+    fail(new Error(`no navigation settled within ${String(timeout)} ms`));
+  }, timeout);
+  try {
+    const page = await context.newPage();
+    page.on('pageerror', (error) => {
+      fail(new Error(`the page threw ${error instanceof Error ? error.message : String(error)}`));
+    });
+    page.on('console', (message) => {
+      if (message.type() === 'error') logged.push(message.text());
+    });
+    if (lang !== null) {
+      const session = await page.createCDPSession();
+      await session.send('Network.setUserAgentOverride', {
+        userAgent: await browser.userAgent(),
+        acceptLanguage: lang,
+      });
+      await session.send('Emulation.setLocaleOverride', { locale: lang });
+    }
+    const capture = await Promise.race([
+      page
+        .goto(url, { waitUntil: 'load', timeout })
+        .then(() => page.evaluate(captureRoot, NAVIGATION_MEASURE, SETTLED_URL)),
+      failed,
+    ]);
+    return admitCapture(route, capture);
+  } catch (cause) {
+    const seen = logged.length === 0 ? '' : ` The console logged: ${logged.join(' | ')}`;
+    throw new Error(
+      `prerender: ${route}: ${cause instanceof Error ? cause.message : String(cause)}.${seen}`,
+      { cause },
+    );
+  } finally {
+    clearTimeout(timer);
+    await context.close();
+  }
+}
+
+/**
+ * @typedef {{ failed: boolean, path: string, root: string | null, scripts: number }} Capture
+ */
+
+/**
+ * Runs in the page. Waits for the newest navigation's measure, then for the root and
+ * everything it rendered, and reads the root back.
+ *
+ * @param {string} measure
+ * @param {string} settledUrl
+ * @returns {Promise<Capture>}
+ */
+async function captureRoot(measure, settledUrl) {
+  /** @type {{ failed: boolean }} */
+  const detail = await new Promise((resolve) => {
+    const observer = new PerformanceObserver((list) => {
+      const entry = /** @type {PerformanceMeasure | undefined} */ (list.getEntriesByName(measure)[0]);
+      if (entry === undefined) return;
+      observer.disconnect();
+      resolve(entry.detail);
+    });
+    observer.observe({ type: 'measure', buffered: true });
+  });
+  const root = document.querySelector('app-root');
+  if (root !== null) {
+    const { settled } = /** @type {{ settled: (element: Element) => Promise<void> }} */ (
+      await import(settledUrl)
+    );
+    await settled(root);
+  }
+  return {
+    failed: detail.failed,
+    path: location.pathname,
+    root: root?.outerHTML ?? null,
+    scripts: root?.querySelectorAll('script').length ?? 0,
+  };
+}
+
+/**
+ * The route's render, or a refusal when the page did not draw this route.
+ *
+ * @param {string} route
+ * @param {Capture} capture
+ * @returns {string}
+ */
+function admitCapture(route, capture) {
+  if (capture.failed) throw new Error('its navigation failed');
+  if (capture.path !== route) {
+    throw new Error(`it redirected to ${capture.path}, so it has no document of its own`);
+  }
+  if (capture.root === null) throw new Error('the page has no <app-root>');
+  if (capture.scripts > 0) throw new Error('its render holds a <script>');
+  return capture.root;
+}
+
+/**
+ * A headless Chrome that resolves only `origin`'s host and reaches nothing else.
+ *
+ * `CHROME_PATH` names the executable. Without it, the first installation
+ * `chrome-launcher` finds is used.
+ *
+ * @param {string} origin
+ * @returns {Promise<import('puppeteer-core').Browser>}
+ */
+export async function launchChrome(origin) {
+  const { Launcher, puppeteer } = await chromeDriver();
+  const executablePath = process.env.CHROME_PATH ?? Launcher.getInstallations()[0];
+  if (executablePath === undefined || executablePath === '') {
+    throw new Error('No Chrome installation found. Set CHROME_PATH to a Chrome executable.');
+  }
+  const host = new URL(origin).hostname;
+  return puppeteer.launch({
+    executablePath,
+    headless: true,
+    args: [
+      `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE ${host}`,
+      '--proxy-server=http://127.0.0.1:1',
+      `--proxy-bypass-list=${host}`,
+      '--disable-background-timer-throttling',
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+      '--disable-extensions',
+      '--no-first-run',
+      '--no-default-browser-check',
+    ],
+  });
+}
+
+/** The two optional peers, or a refusal that names them. */
+async function chromeDriver() {
+  try {
+    const [{ Launcher }, { default: puppeteer }] = await Promise.all([
+      import('chrome-launcher'),
+      import('puppeteer-core'),
+    ]);
+    return { Launcher, puppeteer };
+  } catch (cause) {
+    throw new Error(
+      'Driving Chrome needs puppeteer-core and chrome-launcher. Install the versions ' +
+        '@srljs/cli names as peers.',
+      { cause },
+    );
+  }
+}

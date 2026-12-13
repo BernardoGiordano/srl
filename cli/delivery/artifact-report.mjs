@@ -257,6 +257,21 @@ export function publicUrl(path) {
 }
 
 /**
+ * Whether a document may answer `route`. A route is `/` or a plain path whose
+ * segments follow the name rule, outside `/assets/`. ADR-0144.
+ *
+ * @param {string} route
+ * @returns {boolean}
+ */
+export function isDocumentRoute(route) {
+  if (route === '/') return true;
+  const segments = route.split('/').slice(1);
+  return (
+    route.startsWith('/') && segments.every((segment) => NAME.test(segment)) && segments[0] !== 'assets'
+  );
+}
+
+/**
  * The inventory path of the document that answers `route`.
  *
  * @param {string} route
@@ -362,13 +377,7 @@ function admitDocuments(value, files, where) {
   for (const document of list(value, where, 'documents')) {
     const entry = record(document, where, 'document');
     const route = text(entry.route, where, 'document route');
-    // A route segment follows the same rule as a name.
-    const segments = route.split('/').slice(1);
-    if (
-      !route.startsWith('/') ||
-      (route !== '/' && segments.some((segment) => !NAME.test(segment))) ||
-      segments[0] === 'assets'
-    ) {
+    if (!isDocumentRoute(route)) {
       refuse(where, `document route ${route} is not a plain path outside /assets/.`);
     }
     if (routes.has(route)) refuse(where, `two documents answer ${route}.`);

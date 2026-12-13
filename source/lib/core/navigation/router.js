@@ -59,7 +59,18 @@ export const isNavigating = signal(false);
  */
 export const navigationError = signal(/** @type {Error | null} */ (null));
 
-/* ── The child outlet ──────────────────────────────────────────────────── */
+/**
+ * Name of the User Timing measure a navigation leaves when it settles.
+ *
+ * Only the newest navigation leaves one, so the measure also says the router has
+ * nothing in flight. It runs from the navigation's start to its outcome. Its
+ * `detail` is `{ url, failed }`, where `url` is the URL on screen, so a failed
+ * navigation names the screen that stayed. A prerenderer or a field beacon reads it
+ * without holding a promise from the page. ADR-0148.
+ */
+export const NAVIGATION_MEASURE = 'srl:navigation';
+
+/* ── The child outlet──────────────────────────────────────────────────── */
 
 const ROUTE_OUTLET_TAG = 'x-route-outlet';
 
@@ -445,26 +456,34 @@ class AppRouter {
    * @returns {Promise<void>}
    */
   #dispatch(href, isPush) {
-    return this.#remember(this.#resolve(href, isPush));
+    return this.#remember(this.#resolve(href, isPush), performance.now());
   }
 
   /**
    * Track `work` as the operation in flight and publish its outcome.
    *
    * Only the newest operation publishes. A superseded navigation can still fail
-   * later, and that failure must not describe the current view.
+   * later, and that failure must not describe the current view. A navigation passes
+   * its start time and also leaves `NAVIGATION_MEASURE`. A teardown passes none.
    *
    * @param {Promise<void>} work
+   * @param {number} [started]
    * @returns {Promise<void>} `work` itself, now carrying a rejection handler
    */
-  #remember(work) {
+  #remember(work, started) {
+    /** @param {Error | null} error */
+    const settle = (error) => {
+      if (this.#pending !== outcome) return;
+      navigationError.value = error;
+      if (started === undefined) return;
+      performance.measure(NAVIGATION_MEASURE, {
+        start: started,
+        detail: { url: pageEnvironment().url.href, failed: error !== null },
+      });
+    };
     const outcome = work.then(
-      () => {
-        if (this.#pending === outcome) navigationError.value = null;
-      },
-      (cause) => {
-        if (this.#pending === outcome) navigationError.value = asError(cause);
-      },
+      () => settle(null),
+      (cause) => settle(asError(cause)),
     );
     this.#pending = outcome;
     return work;

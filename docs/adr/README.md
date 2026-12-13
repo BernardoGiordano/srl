@@ -118,6 +118,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0145](0145-route-data-joins-the-navigation.md) | Route data joins the navigation | accepted | `source/lib/core/navigation/router.js`, `source/lib/core/navigation/types.d.ts` |
 | [ADR-0146](0146-one-template-reader.md) | One template reader | accepted | `source/lib/core/template/reader.js`, `source/lib/core/template/compiler.js`, `source/lib/core/template/dom-tree.js`, `source/lib/core/template/template.js`, `source/lib/core/template/security.js`, `source/lib/core/template/expression.js`, `cli/checks/template-tree.mjs`, `cli/checks/template-check.mjs`, `cli/delivery/template-html.mjs` |
 | [ADR-0147](0147-one-page-environment.md) | One page environment | accepted | `source/lib/core/foundation/environment.js`, `source/lib/core/application/runtime.js`, `source/lib/core/appearance/theme.js`, `source/lib/core/localization/i18n.js`, `source/lib/core/navigation/router.js`, `source/lib/core/http/client.js`, `source/lib/core/foundation/pins.js`, `source/lib/core/remotes/mfe.js`, `source/lib/core/preferences/persistence.js`, `tools/checks/verify-deps.mjs` |
+| [ADR-0148](0148-the-build-gets-a-document-stage.md) | The build gets a document stage | accepted | `cli/delivery/build.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/artifact-report.mjs`, `cli/test/support/artifact-origin.mjs`, `source/lib/core/navigation/router.js`, `cli/package.json` |
 
 <!-- /generated:adr-index -->
 

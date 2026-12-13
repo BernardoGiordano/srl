@@ -43,6 +43,7 @@ import {
   writeReport,
 } from './artifact-report.mjs';
 import { withEntryHints } from './entry-hints.mjs';
+import { prerenderStage } from './prerender.mjs';
 import {
   admitOutput,
   copyWithin,
@@ -68,15 +69,30 @@ const CACHE = {
 const HASHED_JAVASCRIPT = /-[A-Za-z0-9_-]{8}\.js$/u;
 
 /**
- * The documents a shell build emits. Vite writes the one `index.html`, which is also
- * the history fallback. Every consumer reads the report's list, so a step that adds
- * a document adds it here and nowhere else. ADR-0144.
+ * The document Vite writes, `index.html`, which is also the history fallback.
+ * ADR-0144.
  *
- * @type {readonly ArtifactDocument[]}
+ * @type {ArtifactDocument}
  */
-const SHELL_DOCUMENTS = Object.freeze([
-  Object.freeze({ path: documentPath('/'), route: '/', fallback: true }),
-]);
+const FALLBACK = Object.freeze({ path: documentPath('/'), route: '/', fallback: true });
+
+/**
+ * The shell build's documents come from one stage. It runs once the fallback is
+ * servable, which is after the import map and the entry hints are written, because
+ * the page can't start without them. The stage may write more documents into the
+ * artifact, and returns every document it ships with the fallback first. The checks,
+ * the worker, the inventory and the report all read that list. ADR-0148.
+ *
+ * @typedef {{ root: string, fallback: ArtifactDocument, csp: string }} ServableArtifact
+ * @typedef {(artifact: ServableArtifact) => Promise<readonly ArtifactDocument[]>} DocumentStage
+ */
+
+/**
+ * The stage that ships the fallback alone.
+ *
+ * @type {DocumentStage}
+ */
+export const fallbackStage = ({ fallback }) => Promise.resolve([fallback]);
 
 /**
  * An artifact directory and the documents its report names. Every step that reads,
@@ -135,7 +151,9 @@ const TEMPLATE_DELIVERY = new Set(['split', 'split-lazy', 'bundle']);
  *
  * `force` replaces an output directory no build wrote. It never replaces one that holds
  * the project or the home directory. ADR-0132.
- * @typedef {{ app: BuildApplication, outDir?: string, force?: boolean, release?: ReleaseInput, remotes?: ReadonlyArray<RemoteInput>, templates?: TemplateDelivery, worker?: WorkerMode }} BuildOptions
+ *
+ * `documents` is the document stage, `fallbackStage` unless given. ADR-0148.
+ * @typedef {{ app: BuildApplication, outDir?: string, force?: boolean, release?: ReleaseInput, remotes?: ReadonlyArray<RemoteInput>, templates?: TemplateDelivery, worker?: WorkerMode, documents?: DocumentStage }} BuildOptions
  * @typedef {{ tag: string, module: string, template: string, url: string, path: string, source: string }} TemplateAsset
  */
 
@@ -153,6 +171,7 @@ export async function buildArtifact({
   remotes = [],
   templates: delivery = 'split',
   worker = 'cache',
+  documents: documentStage = fallbackStage,
 }) {
   validateApp(app);
   validateDelivery(app, delivery);
@@ -268,22 +287,27 @@ export async function buildArtifact({
       },
     );
     await emitReleaseIdentity(publicDir, normalizedRelease, app);
-    const documents = SHELL_DOCUMENTS;
-    const site = { root: stage, documents };
+    const servable = { root: stage, documents: [FALLBACK] };
     const { security, integrity } = await emitSecurity(
       app,
-      site,
+      servable,
       chunks,
       shared,
       pins,
       composition.assets,
     );
-    // The graph exists now, so each document can name it. This is the last write to a
-    // document before the inventory. It follows the import map, because a
-    // modulepreload must come after the map. ADR-0080.
-    for (const { path, html } of await readDocuments(site)) {
+    // The graph exists now, so the fallback can name it. This is the build's last
+    // write to the fallback. It follows the import map, because a modulepreload must
+    // come after the map. ADR-0080.
+    for (const { path, html } of await readDocuments(servable)) {
       await writeWithin(stage, path, withEntryHints(html, { entry, chunks, security }));
     }
+    const documents = await runDocumentStage(app, documentStage, {
+      root: stage,
+      fallback: FALLBACK,
+      csp: security.csp,
+    });
+    const site = { root: stage, documents };
     await verifyImportMap(app, site, security.importMap.source);
     const stylesheet = await verifyBrowserRoot(app, site, templates.stylesheets(), css.collection);
     // Last write into the artifact, and before the inventory. The worker names the
@@ -2721,6 +2745,35 @@ function portableModule(app, module) {
 }
 
 /**
+ * Run the document stage and admit what it returns. ADR-0148.
+ *
+ * @param {BuildApplication} app
+ * @param {DocumentStage} stage
+ * @param {ServableArtifact} artifact
+ * @returns {Promise<readonly ArtifactDocument[]>}
+ */
+async function runDocumentStage(app, stage, artifact) {
+  /** @type {readonly ArtifactDocument[]} */
+  let documents;
+  try {
+    documents = await stage(artifact);
+  } catch (cause) {
+    throw artifactError(app, 'documents', cause instanceof Error ? cause.message : String(cause), {
+      cause,
+    });
+  }
+  const [first, ...rest] = documents;
+  if (
+    first?.path !== artifact.fallback.path ||
+    !first.fallback ||
+    rest.some((document) => document.fallback)
+  ) {
+    throw artifactError(app, 'documents', 'the document stage must return the fallback first, and only once.');
+  }
+  return documents;
+}
+
+/**
  * Read every document of `site`, in report order.
  *
  * @param {ArtifactSite} site
@@ -3095,6 +3148,12 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
       throw new Error('usage: --base /remotes/<name>/<version>/');
     }
     const force = process.argv.includes('--force');
+    const prerender = process.argv.flatMap((argument, index) =>
+      argument === '--prerender' ? [process.argv[index + 1]] : [],
+    );
+    if (prerender.some((route) => route === undefined || route.startsWith('--'))) {
+      throw new Error('usage: --prerender <route>, once per route');
+    }
     const remoteReports = [];
     for (const [index, argument] of process.argv.entries()) {
       if (argument !== '--remote-report') continue;
@@ -3117,6 +3176,9 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     if (composeFrom !== undefined && remoteName !== undefined) {
       throw new Error('--compose-from cannot be combined with --remote.');
     }
+    if (prerender.length > 0 && (composeFrom !== undefined || remoteName !== undefined)) {
+      throw new Error('--prerender belongs to a shell build, so it cannot be combined with --remote or --compose-from.');
+    }
     const report =
       composeFrom !== undefined
         ? await composeArtifact({
@@ -3135,6 +3197,10 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
             remotes: remoteReports,
             templates: /** @type {TemplateDelivery | undefined} */ (delivery),
             worker: /** @type {WorkerMode | undefined} */ (worker),
+            documents:
+              prerender.length === 0
+                ? fallbackStage
+                : prerenderStage(/** @type {string[]} */ (prerender)),
           })
         : await buildRemoteArtifact({
             app,

@@ -3,6 +3,7 @@ import { SignalElement } from '@core/elements/signal-element.js';
 import { requestEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { defineComponent } from '@core/elements/component.js';
 import {
+  NAVIGATION_MEASURE,
   RouteOutlet,
   attachRouter,
   currentPath,
@@ -381,6 +382,47 @@ describe('router attachment', () => {
 
     assert.equal(outlet.firstElementChild?.localName, 'test-user-view');
     assert.equal(routeParams.value.id, '5');
+  });
+
+  it('leaves a measure when the newest navigation settles', async () => {
+    performance.clearMeasures(NAVIGATION_MEASURE);
+    /** @type {(value: boolean) => void} */
+    let release = () => {};
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    await startAt(
+      [
+        { path: '/', component: 'test-home-view' },
+        { path: '/users/:id', component: 'test-user-view' },
+        { path: '/held', component: 'test-guarded-view', canActivate: () => held },
+        { path: '/broken', component: 'test-never-defined-view', load: () => Promise.resolve() },
+      ],
+      '/',
+    );
+
+    // The held navigation is superseded, so it leaves no measure of its own.
+    const superseded = navigate('/held');
+    await navigate('/users/5');
+    release(true);
+    await superseded;
+    await navigate('/broken');
+    present(app).stop();
+    await present(app).settled();
+
+    const measures = performance
+      .getEntriesByName(NAVIGATION_MEASURE, 'measure')
+      .map(
+        (entry) =>
+          /** @type {{ detail: { url: string, failed: boolean } }} */ (/** @type {unknown} */ (entry))
+            .detail,
+      );
+    // A failed navigation rolls the URL back, so its measure names the screen that
+    // stayed.
+    assert.sameArray(
+      measures.map(({ url, failed }) => `${new URL(url).pathname} ${failed ? 'failed' : 'ok'}`),
+      ['/ ok', '/users/5 ok', '/users/5 failed'],
+    );
   });
 
   it('releases the chain and detaches on stop', async () => {

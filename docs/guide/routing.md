@@ -23,6 +23,11 @@ Routes follow these rules.
 - `navigationError` holds a failed navigation and clears after a success.
   Link clicks and history changes have no caller to reject. Entry navigation
   can reject `attachRouter()`.
+- When the newest navigation settles, the router records a
+  `NAVIGATION_MEASURE` (`srl:navigation`) User Timing measure from its start.
+  Its `detail` is `{ url, failed }`, and `url` is the URL on screen. A
+  superseded navigation records none, so the measure also means nothing is in
+  flight. The prerender waits for it.
 - A failed navigation restores the previous URL and view when the old view is
   still mounted. The router builds entering levels before releasing the old
   chain and unmounts any new level that loses the attempt.
