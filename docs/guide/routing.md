@@ -19,10 +19,15 @@ Routes follow these rules.
 - The first match wins in flattened declaration order. A parent with children
   needs an index child to match its own path.
 - `attachRouter()`, `navigate()`, and `navigationSettled` resolve after guards,
-  lazy modules, and mounting settle.
+  lazy modules, route data, and mounting settle.
 - `navigationError` holds a failed navigation and clears after a success.
   Link clicks and history changes have no caller to reject. Entry navigation
   can reject `attachRouter()`.
+- When the newest navigation settles, the router records a
+  `NAVIGATION_MEASURE` (`srl:navigation`) User Timing measure from its start.
+  Its `detail` is `{ url, failed }`, and `url` is the URL on screen. A
+  superseded navigation records none, so the measure also means nothing is in
+  flight. The prerender waits for it.
 - A failed navigation restores the previous URL and view when the old view is
   still mounted. The router builds entering levels before releasing the old
   chain and unmounts any new level that loses the attempt.
@@ -33,6 +38,38 @@ Routes follow these rules.
 - `navigate()` leaves the origin with `location.assign` for an http or https
   URL on another origin, and throws for any other scheme, such as
   `javascript:`. A guard or a route redirect must stay on the origin.
+
+## Route data
+
+A route can fetch what its page renders before the page mounts. Each `resolve`
+key names the element property that receives the value.
+
+```js
+{
+  path: 'warehouses',
+  load: () => import('./warehouses-page.js').then((m) => m.WarehousesPage),
+  resolve: {
+    rows: ({ signal }) => inject(INVENTORY_SERVICE).warehouses(signal).then((r) => r.rows),
+  },
+}
+```
+
+The page declares `rows` as a reactive property and has no loading state.
+
+```js
+static properties = { rows: { attribute: false } };
+```
+
+- Resolvers run after the guards, in parallel with the module fetch and with
+  each other. Nothing is published until every one settles.
+- A rejected resolver fails the navigation. The old screen and URL stay, and
+  `navigationError` holds the cause.
+- A resolver receives `route`, the `params` its own level can see, and a
+  `signal` that aborts when a newer navigation starts.
+- A retained layout resolves again only when its own params change. If the
+  navigation then fails, the layout gets its earlier data back. A query change
+  resolves nothing, so data that follows the query stays in a `resource()`.
+- `resolve` on a componentless route or a redirect fails when attaching.
 
 ## Child layout routes
 

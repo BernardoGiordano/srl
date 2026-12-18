@@ -178,6 +178,72 @@ normal build again when the origin is trusted.
 npx srl build --worker retire
 ```
 
+## Prerendered documents
+
+`--prerender` renders a route in headless Chrome at build time and ships its
+document beside the fallback. Give the flag once per route.
+
+```bash
+npx srl build --prerender /login --prerender /about
+```
+
+The build seals the fallback first, because the page can't start without its
+import map. It then serves the artifact, opens each route, waits for the
+`srl:navigation` measure and for the render to settle, and writes
+`public/<route>/index.html`. That document is the fallback with its
+`<app-root>` filled, so its head, import map and hints are the fallback's.
+When the application starts on it, the document stays on screen until the
+entry navigation has its data. The router then keeps each routed view the
+document carried, and each host replaces its earlier render once.
+[ADR-0148](../adr/0148-the-build-gets-a-document-stage.md) records the stage,
+and [ADR-0150](../adr/0150-the-entry-navigation-keeps-the-carried-chain.md)
+the takeover.
+
+- The page reads the fallback's `<html lang>` as the visitor's language.
+- Chrome reaches only the artifact and the upstreams `--proxy` names. A route
+  whose resolvers read an API fails its navigation without one.
+- The build fails for `/`, which stays the empty fallback, and for a path that
+  isn't plain or whose first segment names a file the build emits.
+- It also fails when a route redirects, its navigation fails, the page throws,
+  the render holds a `<script>`, or nothing settles within 30 seconds.
+- A static host serves the document by its directory index. `verify-http`
+  checks that each route answers with its document's bytes.
+
+`--proxy` takes the same `<prefix>=<origin>` as `srl serve`, repeatable, and
+forwards the page's GET and HEAD requests under the prefix. Any other method
+gets a 405, so a prerender never counts a visit or writes data. The build
+reads what the upstream answers, so an upstream with real data gives a
+document with real data.
+
+```bash
+npx srl build --prerender /projects --proxy /api/=http://127.0.0.1:8001
+```
+
+[ADR-0149](../adr/0149-one-forwarding-rule-for-the-dev-server-and-the-prerender.md)
+records the shared rule.
+
+### After an edit
+
+A document is as old as its build. `srl prerender` renders routes of a finished
+build again, so a backend can follow an edit without a deploy.
+
+```bash
+npx srl prerender --artifact dist/web --out /srv/site --route /blog --route /blog/hello \
+  --proxy /api/=http://127.0.0.1:8001
+```
+
+`--out` is the directory a server answers from. It must hold the same build as
+the artifact, or the command refuses, because a document pins its own build's
+files. The artifact is never written. A route that fails changes nothing, and a
+route the build didn't name is added. Run one refresh at a time. To remove a
+document, delete its `index.html`.
+[ADR-0151](../adr/0151-a-document-is-rendered-again-after-its-build.md) records
+the command.
+
+Prerendering needs `puppeteer-core` and `chrome-launcher` at the versions
+`@srljs/cli` names as peers. `CHROME_PATH` names the Chrome to drive, and
+without it the build uses the first installation it finds.
+
 ## The pin table
 
 The integrity block of the production import map pins every byte the page

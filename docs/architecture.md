@@ -40,10 +40,13 @@ boundaries have one production implementation and a test adapter.
 | Seam | Interface | Adapters |
 |---|---|---|
 | UI preference storage | `configurePreferences({ storage })`, `createMemoryStorage()` | browser `localStorage`, memory, a write-counting spy in the table suite |
+| Page environment | `PageEnvironment` in `core/foundation/types.d.ts`, installed with `useEnvironment()` or `startApplication({ environment })` | the live tab (`browserEnvironment()`) and an incoming request (`requestEnvironment()`), the second also run in Node. ADR-0147 |
+| Application scope | `ScopeCarrier` in `core/foundation/types.d.ts`, installed with `useScopeCarrier()` | one scope per tab (default), Node's `AsyncLocalStorage` with one scope per request, and the harness's `freshScope()`. ADR-0152 |
 | Collection standard text | `configureCollectionText({ resolve })` | the message table (default), an application resolver, the suites' dictionary |
 | Auth token storage | `TokenStore` in `auth/types.d.ts`, built against `auth/session-policy.js` | supplied by the application: `example/src/auth/` carries three (`MemoryTokenStore`, `BffCookieTokenStore`, `DpopTokenStore`). The library ships none, because a store is where a backend's endpoints and field names live |
 | Dependency injection | `token()`, `provide()`, `inject()` | every service an application or a suite provides |
 | Template grammar and DOM sinks | `core/template/dialect.js` | the runtime compiler and the static template checker |
+| Template tree | `TreeAdapter` in `core/template/types.d.ts`, read by `core/template/reader.js` | the browser's `<template>` (`core/template/dom-tree.js`) and parse5 (`cli/checks/template-tree.mjs`), held to one fixture table. ADR-0146 |
 | Table row matching | `ui-table.filterPredicate` | the built-in matcher and an application predicate |
 | Remote host context | contract in `core/remotes/mfe.js`, adapter `createRemoteHostProvider()` | one shipped adapter plus the fakes in three suites. Load-bearing at one: the seam exists to keep `core/` from importing `auth/` |
 | Outbound HTTP transport | `new ApiClient(baseUrl, { fetch })` in `core/http/client.js` | `sessionFetch` (the signed-in path, in `auth/`), a remote's `host.auth.fetch`, and the recorded transport in the library suite. Same reason as the row above: the client is `core/` and the session is not |
@@ -54,6 +57,7 @@ boundaries have one production implementation and a test adapter.
 | Change | File |
 |---|---|
 | The template grammar, a directive, an attribute-to-sink mapping | `source/lib/core/template/dialect.js`, which also generates `docs/reference/template-dialect.md` |
+| How template markup is read and compiled | `source/lib/core/template/reader.js` (lift and tree), `compiler.js` (the walk, Node-safe), `template.js` (linking to lit) |
 | What a binding expression may say | `source/lib/core/template/expression-parser.js`, `expression.js` |
 | Sanitisation or a Trusted Types policy | `source/lib/core/template/security.js` |
 | How a tag, class and template relate | `source/lib/core/elements/component.js` |
@@ -61,6 +65,7 @@ boundaries have one production implementation and a test adapter.
 | How anything is put on screen on demand | `source/lib/core/elements/mount.js` |
 | Route matching, guards, child routes, link interception | `source/lib/core/navigation/router.js` |
 | The order of application startup | `source/lib/core/application/runtime.js` |
+| What startup reads about the page | `source/lib/core/foundation/environment.js`, both adapters |
 | What a remote may do | `source/lib/core/remotes/mfe.js` (contract), `source/lib/host/remote-host.js` (adapter) |
 | What `app.manifest.json` may hold, and what an absent section means | `source/lib/core/remotes/manifest-policy.js`, which `tools/checks/manifest-schema.mjs` turns into the published JSON Schema |
 | Where a UI preference is stored | `source/lib/core/preferences/persistence.js` |

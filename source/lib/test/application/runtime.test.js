@@ -1,3 +1,4 @@
+import { pageEnvironment, requestEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { manifest, useManifest } from '@core/remotes/mfe.js';
 import { ApplicationStartupError, startApplication } from '@core/application/runtime.js';
 import { attachTemplate, loadTemplate } from '@core/template/template.js';
@@ -163,6 +164,28 @@ describe('application startup', () => {
     const started = await startApplication({ manifest: embedded });
     assert.equal(started.manifest, embedded);
     assert.equal(manifest(), embedded);
+  });
+
+  it('installs the environment the spec names before the first step', async () => {
+    const environment = requestEnvironment({
+      url: new URL('/orders', location.origin).href,
+      headers: new Headers({ 'Accept-Language': 'en' }),
+    });
+    /** @type {unknown} */
+    let seen;
+    try {
+      await startApplication({
+        environment,
+        manifestUrl: MANIFEST,
+        configure: () => {
+          seen = pageEnvironment();
+        },
+      });
+      assert.equal(seen, environment, 'the first step reads it');
+      assert.equal(pageEnvironment(), environment, 'and it stays installed');
+    } finally {
+      useEnvironment();
+    }
   });
 
   it('names the failing step and keeps the original error as its cause', async () => {

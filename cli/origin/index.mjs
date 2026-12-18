@@ -29,13 +29,13 @@
  * asks is the adapter's `headers`, where `no-store` means it never will and
  * `no-cache` means it will on every reload. ADR-0081.
  *
- * There is no proxy option, and there must not be one. The development server's
- * `--proxy` matters (ADR-0075) and it is one adapter's concern. It lives in that
- * adapter's `route`, which is consulted before the method check and before the
- * mounts for exactly the reason a proxy needs, because a `POST /api/session` must
- * not be answered 405 by a server that is right to refuse a `POST` of a stylesheet.
- * An origin whose interface grew a `proxy` parameter would carry one caller's
- * deployment in every caller's signature.
+ * There is no proxy option, and there must not be one. `forwarding.mjs` holds the
+ * forwarding rule, and the two adapters that forward, the dev server and the
+ * prerender, call it from their own `route` (ADR-0149). A `route` runs before the
+ * method check and the mounts, which is what a proxy needs, because a
+ * `POST /api/session` must not be answered 405 by a server that is right to refuse a
+ * `POST` of a stylesheet. An origin whose interface grew a `proxy` parameter would
+ * carry two callers' deployments in every caller's signature.
  *
  * Published, unlike the four servers it stands in for. A repository that installs
  * the toolchain gets `@srljs/core/testing/harness.js`, and this is what runs it.

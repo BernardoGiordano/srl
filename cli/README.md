@@ -13,7 +13,7 @@ package to every project it writes.
 You need Node.js 22 or later, npm, and Git.
 
 ```bash
-npx @srljs/cli@1.2.4 new my-app
+npx @srljs/cli@1.3.0-ssr.2 new my-app
 cd my-app
 npm install
 npm run dev
@@ -64,6 +64,7 @@ can discover it.
 | `srl check templates importmap` | Run only the named checks: `project`, `types`, `templates`, `importmap`, or `messages`. |
 | `srl check messages --write` | Add missing message keys to the default-locale bundle. |
 | `srl build --app web` | Produce minified, hash-named assets, checked templates, CSS, and an artifact report. |
+| `srl prerender --artifact dist/web --out /srv/site --route /blog` | Render routes of a finished build again, so a prerendered page follows an edit without a deploy. |
 | `srl model --app web --json` | List discovered elements, globals, and applications. |
 | `srl language-server` | Start the language server over stdio for an editor client. |
 | `srl mcp` | Start a Model Context Protocol server over stdio, so an agent can run checks, read elements and read the shipped docs. |
@@ -89,6 +90,8 @@ The prefix stays in the forwarded request path. Status and headers pass
 through. This setup lets a cookie session use the same origin in development
 and deployment. A WebSocket under a proxied prefix is forwarded as well, so
 the page opens it on its own origin, as it does behind a reverse proxy.
+`srl build --prerender` takes the same `--proxy` and forwards only GET and
+HEAD, so a prerendered page reads the API without writing to it.
 
 The development server binds 127.0.0.1. `--host 0.0.0.0` makes it reachable
 from other machines on the network, such as a phone. It answers requests

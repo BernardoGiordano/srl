@@ -1,9 +1,9 @@
-import { inject, provide, resetInjector, token } from '@core/foundation/inject.js';
-import { assert } from '../harness.js';
+import { inject, provide, token } from '@core/foundation/inject.js';
+import { assert, freshScope } from '../harness.js';
 
 describe('injector', () => {
   beforeEach(() => {
-    resetInjector();
+    freshScope();
   });
 
   it('constructs lazily and returns the same instance thereafter', () => {

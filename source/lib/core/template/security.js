@@ -14,13 +14,15 @@
  * makes it safe.
  */
 
+// Relative, because the template compiler loads this file in Node, where `@core/`
+// doesn't resolve.
 import {
   refusedContent,
   refusedProperty,
   RESOURCE_URL_SINKS,
   securityContextFor,
   URL_ATTRIBUTES,
-} from '@core/template/dialect.js';
+} from './dialect.js';
 
 /** @import { SecurityContext, TrustedHtml, TrustedResourceUrl, TrustedStyle, TrustedUrl } from '@core/template/types.js' */
 
@@ -184,9 +186,7 @@ export function bypassSecurityTrustResourceUrl(value) {
  * @returns {Sanitizer | null}
  */
 export function attributeSinkFor(tag, name, where) {
-  if (name.toLowerCase().startsWith('on')) {
-    throw new Error(`${where} targets an inline event attribute. Use an (event) binding.`);
-  }
+  refuseAttributeTarget(name, where);
   return sinkFor(tag, name, where);
 }
 
@@ -200,6 +200,32 @@ export function attributeSinkFor(tag, name, where) {
  * @returns {Sanitizer | null}
  */
 export function propertySinkFor(tag, name, where) {
+  refusePropertyTarget(tag, name, where);
+  return sinkFor(tag, name, where);
+}
+
+/**
+ * Throw when no attribute binding may write `name`.
+ *
+ * @param {string} name
+ * @param {string} where
+ * @internal
+ */
+export function refuseAttributeTarget(name, where) {
+  if (name.toLowerCase().startsWith('on')) {
+    throw new Error(`${where} targets an inline event attribute. Use an (event) binding.`);
+  }
+}
+
+/**
+ * Throw when no property binding may write `name` on `tag`.
+ *
+ * @param {string} tag
+ * @param {string} name camelCased property name.
+ * @param {string} where
+ * @internal
+ */
+export function refusePropertyTarget(tag, name, where) {
   switch (refusedProperty(name, tag)) {
     case 'event-property':
       throw new Error(
@@ -216,7 +242,6 @@ export function propertySinkFor(tag, name, where) {
     default:
       break;
   }
-  return sinkFor(tag, name, where);
 }
 
 /**

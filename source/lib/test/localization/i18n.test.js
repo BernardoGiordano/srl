@@ -16,6 +16,7 @@ import {
   loadPreference,
   savePreference,
 } from '@core/preferences/persistence.js';
+import { requestEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { assert, present } from '../harness.js';
 import { pinOf, withPagePins } from '../page-pins.js';
 
@@ -53,6 +54,18 @@ const EMITTED = new URL('../fixtures/hashed/en-0123456789abcdef.json', import.me
 const REMOTE = `${new URL('../fixtures/remote-i18n/', import.meta.url).href}{locale}.json`;
 const PINNED = `${new URL('../fixtures/pinned-i18n/', import.meta.url).href}{locale}.json`;
 const UNPINNED = `${new URL('../fixtures/unpinned-i18n/', import.meta.url).href}{locale}.json`;
+
+/**
+ * A page environment for a visitor, so a test names the languages and the URL rather
+ * than inheriting the runner's. It has no document, so `<html lang>` stays as it was.
+ *
+ * @param {{ languages?: string, path?: string }} visit
+ */
+const visitor = ({ languages = '', path = '/' }) =>
+  requestEnvironment({
+    url: new URL(path, location.origin).href,
+    headers: new Headers({ 'Accept-Language': languages }),
+  });
 
 describe('i18n', () => {
   before(async () => {
@@ -261,6 +274,7 @@ describe('i18n', () => {
 
     afterEach(() => {
       configurePreferences();
+      useEnvironment();
     });
 
     after(async () => {
@@ -321,19 +335,40 @@ describe('i18n', () => {
     });
 
     it('passes over a saved locale this build no longer offers', async () => {
-      // The runner's first language stands in for the reader's. The default is one the
-      // runner doesn't report, so landing on it means the browser was skipped.
-      const browser = present(navigator.languages[0]);
-      const fallback = browser.startsWith('ar') ? 'it' : 'ar';
+      useEnvironment(visitor({ languages: 'pt-BR, en;q=0.5' }));
       savePreference('locale', 'ui.locale', 'ja');
 
-      await configureI18n({
-        defaultLocale: fallback,
-        supportedLocales: [fallback, browser],
-        bundles: [FIXTURES],
-      });
-      assert.equal(locale.value, browser);
-      assert.equal(loadPreference('locale', 'ui.locale'), browser, 'and replaces the saved one');
+      await offer(['en', 'zh-CN', 'pt-BR']);
+      assert.equal(locale.value, 'pt-BR', 'the first language of the visitor, not the default');
+      assert.equal(loadPreference('locale', 'ui.locale'), 'pt-BR', 'and replaces the saved one');
+    });
+
+    // Setup saved a locale, and a saved choice outranks the visitor's languages, so the
+    // next two start from an empty store.
+    it('starts in the first language of the visitor this build reaches', async () => {
+      configurePreferences({ storage: createMemoryStorage() });
+      useEnvironment(visitor({ languages: 'de, pt-BR;q=0.5, zh-Hans;q=0.8' }));
+
+      await offer(['en', 'zh-CN', 'pt-BR']);
+      assert.equal(locale.value, 'zh-CN', 'German is not offered, and zh-Hans outranks pt-BR');
+    });
+
+    it('starts in the locale `?lang=` names in the page URL', async () => {
+      useEnvironment(visitor({ languages: 'zh-CN', path: '/orders?lang=pt-BR' }));
+
+      await offer(['en', 'zh-CN', 'pt-BR']);
+      assert.equal(locale.value, 'pt-BR');
+    });
+
+    it('leaves the document alone where the environment has none', async () => {
+      const { lang, dir } = document.documentElement;
+      configurePreferences({ storage: createMemoryStorage() });
+      useEnvironment(visitor({ languages: 'zh-CN' }));
+
+      await offer(['en', 'zh-CN', 'pt-BR']);
+      assert.equal(locale.value, 'zh-CN');
+      assert.equal(document.documentElement.lang, lang);
+      assert.equal(document.documentElement.dir, dir);
     });
 
     it('starts when the saved locale is not a tag', async () => {
@@ -362,6 +397,7 @@ describe('i18n', () => {
 
     afterEach(async () => {
       configurePreferences();
+      useEnvironment();
       await setLocale('en');
     });
 
@@ -385,12 +421,8 @@ describe('i18n', () => {
       assert.equal(storage.getItem('ui.locale'), null, 'the bare key is read once');
     });
 
-    /**
-     * The assertion is "not the stored one" rather than a named locale, because what
-     * wins instead is `navigator.languages`, a property of whoever is running the suite
-     * rather than of this repository.
-     */
     it('ignores a stored locale this build does not support', async () => {
+      useEnvironment(visitor({ languages: 'ar' }));
       storage.setItem('ui.locale', 'ja');
 
       await configureI18n({
@@ -399,8 +431,7 @@ describe('i18n', () => {
         bundles: [FIXTURES],
       });
 
-      assert.ok(locale.value !== 'ja', `negotiated to ${locale.value}, not the stored ja`);
-      assert.ok(['en', 'it', 'ar'].includes(locale.value), locale.value);
+      assert.equal(locale.value, 'ar', 'the language of the visitor, not the stored ja');
       assert.equal(storage.getItem('ui.locale'), null);
     });
 

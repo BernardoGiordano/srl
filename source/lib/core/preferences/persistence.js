@@ -1,11 +1,12 @@
 /**
  * The synchronous storage boundary for non-auth UI preferences. ADR-0015.
  *
- * Preferences are small and must be ready before the first render, so they use
- * `localStorage`. The store is injectable, and each owner and id pair gets its own
- * versioned key. Table columns, filters, sidebar state, theme and locale all go through
- * here. Nothing else in the library or the collection calls `localStorage`, and
- * `tools/checks/verify-deps.mjs` enforces that. Auth state stays outside.
+ * Preferences are small and must be ready before the first render, so they use the
+ * page environment's synchronous store, which is `localStorage` in a browser. The store
+ * is injectable, and each owner and id pair gets its own versioned key. Table columns,
+ * filters, sidebar state, theme and locale all go through here. Nothing else in the
+ * library or the collection calls `localStorage`, and `tools/checks/verify-deps.mjs`
+ * enforces that. Auth state stays outside.
  *
  * Every caller shares one failure policy.
  *
@@ -19,6 +20,9 @@
  * owner, id or prefix, or a schema version that isn't a positive integer.
  */
 
+import { pageEnvironment } from '@core/foundation/environment.js';
+import { scoped } from '@core/foundation/scope.js';
+
 /**
  * @import { KeyValueStorage, LegacyKeyOptions, PreferenceLoadOptions,
  *   PreferencesConfig } from '@core/preferences/types.js'
@@ -28,9 +32,17 @@
 // preferences.
 const DEFAULT_PREFIX = 'ui.component-state';
 
-/** @type {KeyValueStorage | undefined} */
-let configuredStorage;
-let prefix = DEFAULT_PREFIX;
+/**
+ * What `configurePreferences` set, one per application scope. `storage` is undefined
+ * until a caller names one.
+ *
+ * @typedef {{ storage: KeyValueStorage | undefined, prefix: string }} Configured
+ */
+
+const configured = scoped(
+  /** @returns {Configured} */
+  () => ({ storage: undefined, prefix: DEFAULT_PREFIX }),
+);
 
 /**
  * Change the storage backend or key prefix. Call it with no argument to restore the
@@ -39,8 +51,9 @@ let prefix = DEFAULT_PREFIX;
  * @param {PreferencesConfig} [config]
  */
 export function configurePreferences(config = {}) {
-  configuredStorage = config.storage;
-  prefix = normalizePart(config.prefix ?? DEFAULT_PREFIX, 'prefix');
+  const state = configured();
+  state.storage = config.storage;
+  state.prefix = normalizePart(config.prefix ?? DEFAULT_PREFIX, 'prefix');
 }
 
 /**
@@ -194,19 +207,14 @@ export function createMemoryStorage() {
  * @internal
  */
 export function preferenceKey(owner, id) {
-  return `${prefix}:${encodeURIComponent(normalizePart(owner, 'owner'))}:${encodeURIComponent(
+  return `${configured().prefix}:${encodeURIComponent(normalizePart(owner, 'owner'))}:${encodeURIComponent(
     normalizePart(id, 'id'),
   )}`;
 }
 
 /** @returns {KeyValueStorage | undefined} */
 function storage() {
-  if (configuredStorage !== undefined) return configuredStorage;
-  try {
-    return globalThis.localStorage;
-  } catch {
-    return undefined;
-  }
+  return configured().storage ?? pageEnvironment().localStorage;
 }
 
 /** @param {string} value @param {string} field */

@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-08
-- Affects: `cli/dev/serve.mjs`, `cli/README.md`
+- Affects: `cli/dev/serve.mjs`, `cli/origin/forwarding.mjs`, `cli/README.md`
 
 ## Context
 
@@ -33,7 +33,8 @@ frames between them. Any other upgrade protocol passes the same way.
 
 ## Decision
 
-`srl serve` answers the server's `upgrade` event.
+`srl serve` answers the server's `upgrade` event with the listener `cli/origin/forwarding.mjs`
+provides. The prerender's read-only forwarding refuses every upgrade (ADR-0149).
 
 - The upgrade meets the origin's Host admission first. A refused Host is 403.
 - Only a path under a `--proxy` prefix upgrades. Any other is 404, because nothing on

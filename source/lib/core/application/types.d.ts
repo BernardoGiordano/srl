@@ -4,6 +4,7 @@
  */
 
 import type { ComponentRef } from '@core/elements/types.js';
+import type { PageEnvironment } from '@core/foundation/types.js';
 import type { AppManifest } from '@core/remotes/types.js';
 
 /**
@@ -24,6 +25,11 @@ export interface ApplicationRoot {
 }
 
 export interface ApplicationSpec {
+  /**
+   * What startup reads about the page. Installed before the first step. Defaults to
+   * the environment already installed, which is the browser's. ADR-0147.
+   */
+  readonly environment?: PageEnvironment;
   /** Defaults to `/app.manifest.json`. Ignored when `manifest` is given. */
   readonly manifestUrl?: string;
   /**

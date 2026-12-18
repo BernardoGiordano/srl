@@ -1,7 +1,12 @@
 import { LitElement } from 'lit';
 import { effect } from '@core/foundation/reactive.js';
 import { beginElementUpdate, noteElementProperties } from '@core/diagnostics/updates.js';
-import { captureContent, projectContent } from '@core/elements/projection.js';
+import {
+  captureContent,
+  holdsDetachedNodes,
+  projectContent,
+  waitsForTakeover,
+} from '@core/elements/projection.js';
 import { templateFor } from '@core/template/template.js';
 
 /** @import { ElementUpdateCause } from '@core/diagnostics/types.js' */
@@ -39,6 +44,12 @@ export class SignalElement extends LitElement {
   #hasRendered = false;
 
   #hasAdoptedFields = false;
+
+  /**
+   * True while the element shows a snapshot's render and waits to take it over. Lit
+   * hasn't connected it, so nothing renders. ADR-0150.
+   */
+  #waiting = false;
 
   /**
    * Why the next render happens, reported to `@core/diagnostics/updates.js`.
@@ -144,6 +155,22 @@ export class SignalElement extends LitElement {
     // Before anything calls a member a field could hide.
     this.#assertNoHiddenMembers();
 
+    this.#connect();
+  }
+
+  /**
+   * Connect for Lit, unless the element still waits to take over a snapshot's render.
+   * Properties written while it waits reach its first render, as they do for an
+   * element created and then connected.
+   */
+  #connect() {
+    if (this.#content === undefined) {
+      this.#waiting = waitsForTakeover(this, () => {
+        if (this.#waiting && this.isConnected) this.#connect();
+      });
+      if (this.#waiting) return;
+    }
+
     // Before the first render, because lit-html clears its container.
     this.#content ??= captureContent(this);
 
@@ -155,12 +182,19 @@ export class SignalElement extends LitElement {
       this.requestUpdate();
     }
 
-    // A projecting component renders synchronously. Its children stay detached until
-    // this render puts them back, and a parent's `firstUpdated` can observe that.
-    if (this.#content !== undefined && this.#content.size > 0) this.performUpdate();
+    // A component holding detached children renders synchronously, because they stay
+    // detached until this render puts them back.
+    if (holdsDetachedNodes(this, this.#content)) this.performUpdate();
   }
 
   disconnectedCallback() {
+    // An element that waited never connected for Lit and never mounted.
+    if (this.#waiting) {
+      this.#lifetimeController?.abort();
+      this.#lifetimeController = undefined;
+      return;
+    }
+
     super.disconnectedCallback();
     this.#disposeTracking?.();
     this.#disposeTracking = undefined;
@@ -202,6 +236,16 @@ export class SignalElement extends LitElement {
       this.#updateCause = 'signal';
       this.requestUpdate();
     });
+  }
+
+  /**
+   * An element that waits to take over has no render in flight, so waiting for it
+   * returns at once. Its first render starts when it takes over.
+   *
+   * @returns {Promise<boolean>}
+   */
+  getUpdateComplete() {
+    return this.#waiting ? Promise.resolve(true) : super.getUpdateComplete();
   }
 
   /** @param {Map<PropertyKey, unknown>} changed */

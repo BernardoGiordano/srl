@@ -540,6 +540,7 @@ void test('the artifact origin serves production headers, compression, fallback 
       artifact: {
         publicDir,
         csp,
+        documents: [{ path: 'public/index.html', route: '/', fallback: true }],
         cache: { immutable, revalidate },
         assets: ['/assets/app-deadbeef.js'],
       },

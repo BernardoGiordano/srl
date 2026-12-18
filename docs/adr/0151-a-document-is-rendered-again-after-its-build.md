@@ -1,0 +1,65 @@
+# ADR-0151: A document is rendered again after its build
+
+- Status: accepted
+- Date: 2026-12-18
+- Affects: `cli/delivery/refresh-documents.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/output-tree.mjs`, `cli/bin/srl.mjs`
+
+## Context
+
+A prerendered document is as old as its build (ADR-0148). santella.dev edits posts,
+projects, art and the CV in the browser, so a crawler reads the old text until the next
+deploy. A visitor sees current data once the router takes the document over.
+
+The build's stage already renders one route from a servable artifact. What was missing
+is a way to run it on a build that has shipped.
+
+Four alternatives lost.
+
+- **A whole build per edit.** It bundles every chunk again to change one document, and
+  needs the application's source and its toolchain where the edit happens.
+- **Render into the artifact and rewrite its report.** A release is named by the hash of
+  `artifact.json` (ADR-0074), so an edit would rename it. Two refreshes would also race
+  on one file.
+- **A long-running render server.** It would hold Chrome open between edits, and need a
+  protocol, a port and a supervisor. An edit can wait for Chrome to start.
+- **Take the artifact's own document as the starting page.** The origin answers a
+  directory with its `index.html`, so the page would start on the old render and keep
+  whatever takeover leaves on the host.
+
+## Decision
+
+`srl prerender --artifact <dir> --out <dir> --route <route>… [--proxy …]` renders
+routes of a finished build and writes their documents into the directory a server
+answers from.
+
+- `renderDocuments` in `prerender.mjs` returns each route's document and writes nothing.
+  The build's stage and the command both call it, so a refreshed document is the one the
+  build would have written.
+- The artifact is only read. The command refuses its own `public/` as `--out`.
+- The served directory must hold the same build. Its fallback is compared with the
+  artifact's bytes before Chrome starts and again before the first write, because a
+  deploy can land in between.
+- The artifact's fallback must match the hash its report records. Every other file is
+  pinned by the import map, which Chrome enforces.
+- The origin answers each route that already has a document with the fallback.
+- Every route renders before any document is written, so a route that fails changes
+  nothing.
+- Each document is renamed into place, so a reader gets the old one or the new one.
+- The refusals of ADR-0148 hold. The directory of an existing document may be rendered
+  into again, and a route the build never named may be added.
+
+## Consequences
+
+- The machine that refreshes needs Node, Chrome, `@srljs/cli` with its two prerender
+  peers, and the whole artifact with its report.
+- The caller decides which routes an edit touched. The toolchain knows no routes
+  (ADR-0038).
+- Removing a document is the caller's, as deleting `<route>/index.html`.
+- The service worker names the documents its build shipped. A route added later is
+  answered offline by the fallback.
+- A deploy that lands between the second check and the last rename leaves a document of
+  the old build. The window is a few milliseconds, and the next refresh closes it.
+- `verify-http` compares a host with the report, so it fails against a refreshed
+  document.
+- Reopen this when a renderer runs in Node without a browser (ADR-0152), because an
+  edit could then render its document in the process that stored it.

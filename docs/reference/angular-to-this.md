@@ -20,6 +20,7 @@
 | `ActivatedRoute.params` | `routeParams`, merged across the matched chain |
 | `canActivate` / `loadComponent` | `canActivate` returning `true` or a path / `load` resolving the class |
 | `CanDeactivate` | `canDeactivate` on the route, told the element it guards |
+| `resolve` / `withComponentInputBinding` | `resolve` on the route, each value assigned to the element property its key names |
 | `children` / `<router-outlet>` | `children` / `<x-route-outlet>` |
 | `FormControl` / `FormGroup` / `Validators` | `field()` / `group()` / `@core/forms/validators.js`, returning codes |
 | A validator on a `FormGroup` or `FormArray` | the same, as a second argument: `group(fields, [ordered('start', 'end')])`. The code is the container's and `<ui-form-error>` shows it |

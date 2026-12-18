@@ -85,6 +85,14 @@ const INLINE_HASH = /^sha256-[A-Za-z0-9+/]+={0,2}$/u;
  * templates, locale files, the stylesheet and the probe alike. ADR-0129.
  * @typedef {{ importMap: { source: string, sha256: string }, pins: Array<{ path: string, integrity: string }>, csp: string }} ArtifactSecurity
  *
+ * One HTML document the artifact serves. `path` is its inventory path and `route`
+ * the URL it answers. A document sits where a plain static host's directory index
+ * finds it, so `/` is `public/index.html` and `/login` is `public/login/index.html`.
+ * The `fallback` document also answers every navigation no file names, which is the
+ * history fallback. Every document carries the import map `security` describes, so
+ * one CSP admits them all. ADR-0144.
+ * @typedef {{ path: string, route: string, fallback: boolean }} ArtifactDocument
+ *
  * What a Remote publishes about itself, which is the transport half of a manifest
  * entry and the same declaration the runtime admits rather than a second copy of it.
  * Access policy stays in the shell's manifest and is never read from a Remote's own
@@ -120,6 +128,7 @@ const INLINE_HASH = /^sha256-[A-Za-z0-9+/]+={0,2}$/u;
  *
  * @typedef {ArtifactReportBase & {
  *   kind?: undefined,
+ *   documents: ArtifactDocument[],
  *   shared: Record<string, string>,
  *   remotes: AppManifest['remotes'],
  *   security: ArtifactSecurity,
@@ -210,6 +219,69 @@ export function isRemoteReport(report) {
 }
 
 /**
+ * The document that answers a navigation no file names.
+ *
+ * @param {{ documents: ReadonlyArray<ArtifactDocument> }} report
+ * @returns {ArtifactDocument}
+ */
+export function fallbackDocument(report) {
+  const document = report.documents.find((entry) => entry.fallback);
+  if (document === undefined) throw new Error('artifact-report: the report names no fallback document.');
+  return document;
+}
+
+/**
+ * Where the report's documents sit under a served directory, for an origin that
+ * serves `public/` from `publicDir`.
+ *
+ * @param {string} publicDir
+ * @param {{ documents: ReadonlyArray<ArtifactDocument> }} report
+ * @returns {{ files: string[], fallback: string }} absolute paths, the fallback among them
+ */
+export function documentFiles(publicDir, report) {
+  return {
+    files: report.documents.map((document) => join(publicDir, publicUrl(document.path))),
+    fallback: join(publicDir, publicUrl(fallbackDocument(report).path)),
+  };
+}
+
+/**
+ * The URL path a browser fetches an artifact file at, for a file under `public/`.
+ *
+ * @param {string} path an inventory path such as `public/index.html`
+ * @returns {string} such as `/index.html`
+ */
+export function publicUrl(path) {
+  if (!path.startsWith(`${PUBLIC}/`)) throw new Error(`artifact-report: ${path} is not served.`);
+  return path.slice(PUBLIC.length);
+}
+
+/**
+ * Whether a document may answer `route`. A route is `/` or a plain path whose
+ * segments follow the name rule, outside `/assets/`. ADR-0144.
+ *
+ * @param {string} route
+ * @returns {boolean}
+ */
+export function isDocumentRoute(route) {
+  if (route === '/') return true;
+  const segments = route.split('/').slice(1);
+  return (
+    route.startsWith('/') && segments.every((segment) => NAME.test(segment)) && segments[0] !== 'assets'
+  );
+}
+
+/**
+ * The inventory path of the document that answers `route`.
+ *
+ * @param {string} route
+ * @returns {string}
+ */
+export function documentPath(route) {
+  return route === '/' ? `${PUBLIC}/index.html` : `${PUBLIC}${route}/index.html`;
+}
+
+/**
  * The report as a value nothing downstream can edit in place. A release, a
  * composition and a benchmark all hold the same object; one of them mutating it
  * would be a bug none of the three could see.
@@ -285,7 +357,41 @@ function admitShell(report, where) {
     text(entry.mount, where, `remote ${String(entry.name)} mount`);
     admitAssets(entry.assets, where, String(entry.name));
   }
+  admitDocuments(report.documents, report.files, where);
   admitSecurity(report.security, where);
+}
+
+/**
+ * Each document's path follows from its route, so a static host serves it with no
+ * configuration beyond its directory index, and exactly one answers the history
+ * fallback.
+ *
+ * @param {unknown} value @param {unknown} files @param {string} where
+ */
+function admitDocuments(value, files, where) {
+  const inventory = new Map(
+    /** @type {ArtifactFile[]} */ (files).map((file) => [file.path, file.cache]),
+  );
+  const routes = new Set();
+  let fallbacks = 0;
+  for (const document of list(value, where, 'documents')) {
+    const entry = record(document, where, 'document');
+    const route = text(entry.route, where, 'document route');
+    if (!isDocumentRoute(route)) {
+      refuse(where, `document route ${route} is not a plain path outside /assets/.`);
+    }
+    if (routes.has(route)) refuse(where, `two documents answer ${route}.`);
+    routes.add(route);
+    if (entry.path !== documentPath(route)) {
+      refuse(where, `the document for ${route} must be ${documentPath(route)}.`);
+    }
+    if (inventory.get(entry.path) !== 'revalidate') {
+      refuse(where, `document ${entry.path} is not a revalidated file in the inventory.`);
+    }
+    if (typeof entry.fallback !== 'boolean') refuse(where, `document ${route} must say whether it is the fallback.`);
+    if (entry.fallback) fallbacks += 1;
+  }
+  if (fallbacks !== 1) refuse(where, `exactly one document is the fallback; saw ${String(fallbacks)}.`);
 }
 
 /** @param {Record<string, unknown>} report @param {string} where */

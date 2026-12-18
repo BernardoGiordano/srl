@@ -46,6 +46,77 @@ Every hook is optional. The library awaits each step before moving to the next.
 | `ready` | Settle work needed before mounting, such as session restoration. |
 | `root` | Load, define, and mount the root element. |
 
+## The page environment
+
+Startup reads the page through one environment. It holds the URL and base, the
+visitor's languages and colour scheme, the preference store, the import map and
+the `<html>` element. The library reads it at call time, so an environment
+installed after the imports still applies.
+
+| Adapter | Reads |
+|---|---|
+| `browserEnvironment()` | The live tab, on every access. Installed by default. |
+| `requestEnvironment(request, options)` | A request's URL, `Accept-Language` and `Sec-CH-Prefers-Color-Scheme`. It has no element, and no store unless `options` gives one. |
+
+`startApplication({ environment })` installs one before the first step.
+`useEnvironment()` installs one directly, which lets a test fix the visitor
+without touching the tab.
+
+```js
+import { requestEnvironment, useEnvironment } from '@srljs/core';
+
+useEnvironment(
+  requestEnvironment({
+    url: 'https://shop.example/orders?lang=it',
+    headers: new Headers({ 'Accept-Language': 'it-CH, en;q=0.5' }),
+  }),
+);
+// …
+useEnvironment(); // the browser's again
+```
+
+`requestEnvironment` is the input side of a server renderer, which the library
+does not ship yet. ADR-0147.
+
+## The application scope
+
+The injector, the manifest, the locale and its messages, the theme, the router,
+the preferences configuration and the page environment live in one application
+scope. A browser has one per tab, and an application there never names it.
+
+A server has one per request. It installs an `AsyncLocalStorage` once and runs
+each request in a scope of its own.
+
+```js
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { requestEnvironment, runInScope, startApplication, useScopeCarrier } from '@srljs/core';
+
+useScopeCarrier(new AsyncLocalStorage());
+
+/** @param {Request} request */
+function start(request) {
+  return runInScope(() => startApplication({ environment: requestEnvironment(request) }));
+}
+```
+
+A new scope is empty, so each request installs its own providers. Compiled
+templates and component definitions stay one per process, because they are the
+same for every visitor.
+
+A module-level variable or signal of the application is shared between requests.
+Keep state that follows the visitor in a service, or declare it with `scoped()`
+or `scopedSignal()`.
+
+```js
+import { scopedSignal, signal } from '@srljs/core';
+
+export const draft = scopedSignal(() => signal(''));
+```
+
+`@srljs/core` does not load in Node yet, because defining an element needs a
+document. [ADR-0152](../adr/0152-one-scope-holds-an-applications-module-state.md)
+lists what a renderer still lacks.
+
 ## The manifest
 
 `app.manifest.json` sits beside `index.html`. Every section is optional, so an

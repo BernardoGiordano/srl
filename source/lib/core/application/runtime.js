@@ -9,10 +9,14 @@
  * The library owns the order, and the application supplies hooks for the decisions only
  * it can make. Hooks receive the admitted manifest.
  *
+ * Every step reads the page through one environment, the browser's unless the spec
+ * names another. ADR-0147.
+ *
  * A failure inside a step is rethrown as `ApplicationStartupError` naming the step, with
  * the original error as `cause`, so a blank page points at the step that failed.
  */
 
+import { useEnvironment } from '@core/foundation/environment.js';
 import { configureI18n } from '@core/localization/i18n.js';
 import { loadManifest, useManifest } from '@core/remotes/mfe.js';
 import { defineTag } from '@core/elements/mount.js';
@@ -64,6 +68,10 @@ export class ApplicationStartupError extends Error {
 /**
  * Boot an application.
  *
+ * `spec.environment` is installed before the first step, so every step and everything
+ * that runs after them reads the page through it. Without one, the installed
+ * environment stays, which is the browser's unless a test installed another.
+ *
  * Steps run in this order, and each is skipped when the application doesn't use it.
  *
  *   1. `configure`   Synchronous setup that must come first, typically
@@ -96,6 +104,7 @@ export async function startApplication(spec) {
 
   const { configure, providers, ready, root } = spec;
 
+  if (spec.environment !== undefined) useEnvironment(spec.environment);
   if (configure !== undefined) await step('configure', steps, configure);
 
   const manifest = await step('manifest', steps, async () => {
