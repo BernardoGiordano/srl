@@ -79,7 +79,8 @@ This replaces the `SHELL_DOCUMENTS` bullet of ADR-0144. The rest of that record 
 - A prerendered page sees an API only through `--proxy`. Without one, a route whose
   resolvers read an API fails its navigation.
 - The route list is declared, because the project model holds no routes (ADR-0038).
-- A prerendered document is as old as its build. Takeover redraws live data.
+- A prerendered document is as old as its build, until `srl prerender` renders it again
+  (ADR-0151). Takeover redraws live data.
 - The build machine's clock and timezone reach the render.
 - A build that prerenders needs Chrome where it runs.
 - An application without a router never records the measure, so a prerender of it

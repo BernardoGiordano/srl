@@ -12,12 +12,45 @@
  * need no import.
  */
 
+import { runInScope, useScopeCarrier } from '@core/foundation/scope.js';
+
+/** @import { ApplicationScope, ScopeCarrier } from '@core/foundation/types.js' */
+
 /**
  * When a render is finished is not this file's rule to keep. `settled` walks the
  * element and everything it rendered, and the router awaits the same module, so a
  * suite and the framework cannot disagree about what "rendered" means. ADR-0079.
  */
 export { settled } from '@core/elements/settled.js';
+
+/**
+ * Holds one scope until the next `freshScope()`, whatever is awaited in between. A page
+ * runs one test at a time, so nothing has to carry it.
+ *
+ * @type {ScopeCarrier & { current: ApplicationScope | undefined }}
+ */
+const held = {
+  current: undefined,
+  getStore() {
+    return held.current;
+  },
+  run(scope, body) {
+    held.current = scope;
+    return body();
+  },
+};
+
+/**
+ * Start from empty module state. That covers the injector, the manifest, the locale and
+ * its messages, the theme, the router, the preferences configuration and the page
+ * environment. Call it in a `beforeEach`. ADR-0152.
+ *
+ * What the suite imported stays defined, such as components and their templates.
+ */
+export function freshScope() {
+  useScopeCarrier(held);
+  runInScope(() => undefined);
+}
 
 /** @type {HTMLElement | null} */
 let container = null;

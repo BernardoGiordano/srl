@@ -64,6 +64,7 @@ can discover it.
 | `srl check templates importmap` | Run only the named checks: `project`, `types`, `templates`, `importmap`, or `messages`. |
 | `srl check messages --write` | Add missing message keys to the default-locale bundle. |
 | `srl build --app web` | Produce minified, hash-named assets, checked templates, CSS, and an artifact report. |
+| `srl prerender --artifact dist/web --out /srv/site --route /blog` | Render routes of a finished build again, so a prerendered page follows an edit without a deploy. |
 | `srl model --app web --json` | List discovered elements, globals, and applications. |
 | `srl language-server` | Start the language server over stdio for an editor client. |
 | `srl mcp` | Start a Model Context Protocol server over stdio, so an agent can run checks, read elements and read the shipped docs. |

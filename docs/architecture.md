@@ -41,6 +41,7 @@ boundaries have one production implementation and a test adapter.
 |---|---|---|
 | UI preference storage | `configurePreferences({ storage })`, `createMemoryStorage()` | browser `localStorage`, memory, a write-counting spy in the table suite |
 | Page environment | `PageEnvironment` in `core/foundation/types.d.ts`, installed with `useEnvironment()` or `startApplication({ environment })` | the live tab (`browserEnvironment()`) and an incoming request (`requestEnvironment()`), the second also run in Node. ADR-0147 |
+| Application scope | `ScopeCarrier` in `core/foundation/types.d.ts`, installed with `useScopeCarrier()` | one scope per tab (default), Node's `AsyncLocalStorage` with one scope per request, and the harness's `freshScope()`. ADR-0152 |
 | Collection standard text | `configureCollectionText({ resolve })` | the message table (default), an application resolver, the suites' dictionary |
 | Auth token storage | `TokenStore` in `auth/types.d.ts`, built against `auth/session-policy.js` | supplied by the application: `example/src/auth/` carries three (`MemoryTokenStore`, `BffCookieTokenStore`, `DpopTokenStore`). The library ships none, because a store is where a backend's endpoints and field names live |
 | Dependency injection | `token()`, `provide()`, `inject()` | every service an application or a suite provides |

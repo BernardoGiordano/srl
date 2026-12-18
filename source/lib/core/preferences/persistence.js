@@ -21,6 +21,7 @@
  */
 
 import { pageEnvironment } from '@core/foundation/environment.js';
+import { scoped } from '@core/foundation/scope.js';
 
 /**
  * @import { KeyValueStorage, LegacyKeyOptions, PreferenceLoadOptions,
@@ -31,9 +32,17 @@ import { pageEnvironment } from '@core/foundation/environment.js';
 // preferences.
 const DEFAULT_PREFIX = 'ui.component-state';
 
-/** @type {KeyValueStorage | undefined} */
-let configuredStorage;
-let prefix = DEFAULT_PREFIX;
+/**
+ * What `configurePreferences` set, one per application scope. `storage` is undefined
+ * until a caller names one.
+ *
+ * @typedef {{ storage: KeyValueStorage | undefined, prefix: string }} Configured
+ */
+
+const configured = scoped(
+  /** @returns {Configured} */
+  () => ({ storage: undefined, prefix: DEFAULT_PREFIX }),
+);
 
 /**
  * Change the storage backend or key prefix. Call it with no argument to restore the
@@ -42,8 +51,9 @@ let prefix = DEFAULT_PREFIX;
  * @param {PreferencesConfig} [config]
  */
 export function configurePreferences(config = {}) {
-  configuredStorage = config.storage;
-  prefix = normalizePart(config.prefix ?? DEFAULT_PREFIX, 'prefix');
+  const state = configured();
+  state.storage = config.storage;
+  state.prefix = normalizePart(config.prefix ?? DEFAULT_PREFIX, 'prefix');
 }
 
 /**
@@ -197,14 +207,14 @@ export function createMemoryStorage() {
  * @internal
  */
 export function preferenceKey(owner, id) {
-  return `${prefix}:${encodeURIComponent(normalizePart(owner, 'owner'))}:${encodeURIComponent(
+  return `${configured().prefix}:${encodeURIComponent(normalizePart(owner, 'owner'))}:${encodeURIComponent(
     normalizePart(id, 'id'),
   )}`;
 }
 
 /** @returns {KeyValueStorage | undefined} */
 function storage() {
-  return configuredStorage ?? pageEnvironment().localStorage;
+  return configured().storage ?? pageEnvironment().localStorage;
 }
 
 /** @param {string} value @param {string} field */

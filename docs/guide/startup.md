@@ -76,8 +76,46 @@ useEnvironment(); // the browser's again
 ```
 
 `requestEnvironment` is the input side of a server renderer, which the library
-does not ship yet. The injector, the manifest and the message table are still
-one per process. ADR-0147.
+does not ship yet. ADR-0147.
+
+## The application scope
+
+The injector, the manifest, the locale and its messages, the theme, the router,
+the preferences configuration and the page environment live in one application
+scope. A browser has one per tab, and an application there never names it.
+
+A server has one per request. It installs an `AsyncLocalStorage` once and runs
+each request in a scope of its own.
+
+```js
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { requestEnvironment, runInScope, startApplication, useScopeCarrier } from '@srljs/core';
+
+useScopeCarrier(new AsyncLocalStorage());
+
+/** @param {Request} request */
+function start(request) {
+  return runInScope(() => startApplication({ environment: requestEnvironment(request) }));
+}
+```
+
+A new scope is empty, so each request installs its own providers. Compiled
+templates and component definitions stay one per process, because they are the
+same for every visitor.
+
+A module-level variable or signal of the application is shared between requests.
+Keep state that follows the visitor in a service, or declare it with `scoped()`
+or `scopedSignal()`.
+
+```js
+import { scopedSignal, signal } from '@srljs/core';
+
+export const draft = scopedSignal(() => signal(''));
+```
+
+`@srljs/core` does not load in Node yet, because defining an element needs a
+document. [ADR-0152](../adr/0152-one-scope-holds-an-applications-module-state.md)
+lists what a renderer still lacks.
 
 ## The manifest
 

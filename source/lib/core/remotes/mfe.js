@@ -22,6 +22,7 @@ import { inject, token } from '@core/foundation/inject.js';
 import { requireElement } from '@core/elements/mount.js';
 import { readJson } from '@core/foundation/json.js';
 import { pageIntegrity, pinned, pinsEnforced } from '@core/foundation/pins.js';
+import { scoped } from '@core/foundation/scope.js';
 import { registerMessages } from '@core/localization/i18n.js';
 import { admitManifest } from '@core/remotes/manifest-policy.js';
 import { prefetchTemplates, seedTemplates } from '@core/template/template.js';
@@ -46,12 +47,22 @@ export const HOST_CONTRACT = 2;
 export const REMOTE_HOST = token('RemoteHostProvider');
 
 /**
- * The manifest every reader sees, set by `useManifest`. Module state, so only startup
- * writes it.
+ * What one page holds, one per application scope. ADR-0152.
  *
- * @type {AppManifest | undefined}
+ * `manifest` is the one every reader sees, set by `useManifest`, and only startup
+ * writes it. `loadedAssets` holds the Remote stylesheets and template bundles already
+ * started, by URL.
+ *
+ * @typedef {{
+ *   manifest: AppManifest | undefined,
+ *   loadedAssets: Map<string, Promise<void>>,
+ * }} InstalledPage
  */
-let installed;
+
+const installed = scoped(
+  /** @returns {InstalledPage} */
+  () => ({ manifest: undefined, loadedAssets: new Map() }),
+);
 
 /**
  * The active manifest.
@@ -59,14 +70,15 @@ let installed;
  * @returns {AppManifest}
  */
 export function manifest() {
-  if (installed === undefined) {
+  const { manifest: value } = installed();
+  if (value === undefined) {
     throw new Error(
       'No manifest is installed. startApplication() in @core/application/runtime.js installs it before it ' +
         'imports the root component, so anything that reads the manifest must run after startup ' +
         'rather than during module evaluation.',
     );
   }
-  return installed;
+  return value;
 }
 
 /**
@@ -79,7 +91,7 @@ export function manifest() {
  * @param {AppManifest | undefined} value
  */
 export function useManifest(value) {
-  installed = value;
+  installed().manifest = value;
 }
 
 /**
@@ -165,9 +177,6 @@ export function remoteRoutes() {
   });
 }
 
-/** @type {Map<string, Promise<void>>} */
-const loadedAssets = new Map();
-
 /**
  * Load a remote's styles, templates and locales before its module evaluates. Guards run
  * first, so a refused route downloads nothing.
@@ -196,6 +205,7 @@ async function prepareRemote(remote) {
  * @param {string} integrity
  */
 function loadStyle(url, integrity) {
+  const { loadedAssets } = installed();
   let pending = loadedAssets.get(url);
   if (pending !== undefined) return pending;
   pending = new Promise((done, fail) => {
@@ -231,6 +241,7 @@ function seedRemoteTemplates(remote) {
     prefetchTemplates(remote.templateFiles);
     return Promise.resolve();
   }
+  const { loadedAssets } = installed();
   let pending = loadedAssets.get(url);
   if (pending !== undefined) return pending;
   const base = new URL('./', new URL(remote.url, pageEnvironment().base));

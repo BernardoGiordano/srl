@@ -222,6 +222,24 @@ npx srl build --prerender /projects --proxy /api/=http://127.0.0.1:8001
 [ADR-0149](../adr/0149-one-forwarding-rule-for-the-dev-server-and-the-prerender.md)
 records the shared rule.
 
+### After an edit
+
+A document is as old as its build. `srl prerender` renders routes of a finished
+build again, so a backend can follow an edit without a deploy.
+
+```bash
+npx srl prerender --artifact dist/web --out /srv/site --route /blog --route /blog/hello \
+  --proxy /api/=http://127.0.0.1:8001
+```
+
+`--out` is the directory a server answers from. It must hold the same build as
+the artifact, or the command refuses, because a document pins its own build's
+files. The artifact is never written. A route that fails changes nothing, and a
+route the build didn't name is added. Run one refresh at a time. To remove a
+document, delete its `index.html`.
+[ADR-0151](../adr/0151-a-document-is-rendered-again-after-its-build.md) records
+the command.
+
 Prerendering needs `puppeteer-core` and `chrome-launcher` at the versions
 `@srljs/cli` names as peers. `CHROME_PATH` names the Chrome to drive, and
 without it the build uses the first installation it finds.

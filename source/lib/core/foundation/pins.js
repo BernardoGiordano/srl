@@ -17,6 +17,7 @@
  */
 
 import { pageEnvironment } from './environment.js';
+import { scoped } from './scope.js';
 
 /**
  * The specifier of the deterministic module pinned wrong on purpose.
@@ -59,12 +60,19 @@ export const PROBE_CONTROL_PIN = 'sha384-THhiqtbWX5OeF4HVBm/Zv1KwP1F/7VKSRBsO2ut
  */
 
 /**
- * The parsed import map and its pins by same-origin path, for the map text, base and
- * origin they came from. A test that swaps the map or the environment gets a new table.
+ * What one page's pins came to, one per application scope.
  *
- * @type {PinTable | undefined}
+ * `table` is the parsed import map and its pins by same-origin path, for the map text,
+ * base and origin they came from. A test that swaps the map or the environment gets a
+ * new table. `enforcement` is the verdict of `pinsEnforced`.
+ *
+ * @typedef {{ table: PinTable | undefined, enforcement: Promise<void> | undefined }} PagePins
  */
-let cached;
+
+const page = scoped(
+  /** @returns {PagePins} */
+  () => ({ table: undefined, enforcement: undefined }),
+);
 
 /**
  * The page's import map, or null for a page without one.
@@ -125,9 +133,6 @@ export function pageIntegrity() {
   return map.integrity;
 }
 
-/** @type {Promise<void> | undefined} */
-let enforcement;
-
 /**
  * Resolve when this engine enforces import-map integrity, and reject when it doesn't.
  *
@@ -142,11 +147,12 @@ let enforcement;
  * @internal
  */
 export function pinsEnforced() {
-  enforcement ??= probe().catch((/** @type {unknown} */ cause) => {
-    if (!(cause instanceof PinsIgnored)) enforcement = undefined;
+  const state = page();
+  state.enforcement ??= probe().catch((/** @type {unknown} */ cause) => {
+    if (!(cause instanceof PinsIgnored)) state.enforcement = undefined;
     throw cause;
   });
-  return enforcement;
+  return state.enforcement;
 }
 
 /** The engine imported the probe, so it ignores the page's pins. */
@@ -240,7 +246,9 @@ function read() {
   if (text === null) return undefined;
   const { base } = environment;
   const { origin } = environment.url;
-  if (cached?.text === text && cached.base === base && cached.origin === origin) return cached;
+  const state = page();
+  const known = state.table;
+  if (known?.text === text && known.base === base && known.origin === origin) return known;
 
   /** @type {unknown} */
   let parsed;
@@ -269,8 +277,8 @@ function read() {
       // A key that isn't a URL pins nothing.
     }
   }
-  cached = { text, base, origin, map, pins };
-  return cached;
+  state.table = { text, base, origin, map, pins };
+  return state.table;
 }
 
 /**

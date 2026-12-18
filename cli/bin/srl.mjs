@@ -36,6 +36,7 @@ const COMMANDS = {
   generate: '../scaffold/generate.mjs',
   serve: '../dev/serve.mjs',
   build: '../delivery/build.mjs',
+  prerender: '../delivery/refresh-documents.mjs',
   templates: '../delivery/bundle-templates.mjs',
   importmap: '../package/interface.mjs',
   model: '../project-model/index.mjs',
@@ -153,6 +154,13 @@ Delivery
                             build wrote, and --force replaces any other
                             except one that holds the project or the home
                             directory
+  prerender --artifact <dir> --out <dir> --route <route>...
+        [--proxy <prefix>=<origin>]...
+                            render routes of a finished build again, so a
+                            document follows an edit without a deploy. --out is
+                            the directory a server answers from, and it must
+                            hold the same build. The artifact isn't changed,
+                            and a route that fails changes nothing
   templates [--app <name>]  the per-application template bundle for a
                             deployment with no build step
   importmap [--write]       print the import-map fragment an application pastes

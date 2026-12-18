@@ -5,7 +5,8 @@ import { isCarried, isMountPoint } from '@core/elements/projection.js';
 import { whenRendered } from '@core/elements/settled.js';
 import { pageEnvironment } from '@core/foundation/environment.js';
 import { destination } from '@core/foundation/paths.js';
-import { signal } from '@core/foundation/reactive.js';
+import { scopedSignal, signal } from '@core/foundation/reactive.js';
+import { scoped } from '@core/foundation/scope.js';
 import { assignProperty } from '@core/template/security.js';
 
 /** @import { MountAttempt } from '@core/elements/mount.js' */
@@ -35,8 +36,15 @@ import { assignProperty } from '@core/template/security.js';
 
 /* ── Navigation state, as signals ──────────────────────────────────────── */
 
+/*
+ * Each signal holds one value per application scope, as does the attachment below, so
+ * two requests on a server each follow their own URL. ADR-0152.
+ */
+
 /** Path parameters for the active route. Angular's `ActivatedRoute.params`. */
-export const routeParams = signal(/** @type {Readonly<Record<string, string>>} */ ({}));
+export const routeParams = scopedSignal(() =>
+  signal(/** @type {Readonly<Record<string, string>>} */ ({})),
+);
 
 /**
  * Parsed query string. Angular's `ActivatedRoute.queryParams`.
@@ -44,16 +52,16 @@ export const routeParams = signal(/** @type {Readonly<Record<string, string>>} *
  * Empty until a router starts, which seeds it from the page environment's URL.
  * ADR-0147.
  */
-export const queryParams = signal(new URLSearchParams());
+export const queryParams = scopedSignal(() => signal(new URLSearchParams()));
 
 /**
  * Active pathname. Read this to mark navigation links active. Empty until a router
  * starts, like `queryParams`.
  */
-export const currentPath = signal('');
+export const currentPath = scopedSignal(() => signal(''));
 
 /** True while a navigation is resolving, including any lazy module fetch. */
-export const isNavigating = signal(false);
+export const isNavigating = scopedSignal(() => signal(false));
 
 /**
  * Why the latest navigation failed, or null when it succeeded.
@@ -62,7 +70,7 @@ export const isNavigating = signal(false);
  * reject. ADR-0003. A successful navigation clears it, so it always describes the
  * URL on screen. The entry navigation also rejects `attachRouter`.
  */
-export const navigationError = signal(/** @type {Error | null} */ (null));
+export const navigationError = scopedSignal(() => signal(/** @type {Error | null} */ (null)));
 
 /**
  * Name of the User Timing measure a navigation leaves when it settles.
@@ -1345,13 +1353,18 @@ const DEFAULT_OUTLET = 'main';
 /**
  * The attachment `navigate()` and `navigationSettled()` use.
  *
- * There is one per document, because two routers would both claim a link click.
+ * There is one per application scope, because two routers in a page would both claim a
+ * link click.
  * `attachRouter` sets it synchronously, so a component that navigates early waits
  * for attaching to finish.
  *
- * @type {RouterAttachment | null}
+ * @typedef {{ router: RouterAttachment | null }} Attached
  */
-let attached = null;
+
+const attached = scoped(
+  /** @returns {Attached} */
+  () => ({ router: null }),
+);
 
 /**
  * A router attached to one shell, created by `attachRouter`.
@@ -1442,7 +1455,8 @@ export class RouterAttachment {
   stop() {
     this.#stopped = true;
     this.#router?.stop();
-    if (attached === this) attached = null;
+    const current = attached();
+    if (current.router === this) current.router = null;
   }
 
   /**
@@ -1489,10 +1503,11 @@ export class RouterAttachment {
  */
 export async function attachRouter(host, routes, options) {
   // Stop the previous attachment first, so two routers never answer the same click.
-  attached?.stop();
+  const current = attached();
+  current.router?.stop();
 
   const attachment = new RouterAttachment(host, routes, options?.outlet ?? DEFAULT_OUTLET);
-  attached = attachment;
+  current.router = attachment;
 
   try {
     await attachment.started;
@@ -1534,13 +1549,14 @@ export function navigationSettled() {
  * @returns {RouterAttachment}
  */
 function requireAttachment() {
-  if (attached === null) {
+  const { router } = attached();
+  if (router === null) {
     throw new Error(
       'No router is attached. A shell attaches one from `onMount` with ' +
         '`attachRouter(this, routes)`; this ran before that, or after `stop()`.',
     );
   }
-  return attached;
+  return router;
 }
 
 /**

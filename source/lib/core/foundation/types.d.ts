@@ -43,6 +43,22 @@ export interface ManualClock extends Clock {
 }
 
 /**
+ * The state of one application, keyed by the slot that reads it. Only
+ * `@core/foundation/scope.js` looks inside. ADR-0152.
+ */
+export type ApplicationScope = Map<object, object>;
+
+/**
+ * Carries a scope through asynchronous work. Node's `AsyncLocalStorage` is one.
+ *
+ * `getStore` answers undefined outside `run`.
+ */
+export interface ScopeCarrier {
+  getStore(): ApplicationScope | undefined;
+  run<T>(scope: ApplicationScope, body: () => T): T;
+}
+
+/**
  * What startup reads about the page it runs in. ADR-0147.
  *
  * `browserEnvironment()` reads the live tab and `requestEnvironment()` an incoming

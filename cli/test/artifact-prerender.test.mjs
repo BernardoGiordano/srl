@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import test from 'node:test';
 import { buildArtifact, buildRemoteArtifact } from '../delivery/build.mjs';
 import { within, writeWithin } from '../delivery/output-tree.mjs';
 import { launchChrome, prerenderStage } from '../delivery/prerender.mjs';
+import { refreshDocuments } from '../delivery/refresh-documents.mjs';
 import { REPO, apps } from '../layout.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
 import { serveOrigin } from '../origin/index.mjs';
@@ -127,6 +128,30 @@ void test('a document stage the seal cannot admit fails the build', async () => 
   });
 });
 
+void test('a refresh writes only beside the files of its own build', async () => {
+  await withPlainFixture(async (build, outDir) => {
+    await build(aboutStage('<app-root>about</app-root>'));
+    const publicDir = join(outDir, 'public');
+    const served = `${outDir}-served`;
+    await cp(publicDir, served, { recursive: true });
+    /** @param {string} servedDir @param {string[]} [routes] */
+    const refresh = (servedDir, routes = ['/about']) =>
+      refreshDocuments({ artifactRoot: outDir, servedDir, routes });
+
+    await assert.rejects(refresh(publicDir), /is the artifact's own public\//u);
+    await assert.rejects(refresh(served, ['/assets/x']), /\/assets\/x is not a plain path/u);
+    await assert.rejects(refresh(served, ['/sw.js/x']), /would sit inside \/sw\.js/u);
+
+    const fallback = await readFile(join(served, 'index.html'), 'utf8');
+    await writeFile(join(served, 'index.html'), `${fallback}<!-- the next build -->`);
+    await assert.rejects(refresh(served), /serves another build than/u);
+
+    await writeFile(join(served, 'index.html'), fallback);
+    await writeFile(join(publicDir, 'index.html'), `${fallback}<!-- edited -->`);
+    await assert.rejects(refresh(served), /differs from the hash its report records/u);
+  });
+});
+
 /**
  * The example's session endpoint, answering that nobody is signed in.
  *
@@ -197,6 +222,28 @@ void test("the example's /login prerenders through its upstream, and the applica
     assert.match(login, /<main [^>]*data-mounts-view="">\s*<login-page data-projects-content="">/u);
     // The page read the document's own language, not the machine's.
     assert.match(login, /<h1[^>]*><!--\?lit\$\d+\$-->Sign in<\/h1>/u);
+
+    // Rendering the route again gives the served copy the same document, and leaves the
+    // artifact alone. The artifact's own document is marked, and the mark would survive
+    // takeover, so its absence shows that the page started on the fallback.
+    const served = join(temporary, 'served');
+    await cp(publicDir, served, { recursive: true });
+    await writeFile(join(served, 'login', 'index.html'), 'an old document');
+    const marked = login.replace('<app-root ', '<app-root data-old ');
+    await writeFile(join(publicDir, 'login', 'index.html'), marked);
+    const refreshed = await refreshDocuments({
+      artifactRoot: String(shell.root),
+      servedDir: served,
+      routes: ['/login'],
+      upstreams: [auth.upstream],
+    });
+    assert.deepEqual(refreshed, [{ route: '/login', file: join(served, 'login', 'index.html') }]);
+    /** @param {string} html lit names its markers at random in each page */
+    const unmarked = (html) => html.replace(/lit\$\d+\$/gu, 'lit$');
+    assert.equal(unmarked(await readFile(join(served, 'login', 'index.html'), 'utf8')), unmarked(login));
+    assert.deepEqual(await readdir(join(served, 'login')), ['index.html'], 'no temporary file is left');
+    assert.equal(await readFile(join(publicDir, 'login', 'index.html'), 'utf8'), marked);
+    await writeFile(join(publicDir, 'login', 'index.html'), login);
 
     const documents = new Set([join(publicDir, 'index.html'), join(publicDir, 'login', 'index.html')]);
     origin = await serveOrigin({

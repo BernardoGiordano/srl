@@ -69,12 +69,10 @@ and `location.assign` happen only in a browser.
 - Code that reads `currentPath` before any router starts gets `''`, not the address
   bar. Nothing in the library or the example does.
 - Importing `theme.js` or `router.js` no longer reads the page.
-- Module state is still one per process. That covers the injector, the installed
-  manifest and environment, the message table, the template cache and the router's
-  signals. A renderer that serves concurrent requests needs a scope for each.
+- The installed environment is part of the application scope, so each request on a
+  server has its own (ADR-0152).
 - A relative `fetch`, such as the default `/app.manifest.json`, still needs a
   browser.
 - A store that reads a cookie would let a server honour a saved theme or locale.
   `requestEnvironment` takes one as `localStorage`.
-- Reopen this when a renderer adds per-request scopes, because the installed
-  environment is one of the values a scope would hold.
+- Reopen this when startup needs a fact about the page that neither adapter can give.

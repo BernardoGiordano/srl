@@ -1,5 +1,5 @@
-import { provide, resetInjector } from '@core/foundation/inject.js';
-import { assert } from '@srljs/core/testing/harness.js';
+import { provide } from '@core/foundation/inject.js';
+import { assert, freshScope } from '@srljs/core/testing/harness.js';
 
 import { warehouseRows } from '../src/routes.js';
 import { INVENTORY_SERVICE } from '../src/services/inventory-service.js';
@@ -13,7 +13,7 @@ import { INVENTORY_SERVICE } from '../src/services/inventory-service.js';
  */
 describe('route data', () => {
   afterEach(() => {
-    resetInjector();
+    freshScope();
   });
 
   it('resolves the warehouse rows without mounting the page', async () => {

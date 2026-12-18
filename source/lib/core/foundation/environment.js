@@ -11,8 +11,11 @@
  * `requestEnvironment()` reads an incoming request, for a renderer outside a browser. A
  * test installs either, or a plain object, with `useEnvironment`.
  *
- * Importing the module reads nothing, so Node can import it.
+ * Importing the module reads nothing, so Node can import it. It names `scope.js` by a
+ * relative path, because Node has no import map.
  */
+
+import { scoped } from './scope.js';
 
 /**
  * @import { IncomingRequest, PageEnvironment,
@@ -62,8 +65,8 @@ const browser = {
   },
 };
 
-/** @type {PageEnvironment} */
-let installed = browser;
+/** The installed environment, one per application scope. */
+const installed = scoped(() => ({ environment: browser }));
 
 /**
  * The environment of the live tab. Each read asks the browser, so it follows the
@@ -120,7 +123,7 @@ export function requestEnvironment(request, options = {}) {
  * @param {PageEnvironment} [environment]
  */
 export function useEnvironment(environment = browser) {
-  installed = environment;
+  installed().environment = environment;
 }
 
 /**
@@ -131,7 +134,7 @@ export function useEnvironment(environment = browser) {
  * @internal
  */
 export function pageEnvironment() {
-  return installed;
+  return installed().environment;
 }
 
 /**

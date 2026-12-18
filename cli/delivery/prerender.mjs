@@ -1,5 +1,6 @@
 /**
- * The prerender document stage, and the Chrome it drives. ADR-0148.
+ * The prerender document stage, and the Chrome it drives. ADR-0148. `srl prerender`
+ * renders the same documents again after the build. ADR-0151.
  *
  * The stage serves the sealed fallback through the application origin and opens each
  * declared route in headless Chrome. It waits for the router's navigation measure,
@@ -29,7 +30,7 @@ import { within, writeWithin } from './output-tree.mjs';
 import { WORKER } from './service-worker.mjs';
 
 /** @import { ArtifactDocument } from './artifact-report.mjs' */
-/** @import { DocumentStage } from './build.mjs' */
+/** @import { DocumentStage, ServableArtifact } from './build.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 
 /**
@@ -69,36 +70,54 @@ const EMPTY_ROOT = '<app-root></app-root>';
  * @returns {DocumentStage}
  */
 export function prerenderStage(routes, options = {}) {
-  const timeout = options.timeout ?? ROUTE_TIMEOUT_MS;
-  const respond = options.route ?? (() => Promise.resolve(false));
-  const upstreams = options.upstreams ?? [];
-  return async ({ root, fallback, csp }) => {
-    const publicDir = join(root, PUBLIC);
-    await admitRoutes(routes, publicDir, upstreams);
-    const shell = await readFile(within(root, fallback.path), 'utf8');
-    if (shell.split(EMPTY_ROOT).length !== 2) {
-      throw new Error(`${fallback.path} must hold one empty ${EMPTY_ROOT}.`);
-    }
-
-    const renders = await renderRoutes(routes, {
-      publicDir,
-      fallbackFile: within(root, fallback.path),
-      csp,
-      timeout,
-      respond,
-      upstreams,
-      lang: /<html\b[^>]*\slang="([^"]+)"/u.exec(shell)?.[1] ?? null,
-    });
-
+  return async (artifact) => {
     /** @type {ArtifactDocument[]} */
-    const documents = [fallback];
-    for (const [route, render] of renders) {
-      const path = documentPath(route);
-      await writeWithin(root, path, shell.split(EMPTY_ROOT).join(render));
+    const documents = [artifact.fallback];
+    for (const { path, route, html } of await renderDocuments(routes, artifact, options)) {
+      await writeWithin(artifact.root, path, html);
       documents.push({ path, route, fallback: false });
     }
     return documents;
   };
+}
+
+/**
+ * The document of each route in order, rendered from a servable artifact. It writes
+ * nothing, so a route that fails leaves no document of another behind.
+ *
+ * `artifact.documents` names the documents the artifact already holds, which a build's
+ * own stage has none of. Their directories may be rendered into again.
+ *
+ * @param {readonly string[]} routes
+ * @param {ServableArtifact & { documents?: readonly ArtifactDocument[] }} artifact
+ * @param {PrerenderOptions} [options]
+ * @returns {Promise<Array<{ route: string, path: string, html: string }>>}
+ */
+export async function renderDocuments(routes, { root, fallback, csp, documents = [] }, options = {}) {
+  const upstreams = options.upstreams ?? [];
+  const publicDir = join(root, PUBLIC);
+  await admitRoutes(routes, publicDir, upstreams, documents);
+  const shell = await readFile(within(root, fallback.path), 'utf8');
+  if (shell.split(EMPTY_ROOT).length !== 2) {
+    throw new Error(`${fallback.path} must hold one empty ${EMPTY_ROOT}.`);
+  }
+
+  const renders = await renderRoutes(routes, {
+    publicDir,
+    shell,
+    documents: new Set(documents.map((document) => document.route)),
+    fallbackFile: within(root, fallback.path),
+    csp,
+    timeout: options.timeout ?? ROUTE_TIMEOUT_MS,
+    respond: options.route ?? (() => Promise.resolve(false)),
+    upstreams,
+    lang: /<html\b[^>]*\slang="([^"]+)"/u.exec(shell)?.[1] ?? null,
+  });
+  return [...renders].map(([route, render]) => ({
+    route,
+    path: documentPath(route),
+    html: shell.split(EMPTY_ROOT).join(render),
+  }));
 }
 
 /**
@@ -112,9 +131,11 @@ export function prerenderStage(routes, options = {}) {
  * @param {readonly string[]} routes
  * @param {string} publicDir
  * @param {ReadonlyArray<Upstream>} upstreams
+ * @param {readonly ArtifactDocument[]} documents the documents already in `publicDir`
  */
-async function admitRoutes(routes, publicDir, upstreams) {
+async function admitRoutes(routes, publicDir, upstreams, documents) {
   const taken = new Set([...(await readdir(publicDir)), WORKER]);
+  for (const { route } of documents) taken.delete(route.split('/')[1] ?? '');
   const seen = new Set();
   for (const route of routes) {
     if (route === '/') {
@@ -149,11 +170,18 @@ async function admitRoutes(routes, publicDir, upstreams) {
  * The routes render one at a time, so `unreachable` holds only the current route's
  * failed forwards.
  *
+ * `documents` are the routes the artifact already holds a document for. The origin
+ * answers those with `shell`, the fallback's bytes, because a directory on disk would
+ * otherwise answer with its own document and the page would start on an old render.
+ *
  * @param {readonly string[]} routes
- * @param {{ publicDir: string, fallbackFile: string, csp: string, timeout: number, respond: PrerenderRoute, upstreams: ReadonlyArray<Upstream>, lang: string | null }} options
+ * @param {{ publicDir: string, shell: string, documents: ReadonlySet<string>, fallbackFile: string, csp: string, timeout: number, respond: PrerenderRoute, upstreams: ReadonlyArray<Upstream>, lang: string | null }} options
  * @returns {Promise<Map<string, string>>}
  */
-async function renderRoutes(routes, { publicDir, fallbackFile, csp, timeout, respond, upstreams, lang }) {
+async function renderRoutes(
+  routes,
+  { publicDir, shell, documents, fallbackFile, csp, timeout, respond, upstreams, lang },
+) {
   const settledModule = await readFile(SETTLED_FILE);
   /** @type {string[]} */
   const unreachable = [];
@@ -171,6 +199,14 @@ async function renderRoutes(routes, { publicDir, fallbackFile, csp, timeout, res
     route: async (request, response, url) => {
       if (url.pathname === SETTLED_URL) {
         send(response, { type: 'text/javascript; charset=utf-8', body: settledModule });
+        return true;
+      }
+      if (documents.has(url.pathname)) {
+        send(response, {
+          type: 'text/html; charset=utf-8',
+          body: Buffer.from(shell),
+          headers: { 'Content-Security-Policy': csp },
+        });
         return true;
       }
       return (await respond(request, response, url)) || forwards.route(request, response, url);
