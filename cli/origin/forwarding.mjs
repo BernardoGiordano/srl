@@ -214,9 +214,17 @@ function forward(request, response, origin, log) {
     },
   );
 
+  // A browser that hangs up before the answer ends ends the upstream request too.
+  // Otherwise the upstream socket stays open, paused, until the backend times it
+  // out, and it holds the process open until then.
+  response.on('close', () => {
+    if (!response.writableFinished) upstream.destroy();
+  });
+
   // A backend that is not running is the ordinary case, since it is a separate
   // process. It reads as one line naming the origin nothing answered on.
   upstream.on('error', (cause) => {
+    if (response.destroyed) return;
     log('  502  %s  %s', printable(request.url ?? '/'), printable(String(cause)));
     if (!response.headersSent) {
       response.writeHead(502, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });

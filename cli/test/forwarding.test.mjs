@@ -156,6 +156,41 @@ void test('a read-only forwarding refuses an upgrade before the upstream sees it
   }
 });
 
+void test('a browser that hangs up mid-answer ends the upstream request', async () => {
+  /** @type {(value?: unknown) => void} */
+  let ended = () => undefined;
+  const upstreamClosed = new Promise((resolve) => { ended = resolve; });
+  const api = createServer((_incoming, response) => {
+    response.on('close', ended);
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+    response.write('the first of many chunks');
+  });
+  await new Promise((resolve) => {
+    api.listen(0, '127.0.0.1', () => { resolve(undefined); });
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (api.address());
+  const origin = await readOnlyOrigin(new URL(`http://127.0.0.1:${String(port)}`));
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  try {
+    const hangUp = new AbortController();
+    const answer = await fetch(`${origin.base}/api/media/large.webp`, { signal: hangUp.signal });
+    assert.equal(answer.status, 200);
+    hangUp.abort();
+
+    const outcome = await Promise.race([
+      upstreamClosed.then(() => 'closed'),
+      new Promise((resolve) => { timer = setTimeout(resolve, 2000, 'still open'); }),
+    ]);
+    assert.equal(outcome, 'closed');
+  } finally {
+    clearTimeout(timer);
+    await origin.close();
+    api.closeAllConnections();
+    api.close();
+  }
+});
+
 /**
  * Run the build's CLI and return its exit code and stderr. Every case here fails
  * while reading its flags, so nothing is built.
