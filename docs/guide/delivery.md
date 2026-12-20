@@ -138,11 +138,18 @@ order or the startup steps.
 ```
 
 The build also generates `public/sw.js` from the artifact report. It
-precaches the entry graph and its templates, each fetched against its
-import-map pin. Hash-named assets use cache-first, and the worker stores a
-response only when its request carried integrity. Fixed URLs use
-network-first with an offline fallback. The worker leaves remote assets to
+precaches the fallback document, the entry graph and its templates, each file
+fetched against its import-map pin. Hash-named assets use cache-first, and the
+worker stores a response only when its request carried integrity. Fixed URLs
+use network-first with an offline fallback. The worker leaves remote assets to
 their own deployer.
+
+Navigations go to the network first, through navigation preload. The worker
+keeps each document a navigation brings, and its install keeps the page that
+registered it. Offline, a page the visitor loaded opens from that copy, and
+any other path gets the fallback.
+[ADR-0154](../adr/0154-the-worker-keeps-the-pages-a-visitor-opens.md) records
+why route documents are not precached.
 
 An application opts into registration after startup.
 
@@ -150,8 +157,12 @@ An application opts into registration after startup.
 import { registerServiceWorker } from '@srljs/core';
 
 await startApplication({ /* … */ });
-await registerServiceWorker();
+void registerServiceWorker();
 ```
+
+Registration waits for the first navigation to settle and the page to load,
+so the install never competes with the first view. An application without a
+router passes `after`, a promise registration waits for instead.
 
 Registering the worker extends the page's trust to `sw.js`. Import-map pins
 cover module and fetch requests, but the browser loads a worker script outside

@@ -80,8 +80,7 @@ ADR-0144's single import map holds for every document.
 - The render paints from the document alone.
 - Each document carries the whole stylesheet. santella.dev's `/projects` grew from 11.7
   to 20.5 KB compressed, and a visit downloads that again unless the host answers 304.
-- The worker precaches every document (ADR-0144), so each one now costs its install the
-  stylesheet again.
+- A page the worker keeps (ADR-0154) carries the stylesheet again, once per page.
 - A visitor who speaks another language than the document downloads its locale bundle
   and then their own.
 - An API that doesn't send `Vary: Cookie` gets no hint, and nothing reports it.

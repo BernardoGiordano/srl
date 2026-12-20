@@ -97,8 +97,10 @@ void test("a document stage's documents are sealed with the fallback", async () 
     assert.equal(headOf(about), headOf(fallback), 'a stage document keeps the fallback head');
     assert.equal(importMapOf(about), report.security.importMap.source);
     assert.match(about, /<app-root data-projects-content=""><p>about<\/p><\/app-root>/u);
-    // The worker answers an offline /about with its own document.
-    assert.match(await readFile(join(outDir, 'public', 'sw.js'), 'utf8'), /"\/about"/u);
+    // The worker precaches the fallback and keeps /about only once a visitor loads it.
+    const worker = await readFile(join(outDir, 'public', 'sw.js'), 'utf8');
+    assert.match(worker, /const FALLBACK = "\/index\.html";/u);
+    assert.doesNotMatch(worker, /\/about/u);
   });
 });
 

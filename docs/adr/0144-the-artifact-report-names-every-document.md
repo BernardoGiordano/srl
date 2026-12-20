@@ -47,9 +47,11 @@ A shell report carries `documents`, a list of `{ path, route, fallback }`.
   `index.html` Vite writes. Security, entry hints, verification, the inventory and
   the report all read the list.
 - Composition rewrites the import map in every document the source report names.
-- The service worker precaches every document without a pin and serves each one
-  network-first. An offline navigation gets the document for its route, ignoring a
-  trailing slash, or the fallback.
+- The service worker precaches the fallback without a pin and keeps each other
+  document once a visitor loads it
+  ([ADR-0154](0154-the-worker-keeps-the-pages-a-visitor-opens.md)). An offline
+  navigation gets the page kept for its path, ignoring a trailing slash, or the
+  fallback.
 - `verify-http` checks the CSP on every document, then fetches each route and
   checks that the host answers it with that document's bytes.
 - The test origin and the benchmark origin take the list and send the CSP on every
@@ -66,6 +68,6 @@ A shell report carries `documents`, a list of `{ path, route, fallback }`.
   fails `verify-http`.
 - Only the fallback must hold an empty `<app-root>`. Any other document must still
   hold `<app-root` and `<noscript>`.
-- The precache grows by one document per prerendered route.
+- The precache holds one document however many routes are prerendered (ADR-0154).
 - Reopen this if a page needs a different import map or a route that is not a plain
   path.
