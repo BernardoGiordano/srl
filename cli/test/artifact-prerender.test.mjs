@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { buildArtifact, buildRemoteArtifact } from '../delivery/build.mjs';
 import { within, writeWithin } from '../delivery/output-tree.mjs';
-import { launchChrome, prerenderStage } from '../delivery/prerender.mjs';
+import { launchChrome, prerenderStage, watchClock } from '../delivery/prerender.mjs';
 import { refreshDocuments } from '../delivery/refresh-documents.mjs';
 import { REPO, apps } from '../layout.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
@@ -156,9 +156,58 @@ void test('a refresh writes only beside the files of its own build', async () =>
     await assert.rejects(refresh(served), /serves another build than/u);
 
     await writeFile(join(served, 'index.html'), fallback);
+    await assert.rejects(
+      refreshDocuments({
+        artifactRoot: outDir,
+        servedDir: served,
+        routes: ['/about'],
+        record: join(served, 'record.json'),
+        route: () => Promise.resolve(false),
+      }),
+      /a record cannot vouch for reads a route hook answers/u,
+    );
+
     await writeFile(join(publicDir, 'index.html'), `${fallback}<!-- edited -->`);
     await assert.rejects(refresh(served), /differs from the hash its report records/u);
   });
+});
+
+void test('the clock watcher flags a read of the wall clock and nothing else', async () => {
+  const browser = await launchChrome('http://127.0.0.1:1');
+  try {
+    /** @param {string} expression */
+    const evaluate = async (expression) => {
+      const page = await browser.newPage();
+      await page.evaluateOnNewDocument(watchClock, 'test.clock');
+      await page.goto('data:text/html,<p>clock</p>');
+      return page.evaluate((source) => {
+        const value = /** @type {unknown} */ ((0, eval)(source));
+        return { value, clock: /** @type {Record<symbol, unknown>} */ (globalThis)[Symbol.for('test.clock')] };
+      }, expression);
+    };
+
+    for (const expression of [
+      'new Date(0).getTime()',
+      'Date.parse("2026-12-20")',
+      'Date.UTC(2026, 11, 20)',
+      'new (class extends Date {})(0).getTime()',
+    ]) {
+      assert.equal((await evaluate(expression)).clock, false, expression);
+    }
+    for (const expression of ['Date.now()', 'new Date().getTime()', 'Date()', 'new (class extends Date {})().getTime()']) {
+      assert.equal((await evaluate(expression)).clock, true, expression);
+    }
+    assert.deepEqual(
+      await evaluate(
+        '[new Date(0) instanceof Date, new (class extends Date {})(0) instanceof Date, ' +
+          'Object.prototype.toString.call(new Date(0)), Date.name, Date.length]',
+      ),
+      { value: [true, true, '[object Date]', 'Date', 7], clock: false },
+      'a watched Date still behaves as Date',
+    );
+  } finally {
+    await browser.close();
+  }
 });
 
 /**
@@ -172,13 +221,17 @@ const signedOut = (_request, response, url) => {
   return Promise.resolve(true);
 };
 
-/** The example's auth backend as an upstream, recording what the prerender asked. */
+/**
+ * The example's auth backend as an upstream, recording what the prerender asked. A
+ * test changes `answer.body` to change what it says.
+ */
 async function signedOutUpstream() {
   /** @type {string[]} */
   const seen = [];
+  const answer = { body: '{}' };
   const server = createServer((request, response) => {
     seen.push(`${request.method ?? ''} ${request.url ?? ''}`);
-    response.writeHead(401, { 'Content-Type': 'application/json', Vary: 'Cookie' }).end('{}');
+    response.writeHead(401, { 'Content-Type': 'application/json', Vary: 'Cookie' }).end(answer.body);
   });
   await new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => { resolve(undefined); });
@@ -187,6 +240,7 @@ async function signedOutUpstream() {
   return {
     upstream: parseUpstream(`/auth/=http://127.0.0.1:${String(port)}`),
     seen,
+    answer,
     close: () => {
       server.closeAllConnections();
       server.close();
@@ -256,13 +310,56 @@ void test("the example's /login prerenders through its upstream, and the applica
       routes: ['/login'],
       upstreams: [auth.upstream],
     });
-    assert.deepEqual(refreshed, [{ route: '/login', file: join(served, 'login', 'index.html') }]);
+    assert.deepEqual(refreshed, [
+      {
+        route: '/login',
+        file: join(served, 'login', 'index.html'),
+        rendered: true,
+        reason: 'the record has no render of it',
+      },
+    ]);
     /** @param {string} html lit names its markers at random in each page */
     const unmarked = (html) => html.replace(/lit\$\d+\$/gu, 'lit$');
     assert.equal(unmarked(await readFile(join(served, 'login', 'index.html'), 'utf8')), unmarked(login));
     assert.deepEqual(await readdir(join(served, 'login')), ['index.html'], 'no temporary file is left');
     assert.equal(await readFile(join(publicDir, 'login', 'index.html'), 'utf8'), marked);
     await writeFile(join(publicDir, 'login', 'index.html'), login);
+
+    // With a record, the first refresh renders /login, and the next leaves it alone
+    // while its read answers as before. ADR-0155.
+    const record = join(temporary, 'render-record.json');
+    const servedLogin = join(served, 'login', 'index.html');
+    const refreshLogin = () =>
+      refreshDocuments({
+        artifactRoot: String(shell.root),
+        servedDir: served,
+        routes: ['/login'],
+        upstreams: [auth.upstream],
+        record,
+      });
+    /** @param {Awaited<ReturnType<typeof refreshDocuments>>} result */
+    const outcome = (result) => result.map(({ rendered, reason }) => ({ rendered, reason }));
+
+    assert.deepEqual(outcome(await refreshLogin()), [{ rendered: true, reason: 'the record has no render of it' }]);
+    const entry = /** @type {import('../delivery/render-record.mjs').DocumentRecord} */ (
+      JSON.parse(await readFile(record, 'utf8')).documents['/login']
+    );
+    assert.equal(entry.clock, false, 'starting the application reads no clock');
+    assert.deepEqual(
+      entry.reads.map((read) => read.href),
+      ['/auth/session'],
+    );
+
+    await writeFile(servedLogin, 'left alone');
+    auth.seen.length = 0;
+    assert.deepEqual(outcome(await refreshLogin()), [{ rendered: false, reason: null }]);
+    assert.equal(await readFile(servedLogin, 'utf8'), 'left alone');
+    assert.deepEqual(auth.seen, ['GET /auth/session'], 'the check asked the read again, and no page loaded');
+
+    auth.answer.body = '{"error":"expired"}';
+    assert.deepEqual(outcome(await refreshLogin()), [{ rendered: true, reason: '/auth/session changed' }]);
+    assert.match(await readFile(servedLogin, 'utf8'), /<login-page data-projects-content="">/u);
+    auth.answer.body = '{}';
 
     /** @type {string[]} */
     const requested = [];

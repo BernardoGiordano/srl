@@ -106,7 +106,7 @@ export function savePreference(owner, id, state, options = {}) {
     if (target === undefined) return false;
     target.setItem(
       preferenceKey(owner, id),
-      JSON.stringify({ schemaVersion, savedAt: Date.now(), state }),
+      JSON.stringify({ schemaVersion, state }),
     );
     return true;
   } catch {

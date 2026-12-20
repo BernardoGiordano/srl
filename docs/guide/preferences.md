@@ -39,7 +39,8 @@ Storage failures follow one policy.
 - Invalid owner, id, prefix, and schema version arguments throw because they are
   caller errors.
 
-Each entry carries `schemaVersion` and `savedAt`.
+Each entry carries `schemaVersion` beside its state. It stores no time, so
+loading a page reads no clock (ADR-0155).
 `loadPreference(owner, id, { schemaVersion, migrate })` handles schema changes.
 `migrateLegacyKey(owner, id, legacyKey, { accept })` moves a value from an old
 bare key once. The caller decides whether the value is still valid, and the old

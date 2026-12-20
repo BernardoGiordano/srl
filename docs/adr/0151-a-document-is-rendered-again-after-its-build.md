@@ -53,7 +53,9 @@ answers from.
 - The machine that refreshes needs Node, Chrome, `@srljs/cli` with its two prerender
   peers, and the whole artifact with its report.
 - The caller decides which routes an edit touched. The toolchain knows no routes
-  (ADR-0038).
+  (ADR-0038). With a render record, the caller names every route and the command finds
+  the ones whose reads changed
+  ([ADR-0155](0155-a-refresh-renders-only-what-its-reads-changed.md)).
 - Removing a document is the caller's, as deleting `<route>/index.html`.
 - The service worker names the documents its build shipped. A route added later is
   answered offline by the fallback.

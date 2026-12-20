@@ -125,6 +125,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0152](0152-one-scope-holds-an-applications-module-state.md) | One scope holds an application's module state | accepted | `source/lib/core/foundation/scope.js`, `source/lib/core/foundation/reactive.js`, `source/lib/core/foundation/inject.js`, `source/lib/core/foundation/environment.js`, `source/lib/core/foundation/pins.js`, `source/lib/core/localization/i18n.js`, `source/lib/core/appearance/theme.js`, `source/lib/core/navigation/router.js`, `source/lib/core/preferences/persistence.js`, `source/lib/core/remotes/mfe.js`, `source/components/internal/text.js`, `source/lib/test/harness.js` |
 | [ADR-0153](0153-a-prerendered-document-has-its-own-head.md) | A prerendered document has its own head | accepted | `cli/delivery/document-head.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/build.mjs`, `cli/delivery/refresh-documents.mjs` |
 | [ADR-0154](0154-the-worker-keeps-the-pages-a-visitor-opens.md) | The worker keeps the pages a visitor opens | accepted | `cli/delivery/service-worker.mjs`, `source/lib/core/application/worker.js`, `cli/testing/web-test-runner.mjs` |
+| [ADR-0155](0155-a-refresh-renders-only-what-its-reads-changed.md) | A refresh renders only what its reads changed | accepted | `cli/delivery/render-record.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/refresh-documents.mjs`, `cli/bin/srl.mjs`, `source/lib/core/preferences/persistence.js` |
 
 <!-- /generated:adr-index -->
 

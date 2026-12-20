@@ -14,6 +14,9 @@
  * A page's reads reach an API through the forwarding rule `srl serve --proxy` uses,
  * with GET and HEAD only, so a prerender never writes. ADR-0149.
  *
+ * With `recordReads`, each document comes with its render record: the answers its
+ * page read through an upstream, and whether the page read the clock. ADR-0155.
+ *
  * Chrome is driven through `puppeteer-core` and found by `chrome-launcher`. Both are
  * optional peers of the toolchain and load only when a build prerenders.
  */
@@ -29,11 +32,13 @@ import { LIB } from '../package/interface.mjs';
 import { PUBLIC, documentPath, isDocumentRoute } from './artifact-report.mjs';
 import { withRouteHead } from './document-head.mjs';
 import { within, writeWithin } from './output-tree.mjs';
+import { asker, isPageRead, recordedHeaders } from './render-record.mjs';
 import { WORKER } from './service-worker.mjs';
 
 /** @import { ArtifactDocument, ArtifactSecurity } from './artifact-report.mjs' */
 /** @import { DocumentStage, ServableArtifact } from './build.mjs' */
 /** @import { RouteRead } from './document-head.mjs' */
+/** @import { DocumentRecord, RecordedRead } from './render-record.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 
 /**
@@ -55,13 +60,17 @@ const ROUTE_TIMEOUT_MS = 30_000;
 /** The fallback's empty root, which each route's render replaces. */
 const EMPTY_ROOT = '<app-root></app-root>';
 
+/** The page's flag for a read of the wall clock, under `Symbol.for`. */
+const CLOCK_READ = 'srl.prerender.clock';
+
 /**
  * @typedef {(request: import('node:http').IncomingMessage, response: import('node:http').ServerResponse, url: URL) => Promise<boolean>} PrerenderRoute
  *
  * `upstreams` forwards a page's reads under each prefix, as `--proxy` does. `route`
  * is an origin `route` hook for any other request beyond the artifact, consulted
- * before the upstreams and the artifact's files.
- * @typedef {{ timeout?: number, upstreams?: ReadonlyArray<Upstream>, route?: PrerenderRoute }} PrerenderOptions
+ * before the upstreams and the artifact's files. `recordReads` gives each document
+ * its render record, which asks each read once more and watches the page's clock.
+ * @typedef {{ timeout?: number, upstreams?: ReadonlyArray<Upstream>, route?: PrerenderRoute, recordReads?: boolean }} PrerenderOptions
  */
 
 /**
@@ -94,7 +103,7 @@ export function prerenderStage(routes, options = {}) {
  * @param {readonly string[]} routes
  * @param {ServableArtifact & { documents?: readonly ArtifactDocument[] }} artifact
  * @param {PrerenderOptions} [options]
- * @returns {Promise<Array<{ route: string, path: string, html: string }>>}
+ * @returns {Promise<Array<{ route: string, path: string, html: string, record: DocumentRecord | null }>>}
  */
 export async function renderDocuments(routes, artifact, options = {}) {
   const { root, fallback, security, documents = [] } = artifact;
@@ -115,10 +124,11 @@ export async function renderDocuments(routes, artifact, options = {}) {
     timeout: options.timeout ?? ROUTE_TIMEOUT_MS,
     respond: options.route ?? (() => Promise.resolve(false)),
     upstreams,
-    lang: /<html\b[^>]*\slang="([^"]+)"/u.exec(shell)?.[1] ?? null,
+    lang: documentLanguage(shell),
+    recordReads: options.recordReads ?? false,
   });
   const stylesheets = await emittedStylesheets(publicDir, security);
-  return [...renders].map(([route, { root: render, reads }]) => {
+  return [...renders].map(([route, { root: render, reads, record }]) => {
     const html = withRouteHead(shell, artifact, { reads, stylesheets });
     // The body's root is the last one, whatever the inlined stylesheet says.
     const at = html.lastIndexOf(EMPTY_ROOT);
@@ -126,8 +136,19 @@ export async function renderDocuments(routes, artifact, options = {}) {
       route,
       path: documentPath(route),
       html: html.slice(0, at) + render + html.slice(at + EMPTY_ROOT.length),
+      record,
     };
   });
+}
+
+/**
+ * A document's `<html lang>`, or null.
+ *
+ * @param {string} html
+ * @returns {string | null}
+ */
+export function documentLanguage(html) {
+  return /<html\b[^>]*\slang="([^"]+)"/u.exec(html)?.[1] ?? null;
 }
 
 /**
@@ -166,7 +187,7 @@ async function emittedStylesheets(publicDir, security) {
  * @param {ReadonlyArray<Upstream>} upstreams
  * @param {readonly ArtifactDocument[]} documents the documents already in `publicDir`
  */
-async function admitRoutes(routes, publicDir, upstreams, documents) {
+export async function admitRoutes(routes, publicDir, upstreams, documents) {
   const taken = new Set([...(await readdir(publicDir)), WORKER]);
   for (const { route } of documents) taken.delete(route.split('/')[1] ?? '');
   const seen = new Set();
@@ -208,17 +229,42 @@ async function admitRoutes(routes, publicDir, upstreams, documents) {
  * answers those with `shell`, the fallback's bytes, because a directory on disk would
  * otherwise answer with its own document and the page would start on an old render.
  *
+ * With `recordReads`, the origin asks each read the page sends through an upstream
+ * before it forwards the page's own request, so the record's answer is never newer
+ * than the page's.
+ *
  * @param {readonly string[]} routes
- * @param {{ publicDir: string, shell: string, documents: ReadonlySet<string>, fallbackFile: string, csp: string, timeout: number, respond: PrerenderRoute, upstreams: ReadonlyArray<Upstream>, lang: string | null }} options
+ * @param {{ publicDir: string, shell: string, documents: ReadonlySet<string>, fallbackFile: string, csp: string, timeout: number, respond: PrerenderRoute, upstreams: ReadonlyArray<Upstream>, lang: string | null, recordReads: boolean }} options
  * @returns {Promise<Map<string, RouteRender>>}
  */
 async function renderRoutes(
   routes,
-  { publicDir, shell, documents, fallbackFile, csp, timeout, respond, upstreams, lang },
+  { publicDir, shell, documents, fallbackFile, csp, timeout, respond, upstreams, lang, recordReads },
 ) {
   const settledModule = await readFile(SETTLED_FILE);
   /** @type {string[]} */
   const unreachable = [];
+  const ask = asker(upstreams, lang);
+  /** @type {Map<string, Promise<RecordedRead>>} the current route's reads, by request */
+  const recorded = new Map();
+  /**
+   * @param {import('node:http').IncomingMessage} request
+   * @param {URL} url
+   */
+  const record = async (request, url) => {
+    if (upstreamFor(url.pathname, upstreams) === null || !isPageRead(request.method ?? '', request.headers)) {
+      return;
+    }
+    const href = `${url.pathname}${url.search}`;
+    const headers = recordedHeaders(request.headers);
+    const key = JSON.stringify([href, headers]);
+    let read = recorded.get(key);
+    if (read === undefined) {
+      read = ask({ href, headers }).then((digest) => ({ href, headers, digest }));
+      recorded.set(key, read);
+    }
+    await read;
+  };
   const forwards = forwarding(upstreams, {
     readOnly: true,
     log: (line, ...values) => unreachable.push(format(line, ...values).trim().replace(/\s+/gu, ' ')),
@@ -243,7 +289,9 @@ async function renderRoutes(
         });
         return true;
       }
-      return (await respond(request, response, url)) || forwards.route(request, response, url);
+      if (await respond(request, response, url)) return true;
+      if (recordReads) await record(request, url);
+      return forwards.route(request, response, url);
     },
   });
   /** @type {import('puppeteer-core').Browser | undefined} */
@@ -254,8 +302,16 @@ async function renderRoutes(
     const renders = new Map();
     for (const route of routes) {
       unreachable.length = 0;
+      recorded.clear();
       const url = `${origin.url}${route}`;
-      renders.set(route, await renderRoute(browser, url, route, { timeout, lang, unreachable }));
+      const { root, reads, clock } = await renderRoute(browser, url, route, {
+        timeout,
+        lang,
+        unreachable,
+        watchClock: recordReads,
+      });
+      const entry = recordReads ? { clock, reads: await Promise.all(recorded.values()) } : null;
+      renders.set(route, { root, reads, record: entry });
     }
     return renders;
   } finally {
@@ -264,7 +320,7 @@ async function renderRoutes(
   }
 }
 
-/** @typedef {{ root: string, reads: RouteRead[] }} RouteRender */
+/** @typedef {{ root: string, reads: RouteRead[], record: DocumentRecord | null }} RouteRender */
 
 /**
  * One route in a fresh browser context, so no route reads another's storage. The
@@ -275,10 +331,10 @@ async function renderRoutes(
  * @param {import('puppeteer-core').Browser} browser
  * @param {string} url
  * @param {string} route
- * @param {{ timeout: number, lang: string | null, unreachable: readonly string[] }} options
- * @returns {Promise<RouteRender>}
+ * @param {{ timeout: number, lang: string | null, unreachable: readonly string[], watchClock: boolean }} options
+ * @returns {Promise<{ root: string, reads: RouteRead[], clock: boolean }>}
  */
-async function renderRoute(browser, url, route, { timeout, lang, unreachable }) {
+async function renderRoute(browser, url, route, { timeout, lang, unreachable, watchClock: watch }) {
   const context = await browser.createBrowserContext();
   /** @type {string[]} */
   const logged = [];
@@ -307,6 +363,7 @@ async function renderRoute(browser, url, route, { timeout, lang, unreachable }) 
       const read = readOf(response, new URL(url).origin);
       if (read !== null) reads.push(read);
     });
+    if (watch) await page.evaluateOnNewDocument(watchClock, CLOCK_READ);
     if (lang !== null) {
       const session = await page.createCDPSession();
       await session.send('Network.setUserAgentOverride', {
@@ -318,10 +375,10 @@ async function renderRoute(browser, url, route, { timeout, lang, unreachable }) 
     const capture = await Promise.race([
       page
         .goto(url, { waitUntil: 'load', timeout })
-        .then(() => page.evaluate(captureRoot, NAVIGATION_MEASURE, SETTLED_URL)),
+        .then(() => page.evaluate(captureRoot, NAVIGATION_MEASURE, SETTLED_URL, CLOCK_READ)),
       failed,
     ]);
-    return { root: admitCapture(route, capture), reads };
+    return { root: admitCapture(route, capture), reads, clock: capture.clock };
   } catch (cause) {
     const notes = [
       ...(logged.length === 0 ? [] : [`The console logged: ${logged.join(' | ')}.`]),
@@ -361,7 +418,53 @@ function readOf(response, origin) {
 }
 
 /**
- * @typedef {{ failed: boolean, path: string, root: string | null, scripts: number }} Capture
+ * Runs in the page before any of its scripts. Flags the page under `Symbol.for(key)`
+ * once it reads the wall clock: `Date.now()`, a `Date` made with no arguments,
+ * `Date()` called as a function, or `Temporal.Now`. A `Date` made from a value reads
+ * no clock.
+ *
+ * @param {string} key
+ */
+export function watchClock(key) {
+  let read = false;
+  Object.defineProperty(globalThis, Symbol.for(key), { get: () => read });
+  const RealDate = Date;
+  const now = () => {
+    read = true;
+    return RealDate.now();
+  };
+  /** @type {DateConstructor} */
+  const watched = new Proxy(RealDate, {
+    apply: (target, self, args) => {
+      read = true;
+      return /** @type {unknown} */ (Reflect.apply(target, self, args));
+    },
+    construct: (target, args, newTarget) => {
+      if (args.length === 0) read = true;
+      /** @type {object} */
+      const made = Reflect.construct(target, args, newTarget === watched ? target : newTarget);
+      return made;
+    },
+    get: (target, name) => (name === 'now' ? now : /** @type {unknown} */ (Reflect.get(target, name))),
+  });
+  globalThis.Date = watched;
+  const clock = /** @type {Record<string, unknown> | undefined} */ (
+    /** @type {{ Temporal?: { Now?: Record<string, unknown> } }} */ (globalThis).Temporal?.Now
+  );
+  if (clock === undefined) return;
+  for (const name of Object.getOwnPropertyNames(clock)) {
+    const original = clock[name];
+    if (typeof original !== 'function' || name === 'timeZoneId') continue;
+    const call = /** @type {(...args: unknown[]) => unknown} */ (original);
+    clock[name] = function (/** @type {unknown[]} */ ...args) {
+      read = true;
+      return call.apply(this, args);
+    };
+  }
+}
+
+/**
+ * @typedef {{ failed: boolean, path: string, root: string | null, scripts: number, clock: boolean }} Capture
  */
 
 /**
@@ -370,9 +473,10 @@ function readOf(response, origin) {
  *
  * @param {string} measure
  * @param {string} settledUrl
+ * @param {string} clockRead the key `watchClock` flags under
  * @returns {Promise<Capture>}
  */
-async function captureRoot(measure, settledUrl) {
+async function captureRoot(measure, settledUrl, clockRead) {
   /** @type {{ failed: boolean }} */
   const detail = await new Promise((resolve) => {
     const observer = new PerformanceObserver((list) => {
@@ -395,6 +499,7 @@ async function captureRoot(measure, settledUrl) {
     path: location.pathname,
     root: root?.outerHTML ?? null,
     scripts: root?.querySelectorAll('script').length ?? 0,
+    clock: /** @type {Record<symbol, unknown>} */ (globalThis)[Symbol.for(clockRead)] === true,
   };
 }
 

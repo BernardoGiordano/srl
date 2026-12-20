@@ -266,6 +266,23 @@ document, delete its `index.html`.
 [ADR-0151](../adr/0151-a-document-is-rendered-again-after-its-build.md) records
 the command.
 
+`--record` names a file that keeps what each page read through an upstream, and
+whether it read the clock. With a record, name every route after any edit. A
+route whose reads answer as before keeps its document, and Chrome starts only
+when some route has to render.
+
+```bash
+npx srl prerender --artifact dist/web --out /srv/site --route /blog --route /cv \
+  --proxy /api/=http://127.0.0.1:8001 --record /srv/render-record.json --json
+```
+
+A route renders when the record has no render of it, its document is missing,
+its page read the clock, or one of its reads answers differently. `--json`
+prints each route with `rendered` and the reason. The first refresh after a
+deploy renders every route, because the record names the build it describes.
+[ADR-0155](../adr/0155-a-refresh-renders-only-what-its-reads-changed.md)
+records the rule.
+
 Prerendering needs `puppeteer-core` and `chrome-launcher` at the versions
 `@srljs/cli` names as peers. `CHROME_PATH` names the Chrome to drive, and
 without it the build uses the first installation it finds.
