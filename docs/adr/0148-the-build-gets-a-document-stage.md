@@ -39,7 +39,7 @@ Five alternatives lost.
 The shell build seals the fallback, then runs one document stage, then checks.
 
 - The fallback is servable once its import map and entry hints are written. A
-  `DocumentStage` receives `{ root, fallback, csp }`, may write documents into the
+  `DocumentStage` receives the root, the fallback and the report's graph, may write documents into the
   artifact, and returns every document with the fallback first.
 - The import-map and root checks, the worker, the inventory and the report read the
   returned list. The build refuses a list that doesn't start with the fallback or that
@@ -58,8 +58,8 @@ The shell build seals the fallback, then runs one document stage, then checks.
   definition of a finished render (ADR-0079).
 - Each page reads the fallback's `<html lang>` as the visitor's only language.
 - Every route is read before any document is written, so the fallback answers each
-  navigation. A route's document is the fallback's bytes with the live `<app-root>` in
-  place of the empty one.
+  navigation. A route's document is the fallback with the live `<app-root>` in place of
+  the empty one and a head of its own (ADR-0153).
 - A route fails the build when it is `/`, isn't a plain path, or starts with a name the
   build emits. It also fails when it redirects, fails its navigation, throws, renders a
   `<script>`, or doesn't settle within 30 seconds.
@@ -74,7 +74,7 @@ This replaces the `SHELL_DOCUMENTS` bullet of ADR-0144. The rest of that record 
 
 ## Consequences
 
-- Every document carries the fallback's import map because it is a copy of the
+- Every document carries the fallback's import map because it starts from the
   fallback, so ADR-0144's one-map rule holds without a second write.
 - A prerendered page sees an API only through `--proxy`. Without one, a route whose
   resolvers read an API fails its navigation.

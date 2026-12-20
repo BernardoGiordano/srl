@@ -43,7 +43,7 @@ import {
   readReport,
   writeReport,
 } from './artifact-report.mjs';
-import { withEntryHints } from './entry-hints.mjs';
+import { styleText, withEntryHints } from './document-head.mjs';
 import { prerenderStage } from './prerender.mjs';
 import {
   admitOutput,
@@ -84,7 +84,10 @@ const FALLBACK = Object.freeze({ path: documentPath('/'), route: '/', fallback: 
  * artifact, and returns every document it ships with the fallback first. The checks,
  * the worker, the inventory and the report all read that list. ADR-0148.
  *
- * @typedef {{ root: string, fallback: ArtifactDocument, csp: string }} ServableArtifact
+ * `entry`, `chunks` and `security` are the report's, for a stage that writes a head of
+ * its own. ADR-0153.
+ *
+ * @typedef {{ root: string, fallback: ArtifactDocument } & HeadFacts} ServableArtifact
  * @typedef {(artifact: ServableArtifact) => Promise<readonly ArtifactDocument[]>} DocumentStage
  */
 
@@ -127,6 +130,7 @@ const TEMPLATE_DELIVERY = new Set(['split', 'split-lazy', 'bundle']);
 
 /** @import { AppManifest } from '@srljs/core/lib/core/remotes/types.js' */
 /** @import { ArtifactChunk, ArtifactDocument, ArtifactFile, ArtifactTemplates, CacheClass, RemoteArtifactReport, RemoteTransport, ShellArtifactReport } from './artifact-report.mjs' */
+/** @import { HeadFacts } from './document-head.mjs' */
 /** @import { RemoteReleaseReport } from './remote-release.mjs' */
 
 /**
@@ -306,7 +310,9 @@ export async function buildArtifact({
     const documents = await runDocumentStage(app, documentStage, {
       root: stage,
       fallback: FALLBACK,
-      csp: security.csp,
+      entry,
+      chunks,
+      security,
     });
     const site = { root: stage, documents };
     await verifyImportMap(app, site, security.importMap.source);
@@ -1666,7 +1672,7 @@ async function emitLicenses(stage, publicDir) {
  *
  * Subtractive, and only subtractive. `order: 'pre'` runs this before a chunk has been
  * emitted, so nothing here can name one; what the document says about the module graph
- * is written later, from the graph itself, by `entry-hints.mjs`. ADR-0080.
+ * is written later, from the graph itself, by `document-head.mjs`. ADR-0080.
  *
  * Exported for tests.
  *
@@ -2138,7 +2144,8 @@ async function verifyImportMap(app, site, source) {
  * is everything a precache entry needs to be true. ADR-0088.
  *
  * Every document passes the same checks. Only the fallback must hold an empty root,
- * because a prerendered document holds its route's render there.
+ * because a prerendered document holds its route's render there. A document loads the
+ * stylesheet by linking it or by holding its text. ADR-0153.
  *
  * @param {BuildApplication} app
  * @param {ArtifactSite} site
@@ -2182,12 +2189,13 @@ async function verifyBrowserRoot(app, site, styled, collection) {
   if (!/^assets\/[a-z0-9_-]+-[A-Za-z0-9_-]{8}\.css$/u.test(relativeCss)) {
     throw artifactError(app, 'verify', `production stylesheet is not hash-named: ${relativeCss}`);
   }
+  const css = await readFile(cssPath, 'utf8');
+  const inlined = `<style>${styleText(css)}</style>`;
   for (const { path, html } of sources) {
-    if (!html.includes(`/${relativeCss}`) && !html.includes(`./${relativeCss}`)) {
+    if (!html.includes(`/${relativeCss}`) && !html.includes(inlined)) {
       throw artifactError(app, 'verify', `${path} does not load ${relativeCss}.`);
     }
   }
-  const css = await readFile(cssPath, 'utf8');
   if ((collection && !css.includes('--ui-color-canvas')) || css.includes('@source') || css.includes('@import')) {
     throw artifactError(app, 'verify', 'production stylesheet lost tokens or retains build directives.');
   }

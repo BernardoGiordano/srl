@@ -191,7 +191,7 @@ The build seals the fallback first, because the page can't start without its
 import map. It then serves the artifact, opens each route, waits for the
 `srl:navigation` measure and for the render to settle, and writes
 `public/<route>/index.html`. That document is the fallback with its
-`<app-root>` filled, so its head, import map and hints are the fallback's.
+`<app-root>` filled and a head of its own, under the same import map.
 When the application starts on it, the document stays on screen until the
 entry navigation has its data. The router then keeps each routed view the
 document carried, and each host replaces its earlier render once.
@@ -221,6 +221,21 @@ npx srl build --prerender /projects --proxy /api/=http://127.0.0.1:8001
 
 [ADR-0149](../adr/0149-one-forwarding-rule-for-the-dev-server-and-the-prerender.md)
 records the shared rule.
+
+### The document's head
+
+The head holds the compiled stylesheet in a `<style>`, so the render paints from
+the document alone. It also preloads what the page requested while it rendered,
+at low priority. That covers the route's chunks, their templates and the locale
+bundle, and no route declares any of it.
+
+An API read is preloaded only when its response says `Vary: Cookie`, with
+nothing else in `Vary` but `Origin` or `Accept-Encoding`. A preload sends the
+cookie and no header your code adds, and the browser would still give its answer
+to your request. So send `Vary: Cookie` on reads a cookie session decides, and
+`Vary: Authorization` on reads a token decides.
+[ADR-0153](../adr/0153-a-prerendered-document-has-its-own-head.md) records the
+rule.
 
 ### After an edit
 

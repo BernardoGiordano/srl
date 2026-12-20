@@ -74,7 +74,7 @@ export async function refreshDocuments({ artifactRoot, servedDir, routes, ...opt
   await requireSameBuild();
   const documents = await renderDocuments(
     routes,
-    { root, fallback, csp: report.security.csp, documents: report.documents },
+    { ...report, root, fallback },
     options,
   );
   // A deploy can land while Chrome renders.

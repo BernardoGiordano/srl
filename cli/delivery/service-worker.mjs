@@ -42,7 +42,7 @@
  * installed worker at the next navigation and deletes what they cached.
  *
  * Pure, with facts in and source out. A precache list is asserted without running Vite
- * over a real application, which is what `entry-hints.mjs` established for the
+ * over a real application, which is what `document-head.mjs` established for the
  * document half of the same question. ADR-0088.
  */
 
@@ -110,9 +110,10 @@ const STARTUP = ['/app.manifest.json', '/build.json'];
  *
  * The precache holds four groups and nothing else: the documents, their stylesheet,
  * the module closure every document names in a `modulepreload`, and the markup those
- * modules define. A cold start transfers exactly that set before its first paint, so
- * an install adds no request a first load did not already make. It stores what the
- * browser fetched anyway under a name a second load can find offline.
+ * modules define. A cold start on the fallback transfers that set, so an install stores
+ * what the browser fetched anyway under a name a second load can find offline. A
+ * prerendered document holds its stylesheet and not the other documents, so an install
+ * after one fetches those.
  *
  * The stylesheet is in the precache rather than left to the fetch handler, because
  * the handler cannot reach it. A first load requests the CSS from the document, before

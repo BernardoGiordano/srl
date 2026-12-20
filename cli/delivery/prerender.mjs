@@ -5,8 +5,8 @@
  * The stage serves the sealed fallback through the application origin and opens each
  * declared route in headless Chrome. It waits for the router's navigation measure,
  * then for the rendered tree to settle, and reads the live `<app-root>`. Each route's
- * document is the fallback's bytes with that element in place of the empty one, so the
- * head, the import map and the entry hints are the fallback's own.
+ * document is the fallback with that element in place of the empty one. Its import map
+ * is the fallback's, and its head names what the page requested on the way. ADR-0153.
  *
  * Every route is read before any document is written, so the origin answers every
  * navigation with the fallback.
@@ -18,6 +18,7 @@
  * optional peers of the toolchain and load only when a build prerenders.
  */
 
+import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { format } from 'node:util';
@@ -26,11 +27,13 @@ import { forwarding, upstreamFor } from '../origin/forwarding.mjs';
 import { send, serveOrigin } from '../origin/index.mjs';
 import { LIB } from '../package/interface.mjs';
 import { PUBLIC, documentPath, isDocumentRoute } from './artifact-report.mjs';
+import { withRouteHead } from './document-head.mjs';
 import { within, writeWithin } from './output-tree.mjs';
 import { WORKER } from './service-worker.mjs';
 
-/** @import { ArtifactDocument } from './artifact-report.mjs' */
+/** @import { ArtifactDocument, ArtifactSecurity } from './artifact-report.mjs' */
 /** @import { DocumentStage, ServableArtifact } from './build.mjs' */
+/** @import { RouteRead } from './document-head.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 
 /**
@@ -93,7 +96,8 @@ export function prerenderStage(routes, options = {}) {
  * @param {PrerenderOptions} [options]
  * @returns {Promise<Array<{ route: string, path: string, html: string }>>}
  */
-export async function renderDocuments(routes, { root, fallback, csp, documents = [] }, options = {}) {
+export async function renderDocuments(routes, artifact, options = {}) {
+  const { root, fallback, security, documents = [] } = artifact;
   const upstreams = options.upstreams ?? [];
   const publicDir = join(root, PUBLIC);
   await admitRoutes(routes, publicDir, upstreams, documents);
@@ -107,17 +111,46 @@ export async function renderDocuments(routes, { root, fallback, csp, documents =
     shell,
     documents: new Set(documents.map((document) => document.route)),
     fallbackFile: within(root, fallback.path),
-    csp,
+    csp: security.csp,
     timeout: options.timeout ?? ROUTE_TIMEOUT_MS,
     respond: options.route ?? (() => Promise.resolve(false)),
     upstreams,
     lang: /<html\b[^>]*\slang="([^"]+)"/u.exec(shell)?.[1] ?? null,
   });
-  return [...renders].map(([route, render]) => ({
-    route,
-    path: documentPath(route),
-    html: shell.split(EMPTY_ROOT).join(render),
-  }));
+  const stylesheets = await emittedStylesheets(publicDir, security);
+  return [...renders].map(([route, { root: render, reads }]) => {
+    const html = withRouteHead(shell, artifact, { reads, stylesheets });
+    // The body's root is the last one, whatever the inlined stylesheet says.
+    const at = html.lastIndexOf(EMPTY_ROOT);
+    return {
+      route,
+      path: documentPath(route),
+      html: html.slice(0, at) + render + html.slice(at + EMPTY_ROOT.length),
+    };
+  });
+}
+
+/**
+ * The text of each stylesheet the build emitted, by URL. The browser checks a linked
+ * stylesheet against its pin, and an inlined one has no such check, so it happens here.
+ *
+ * @param {string} publicDir
+ * @param {ArtifactSecurity} security
+ * @returns {Promise<Map<string, string>>}
+ */
+async function emittedStylesheets(publicDir, security) {
+  const emitted = security.pins.filter(({ path }) => /^\/assets\/[^?]+\.css$/u.test(path));
+  return new Map(
+    await Promise.all(
+      emitted.map(async ({ path, integrity }) => {
+        const bytes = await readFile(within(publicDir, path.slice(1)));
+        if (`sha384-${createHash('sha384').update(bytes).digest('base64')}` !== integrity) {
+          throw new Error(`prerender: ${path} differs from the digest the import map pins.`);
+        }
+        return /** @type {[string, string]} */ ([path, bytes.toString('utf8')]);
+      }),
+    ),
+  );
 }
 
 /**
@@ -161,7 +194,8 @@ async function admitRoutes(routes, publicDir, upstreams, documents) {
 }
 
 /**
- * Open each route in Chrome and return its rendered `<app-root>`.
+ * Open each route in Chrome and return its rendered `<app-root>`, with what the page
+ * requested to render it.
  *
  * `lang` is the fallback's `<html lang>`. Each page reads it as the visitor's only
  * language, so the render agrees with the document it is written into rather than
@@ -176,7 +210,7 @@ async function admitRoutes(routes, publicDir, upstreams, documents) {
  *
  * @param {readonly string[]} routes
  * @param {{ publicDir: string, shell: string, documents: ReadonlySet<string>, fallbackFile: string, csp: string, timeout: number, respond: PrerenderRoute, upstreams: ReadonlyArray<Upstream>, lang: string | null }} options
- * @returns {Promise<Map<string, string>>}
+ * @returns {Promise<Map<string, RouteRender>>}
  */
 async function renderRoutes(
   routes,
@@ -216,7 +250,7 @@ async function renderRoutes(
   let browser;
   try {
     browser = await launchChrome(origin.url);
-    /** @type {Map<string, string>} */
+    /** @type {Map<string, RouteRender>} */
     const renders = new Map();
     for (const route of routes) {
       unreachable.length = 0;
@@ -230,6 +264,8 @@ async function renderRoutes(
   }
 }
 
+/** @typedef {{ root: string, reads: RouteRead[] }} RouteRender */
+
 /**
  * One route in a fresh browser context, so no route reads another's storage. The
  * first uncaught error in the page fails the route, as the timeout does. A failure
@@ -240,12 +276,14 @@ async function renderRoutes(
  * @param {string} url
  * @param {string} route
  * @param {{ timeout: number, lang: string | null, unreachable: readonly string[] }} options
- * @returns {Promise<string>}
+ * @returns {Promise<RouteRender>}
  */
 async function renderRoute(browser, url, route, { timeout, lang, unreachable }) {
   const context = await browser.createBrowserContext();
   /** @type {string[]} */
   const logged = [];
+  /** @type {RouteRead[]} */
+  const reads = [];
   /** @type {(error: Error) => void} */
   let fail = () => {};
   /** @type {Promise<never>} */
@@ -265,6 +303,10 @@ async function renderRoute(browser, url, route, { timeout, lang, unreachable }) 
     page.on('console', (message) => {
       if (message.type() === 'error') logged.push(message.text());
     });
+    page.on('response', (response) => {
+      const read = readOf(response, new URL(url).origin);
+      if (read !== null) reads.push(read);
+    });
     if (lang !== null) {
       const session = await page.createCDPSession();
       await session.send('Network.setUserAgentOverride', {
@@ -279,7 +321,7 @@ async function renderRoute(browser, url, route, { timeout, lang, unreachable }) 
         .then(() => page.evaluate(captureRoot, NAVIGATION_MEASURE, SETTLED_URL)),
       failed,
     ]);
-    return admitCapture(route, capture);
+    return { root: admitCapture(route, capture), reads };
   } catch (cause) {
     const notes = [
       ...(logged.length === 0 ? [] : [`The console logged: ${logged.join(' | ')}.`]),
@@ -293,6 +335,29 @@ async function renderRoute(browser, url, route, { timeout, lang, unreachable }) 
     clearTimeout(timer);
     await context.close();
   }
+}
+
+/**
+ * An answered request as a read the route's head may name, or null.
+ *
+ * Images, fonts and stylesheets are left out, because the document itself names them. An
+ * event stream is left out because it never ends, and a write because a hint only reads.
+ *
+ * @param {import('puppeteer-core').HTTPResponse} response
+ * @param {string} origin
+ * @returns {RouteRead | null}
+ */
+function readOf(response, origin) {
+  const request = response.request();
+  const type = request.resourceType();
+  const url = new URL(request.url());
+  if (request.method() !== 'GET' || url.origin !== origin || url.pathname === SETTLED_URL) return null;
+  if (type !== 'script' && type !== 'fetch' && type !== 'xhr') return null;
+  return {
+    href: `${url.pathname}${url.search}`,
+    as: type === 'script' ? 'script' : 'fetch',
+    vary: response.headers().vary ?? null,
+  };
 }
 
 /**

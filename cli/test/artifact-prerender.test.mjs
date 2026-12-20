@@ -31,6 +31,13 @@ function headOf(html) {
   return html.slice(0, html.indexOf('<body'));
 }
 
+/** @param {string} html the URL of every module and file a document's head preloads */
+function hintsOf(html) {
+  return [...headOf(html).matchAll(/<link rel="(?:modulepreload|preload)" href="([^"]+)"/gu)].map(
+    ([, href]) => String(href),
+  );
+}
+
 /**
  * A stage that writes `/about` from the fallback, with `render` in its root.
  *
@@ -169,7 +176,7 @@ async function signedOutUpstream() {
   const seen = [];
   const server = createServer((request, response) => {
     seen.push(`${request.method ?? ''} ${request.url ?? ''}`);
-    response.writeHead(401, { 'Content-Type': 'application/json' }).end('{}');
+    response.writeHead(401, { 'Content-Type': 'application/json', Vary: 'Cookie' }).end('{}');
   });
   await new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => { resolve(undefined); });
@@ -217,7 +224,17 @@ void test("the example's /login prerenders through its upstream, and the applica
     const publicDir = join(String(shell.root), 'public');
     const fallback = await readFile(join(publicDir, 'index.html'), 'utf8');
     const login = await readFile(join(publicDir, 'login', 'index.html'), 'utf8');
-    assert.equal(headOf(login), headOf(fallback));
+    // The document's head is its own. It holds the stylesheet and names what the page
+    // read, and its import map is the fallback's. ADR-0153.
+    assert.equal(importMapOf(login), importMapOf(fallback));
+    const stylesheet = /<link rel="stylesheet"[^>]*href="([^"]+)"/u.exec(fallback)?.[1];
+    assert.ok(stylesheet !== undefined && !login.includes(`href="${stylesheet}"`));
+    assert.ok(login.includes(`<style>${await readFile(join(publicDir, stylesheet), 'utf8')}</style>`));
+    const hinted = hintsOf(login);
+    for (const href of hintsOf(fallback)) assert.ok(hinted.includes(href), `${href} is still hinted`);
+    assert.ok(hinted.some((href) => /^\/assets\/i18n\/en-[^/]+\.json$/u.test(href)), 'the locale is hinted');
+    assert.ok(hinted.some((href) => /login-page[^/]*\.html$/u.test(href)), 'the page template is hinted');
+    assert.ok(hinted.includes('/auth/session'), 'the session read is hinted');
     assert.match(login, /<app-root data-projects-content="">/u);
     assert.match(login, /<main [^>]*data-mounts-view="">\s*<login-page data-projects-content="">/u);
     // The page read the document's own language, not the machine's.
@@ -245,6 +262,8 @@ void test("the example's /login prerenders through its upstream, and the applica
     assert.equal(await readFile(join(publicDir, 'login', 'index.html'), 'utf8'), marked);
     await writeFile(join(publicDir, 'login', 'index.html'), login);
 
+    /** @type {string[]} */
+    const requested = [];
     const documents = new Set([join(publicDir, 'index.html'), join(publicDir, 'login', 'index.html')]);
     origin = await serveOrigin({
       mounts: [['/', publicDir]],
@@ -253,7 +272,10 @@ void test("the example's /login prerenders through its upstream, and the applica
         'Cache-Control': 'no-store',
         ...(documents.has(file) ? { 'Content-Security-Policy': shell.security.csp } : {}),
       }),
-      route: signedOut,
+      route: (request, response, url) => {
+        requested.push(`${url.pathname}${url.search}`);
+        return signedOut(request, response, url);
+      },
     });
     browser = await launchChrome(origin.url);
 
@@ -289,6 +311,7 @@ void test("the example's /login prerenders through its upstream, and the applica
       });
     });
 
+    requested.length = 0;
     await live.goto(`${origin.url}/login`, { waitUntil: 'load' });
     await live.waitForFunction(() => performance.getEntriesByName('srl:navigation').length > 0, {
       timeout: 15_000,
@@ -309,6 +332,12 @@ void test("the example's /login prerenders through its upstream, and the applica
       'the router keeps the carried page, and takeover replaces its render instead of adding to it',
     );
     assert.deepEqual(thrown, []);
+    // The origin sends `no-store`, so a hint the page's own request didn't match would
+    // show here as a second request.
+    assert.deepEqual(
+      hinted.map((href) => [href, requested.filter((url) => url === href).length]),
+      hinted.map((href) => [href, 1]),
+    );
   } finally {
     await browser?.close();
     await origin?.close();

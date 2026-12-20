@@ -2,7 +2,7 @@
  * What the generated worker precaches, what it refuses to touch, and what it deletes.
  *
  * Every case is a literal report rather than a built application, for the reason
- * `entry-hints.test.mjs` states: the rule is a function of one report and nothing
+ * `document-head.test.mjs` states: the rule is a function of one report and nothing
  * else, so asserting it needs no Vite, no browser and no artifact on disk.
  *
  * Deletion is the exception, and `activated()` is why. Which caches survive an

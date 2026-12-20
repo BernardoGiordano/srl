@@ -7,7 +7,7 @@ import test from 'node:test';
 import { PROBE_CONTROL_PIN, PROBE_CONTROL_URL, PROBE_EMPTY_URL, PROBE_PIN, PROBE_SPECIFIER, PROBE_URL } from '@srljs/core/lib/core/foundation/pins.js';
 
 import { buildArtifact, buildRemoteArtifact, composeArtifact, productionHtml } from '../delivery/build.mjs';
-import { entryHints } from '../delivery/entry-hints.mjs';
+import { entryHints } from '../delivery/document-head.mjs';
 import { minifyTemplate } from '../delivery/template-html.mjs';
 import { prepareRemoteRelease } from '../delivery/remote-release.mjs';
 import { REPO, apps, walk } from '../layout.mjs';
