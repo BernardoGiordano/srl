@@ -1,6 +1,6 @@
 {
   "name": "srl",
-  "version": "1.3.0-ssr.3",
+  "version": "1.3.0-ssr.4",
   "private": true,
   "type": "module",
   "description": "Buildless reactive frontend library, its component collection, its toolchain, and the example application",
