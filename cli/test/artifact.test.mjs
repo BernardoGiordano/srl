@@ -115,6 +115,17 @@ void test('example composes independently verified Remote artifacts', async () =
         .every((module) => !module.startsWith('example/remotes/')),
       'shell artifact bundled a Remote implementation',
     );
+
+    // The application's small startup modules share one chunk. The root module is
+    // outside it, because startup evaluates it last. ADR-0156.
+    const startup = shellChunks.filter((chunk) => chunk.path.startsWith('assets/startup-'));
+    assert.equal(startup.length, 1);
+    const startupModules = startup[0]?.modules ?? [];
+    assert.ok(startupModules.includes('example/src/services/sales-service.js'));
+    assert.ok(startupModules.every((module) => module.startsWith('example/src/')));
+    assert.ok(!startupModules.includes('example/src/app-root.js'));
+    assert.ok(!startupModules.includes('example/src/main.js'));
+
     const shared = /** @type {Record<string, string>} */ (shell.shared);
     assert.deepEqual(Object.keys(shared), [...billingTransport.shared].sort());
     assert.ok(Object.values(shared).every((url) => /^\/assets\/shared\//u.test(url)));

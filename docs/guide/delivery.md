@@ -137,6 +137,13 @@ order or the startup steps.
       crossorigin integrity="sha384-…">
 ```
 
+The build puts the application's small startup modules in one chunk named
+`startup`. It holds what the entry module imports statically, such as services.
+The library keeps its own chunk, and so does any module over 10 KB of source.
+Changing one service makes a returning visitor download that chunk again.
+[ADR-0156](../adr/0156-small-startup-modules-share-a-chunk.md) has the
+measurements.
+
 The build also generates `public/sw.js` from the artifact report. It
 precaches the fallback document, the entry graph and its templates, each file
 fetched against its import-map pin. Hash-named assets use cache-first, and the

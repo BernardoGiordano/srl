@@ -56,6 +56,7 @@ import {
   writeWithin,
 } from './output-tree.mjs';
 import { WORKER, retiringWorkerSource, serviceWorkerSource } from './service-worker.mjs';
+import { startupGroup } from './startup-group.mjs';
 import { minifyTemplate } from './template-html.mjs';
 import { verifyPublishedRelease } from './verify-release.mjs';
 
@@ -233,8 +234,13 @@ export async function buildArtifact({
         target: TARGET,
         rolldownOptions: {
           input: buildInputs(app, sharedEntries),
-          preserveEntrySignatures: 'strict',
+          // The bundler refuses `strict` beside a group that leaves its dependencies out.
+          // An entry shared with remotes still exports everything it did. ADR-0156.
+          preserveEntrySignatures: 'allow-extension',
           output: {
+            codeSplitting: {
+              groups: [startupGroup({ entry: model.entry, owns: (id) => isOwnModule(app, id) })],
+            },
             // Minifying drops legal comments unless asked. THIRD_PARTY_LICENSES.md covers
             // installed packages only, so a notice in vendored source would ship nowhere.
             comments: { legal: true },
@@ -927,6 +933,19 @@ async function resolveSharedEntries(app, imports, shared) {
     entries.push({ specifier, file, name: `shared-${String(index)}` });
   }
   return entries;
+}
+
+/**
+ * Whether a module belongs to the application, as opposed to the library or another
+ * package. An Element's bundled rules count, because they go where its module goes.
+ *
+ * @param {BuildApplication} app
+ * @param {string} id
+ */
+function isOwnModule(app, id) {
+  if (id.startsWith(ELEMENT_STYLESHEET)) return true;
+  if (!id.startsWith(`${app.dir}${sep}`)) return false;
+  return !id.slice(app.dir.length).includes(`${sep}node_modules${sep}`);
 }
 
 /** @param {BuildApplication} app @param {Array<{ name: string, file: string }>} entries */
