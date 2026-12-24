@@ -1,4 +1,5 @@
 import { inject } from '@core/foundation/inject.js';
+import { t } from '@core/localization/i18n.js';
 import { remoteRoutes } from '@core/remotes/mfe.js';
 import { requireScope, requireSession } from '@auth/guard.js';
 
@@ -36,6 +37,9 @@ export const warehouseRows = ({ signal }) =>
  *                  `inventory` and `people`. It contributes a path prefix and nothing
  *                  else, which is what a section without a page of its own is.
  *   guarded        `canActivate`, once per section rather than once per leaf.
+ *   headed         `head`, the document's title and `<meta>` tags for the route. The
+ *                  login screen names its title, and a prerendered /login carries
+ *                  it. ADR-0157.
  *   resolved       `resolve`, Angular's resolver. The warehouses route fetches its
  *                  rows before the page mounts, so the page never shows a loading
  *                  state. The service is already loaded, because `main.js` provides
@@ -57,7 +61,7 @@ export function createRoutes() {
   return [
     // Outside the shell, and the one route a signed-out visitor is allowed to
     // render.
-    { path: '/login', component: LoginPage },
+    { path: '/login', component: LoginPage, head: () => ({ title: `${t('login.title')} — Meridian` }) },
 
     {
       path: '',

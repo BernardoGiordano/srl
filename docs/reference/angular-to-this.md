@@ -22,6 +22,7 @@
 | `CanDeactivate` | `canDeactivate` on the route, told the element it guards |
 | `resolve` / `withComponentInputBinding` | `resolve` on the route, each value assigned to the element property its key names |
 | `children` / `<router-outlet>` | `children` / `<x-route-outlet>` |
+| Route `title` / `TitleStrategy` / `Meta` | `head` on the route, an object or a function of its resolved data. A deeper level wins, a tag no level names shows the fallback's, and a prerendered document carries it |
 | `FormControl` / `FormGroup` / `Validators` | `field()` / `group()` / `@core/forms/validators.js`, returning codes |
 | A validator on a `FormGroup` or `FormArray` | the same, as a second argument: `group(fields, [ordered('start', 'end')])`. The code is the container's and `<ui-form-error>` shows it |
 | `AsyncValidator` / `PENDING` | `field(v, rules, { async: [...] })` and `pending`, with the debounce, the supersession and the lifetime owned by the field. A submit awaits `form.whenSettled()` before `markSubmitted()` |

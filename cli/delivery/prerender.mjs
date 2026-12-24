@@ -7,6 +7,7 @@
  * then for the rendered tree to settle, and reads the live `<app-root>`. Each route's
  * document is the fallback with that element in place of the empty one. Its import map
  * is the fallback's, and its head names what the page requested on the way. ADR-0153.
+ * Its title and `<meta>` tags are the ones the router wrote for the route. ADR-0157.
  *
  * Every route is read before any document is written, so the origin answers every
  * navigation with the fallback.
@@ -37,7 +38,7 @@ import { WORKER } from './service-worker.mjs';
 
 /** @import { ArtifactDocument, ArtifactSecurity } from './artifact-report.mjs' */
 /** @import { DocumentStage, ServableArtifact } from './build.mjs' */
-/** @import { RouteRead } from './document-head.mjs' */
+/** @import { HeadTag, RouteRead } from './document-head.mjs' */
 /** @import { DocumentRecord, RecordedRead } from './render-record.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 
@@ -62,6 +63,18 @@ const EMPTY_ROOT = '<app-root></app-root>';
 
 /** The page's flag for a read of the wall clock, under `Symbol.for`. */
 const CLOCK_READ = 'srl.prerender.clock';
+
+/**
+ * The attribute the router's head module marks each element it wrote with. Repeated
+ * for the reason `NAVIGATION_MEASURE` is.
+ */
+const HEAD_MARK = 'data-srl-head';
+
+/** The attributes each element the head module writes may carry. */
+const HEAD_ATTRIBUTES = new Map([
+  ['title', new Set([HEAD_MARK])],
+  ['meta', new Set(['name', 'property', 'content', HEAD_MARK])],
+]);
 
 /**
  * @typedef {(request: import('node:http').IncomingMessage, response: import('node:http').ServerResponse, url: URL) => Promise<boolean>} PrerenderRoute
@@ -128,8 +141,8 @@ export async function renderDocuments(routes, artifact, options = {}) {
     recordReads: options.recordReads ?? false,
   });
   const stylesheets = await emittedStylesheets(publicDir, security);
-  return [...renders].map(([route, { root: render, reads, record }]) => {
-    const html = withRouteHead(shell, artifact, { reads, stylesheets });
+  return [...renders].map(([route, { root: render, head, reads, record }]) => {
+    const html = withRouteHead(shell, artifact, { reads, stylesheets, head });
     // The body's root is the last one, whatever the inlined stylesheet says.
     const at = html.lastIndexOf(EMPTY_ROOT);
     return {
@@ -304,14 +317,14 @@ async function renderRoutes(
       unreachable.length = 0;
       recorded.clear();
       const url = `${origin.url}${route}`;
-      const { root, reads, clock } = await renderRoute(browser, url, route, {
+      const { root, head, reads, clock } = await renderRoute(browser, url, route, {
         timeout,
         lang,
         unreachable,
         watchClock: recordReads,
       });
       const entry = recordReads ? { clock, reads: await Promise.all(recorded.values()) } : null;
-      renders.set(route, { root, reads, record: entry });
+      renders.set(route, { root, head, reads, record: entry });
     }
     return renders;
   } finally {
@@ -320,7 +333,7 @@ async function renderRoutes(
   }
 }
 
-/** @typedef {{ root: string, reads: RouteRead[], record: DocumentRecord | null }} RouteRender */
+/** @typedef {{ root: string, head: HeadTag[], reads: RouteRead[], record: DocumentRecord | null }} RouteRender */
 
 /**
  * One route in a fresh browser context, so no route reads another's storage. The
@@ -332,7 +345,7 @@ async function renderRoutes(
  * @param {string} url
  * @param {string} route
  * @param {{ timeout: number, lang: string | null, unreachable: readonly string[], watchClock: boolean }} options
- * @returns {Promise<{ root: string, reads: RouteRead[], clock: boolean }>}
+ * @returns {Promise<{ root: string, head: HeadTag[], reads: RouteRead[], clock: boolean }>}
  */
 async function renderRoute(browser, url, route, { timeout, lang, unreachable, watchClock: watch }) {
   const context = await browser.createBrowserContext();
@@ -375,10 +388,10 @@ async function renderRoute(browser, url, route, { timeout, lang, unreachable, wa
     const capture = await Promise.race([
       page
         .goto(url, { waitUntil: 'load', timeout })
-        .then(() => page.evaluate(captureRoot, NAVIGATION_MEASURE, SETTLED_URL, CLOCK_READ)),
+        .then(() => page.evaluate(captureRoot, NAVIGATION_MEASURE, SETTLED_URL, CLOCK_READ, HEAD_MARK)),
       failed,
     ]);
-    return { root: admitCapture(route, capture), reads, clock: capture.clock };
+    return { ...admitCapture(route, capture), reads, clock: capture.clock };
   } catch (cause) {
     const notes = [
       ...(logged.length === 0 ? [] : [`The console logged: ${logged.join(' | ')}.`]),
@@ -464,19 +477,21 @@ export function watchClock(key) {
 }
 
 /**
- * @typedef {{ failed: boolean, path: string, root: string | null, scripts: number, clock: boolean }} Capture
+ * @typedef {{ failed: boolean, path: string, root: string | null, head: HeadTag[], scripts: number, clock: boolean }} Capture
  */
 
 /**
  * Runs in the page. Waits for the newest navigation's measure, then for the root and
- * everything it rendered, and reads the root back.
+ * everything it rendered, and reads the root back with each head element the router
+ * wrote.
  *
  * @param {string} measure
  * @param {string} settledUrl
  * @param {string} clockRead the key `watchClock` flags under
+ * @param {string} headMark the attribute the router marks a head element with
  * @returns {Promise<Capture>}
  */
-async function captureRoot(measure, settledUrl, clockRead) {
+async function captureRoot(measure, settledUrl, clockRead, headMark) {
   /** @type {{ failed: boolean }} */
   const detail = await new Promise((resolve) => {
     const observer = new PerformanceObserver((list) => {
@@ -498,17 +513,25 @@ async function captureRoot(measure, settledUrl, clockRead) {
     failed: detail.failed,
     path: location.pathname,
     root: root?.outerHTML ?? null,
+    head: [...document.head.querySelectorAll(`[${headMark}]`)].map((element) => ({
+      name: element.localName,
+      attrs: [...element.attributes].map(({ name, value }) => ({ name, value })),
+      text: element.localName === 'title' ? (element.textContent ?? '') : null,
+    })),
     scripts: root?.querySelectorAll('script').length ?? 0,
     clock: /** @type {Record<symbol, unknown>} */ (globalThis)[Symbol.for(clockRead)] === true,
   };
 }
 
 /**
- * The route's render, or a refusal when the page did not draw this route.
+ * The route's render and head, or a refusal when the page did not draw this route.
+ *
+ * A marked head element is admitted only as the router writes one, because the
+ * document carries it to every visitor.
  *
  * @param {string} route
  * @param {Capture} capture
- * @returns {string}
+ * @returns {{ root: string, head: HeadTag[] }}
  */
 function admitCapture(route, capture) {
   if (capture.failed) throw new Error('its navigation failed');
@@ -517,7 +540,14 @@ function admitCapture(route, capture) {
   }
   if (capture.root === null) throw new Error('the page has no <app-root>');
   if (capture.scripts > 0) throw new Error('its render holds a <script>');
-  return capture.root;
+  for (const { name, attrs } of capture.head) {
+    const allowed = HEAD_ATTRIBUTES.get(name);
+    const named = attrs.filter((attr) => attr.name === 'name' || attr.name === 'property').length;
+    if (allowed === undefined || attrs.some((attr) => !allowed.has(attr.name)) || (name === 'meta' && named !== 1)) {
+      throw new Error(`its head marks a <${name}> the router doesn't write`);
+    }
+  }
+  return { root: capture.root, head: capture.head };
 }
 
 /**

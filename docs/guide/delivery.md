@@ -255,6 +255,12 @@ to your request. So send `Vary: Cookie` on reads a cookie session decides, and
 [ADR-0153](../adr/0153-a-prerendered-document-has-its-own-head.md) records the
 rule.
 
+The head also carries the title and `<meta>` tags the router wrote for the
+route ([The document head](routing.md#the-document-head)). Each one takes the
+place of the fallback's tag of the same name and keeps the fallback's value in
+`data-srl-head`, so a later navigation can give it back.
+[ADR-0157](../adr/0157-a-route-writes-the-documents-head.md) records the head.
+
 ### After an edit
 
 A document is as old as its build. `srl prerender` renders routes of a finished

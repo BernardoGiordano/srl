@@ -74,6 +74,40 @@ export interface ResolveContext {
  */
 export type RouteResolver = (context: ResolveContext) => unknown;
 
+/**
+ * One `<meta>` a route writes into the document's head. Open Graph names its tags with
+ * `property`, and everything else, Twitter's cards included, uses `name`.
+ */
+export type HeadMeta =
+  | { readonly name: string; readonly property?: undefined; readonly content: string }
+  | { readonly property: string; readonly name?: undefined; readonly content: string };
+
+/**
+ * What one level writes into the document's head. Angular's route `title` and
+ * `Meta` service. The chain's heads merge root first, and a deeper level wins a
+ * title or a `<meta>` with the same name or property. A tag no level names shows
+ * what the fallback document says.
+ */
+export interface RouteHead {
+  readonly title?: string;
+  readonly meta?: readonly HeadMeta[];
+}
+
+/** What a head function is told about its level. */
+export interface HeadContext {
+  /** The level whose head this is. */
+  readonly route: RouteDef;
+  /** The params this level's path and its ancestors' paths declare. */
+  readonly params: Readonly<Record<string, string>>;
+  /**
+   * What the level's resolvers returned, keyed as in `resolve`. A retained level's
+   * data is what it holds. Empty for a route without `resolve`.
+   */
+  readonly data: Readonly<Record<string, unknown>>;
+  readonly pathname: string;
+  readonly query: URLSearchParams;
+}
+
 /** One entry in the route table. Angular's `Route`. */
 export interface RouteDef {
   /**
@@ -115,6 +149,15 @@ export interface RouteDef {
    * resolves nothing, so data that follows the query stays in a `resource`.
    */
   readonly resolve?: Readonly<Record<string, RouteResolver>>;
+  /**
+   * The document head this level writes, or a function of its resolved data. Every
+   * level of the matched chain runs it after the resolvers, and a head that throws
+   * fails the navigation. The router writes the merged head when the navigation
+   * commits, and a prerendered document carries it. ADR-0157.
+   *
+   * A value read from a signal is read once per navigation.
+   */
+  readonly head?: RouteHead | ((context: HeadContext) => RouteHead);
   /**
    * Child routes, rendered into this route's `<x-route-outlet>`. A parent never
    * matches alone, so give it a child with `path: ''` to render at its own URL.

@@ -64,6 +64,7 @@ boundaries have one production implementation and a test adapter.
 | Which markup an Element's stylesheet reaches | `source/lib/core/elements/style-scope.js` — the one rewrite the browser, the build and the project model share; `stylesheet.js` adopts it during source delivery |
 | How anything is put on screen on demand | `source/lib/core/elements/mount.js` |
 | Route matching, guards, child routes, link interception | `source/lib/core/navigation/router.js` |
+| What a route writes into the document's head | `source/lib/core/navigation/head.js`, and `cli/delivery/document-head.mjs` for a prerendered document |
 | The order of application startup | `source/lib/core/application/runtime.js` |
 | What startup reads about the page | `source/lib/core/foundation/environment.js`, both adapters |
 | What a remote may do | `source/lib/core/remotes/mfe.js` (contract), `source/lib/host/remote-host.js` (adapter) |

@@ -71,6 +71,42 @@ static properties = { rows: { attribute: false } };
   resolves nothing, so data that follows the query stays in a `resource()`.
 - `resolve` on a componentless route or a redirect fails when attaching.
 
+## The document head
+
+A route can name the document's title and `<meta>` tags, as an object or as a
+function of its level's data.
+
+```js
+{
+  path: 'blog/:slug',
+  load: () => import('./post-page.js').then((m) => m.PostPage),
+  resolve: { post: postBySlug },
+  head: ({ data }) => ({
+    title: `${data.post.title} — My site`,
+    meta: [
+      { name: 'description', content: data.post.summary },
+      { property: 'og:title', content: data.post.title },
+    ],
+  }),
+}
+```
+
+- Every level of the matched chain may declare a head. A deeper level wins
+  the title and any `<meta>` with the same `name` or `property`.
+- A head function runs after the resolvers and before anything is published.
+  It receives `route`, `params`, `data`, `pathname` and `query`, and a head
+  that throws fails the navigation.
+- The router writes the head when the navigation commits. A title or `<meta>`
+  that no level names shows what the fallback document says.
+- A navigation after the first one that changes the title also announces it
+  to screen readers, through a hidden live region.
+- A prerendered document carries the head its route wrote, so a crawler
+  reads it without running the page.
+- A head reads a signal's value once per navigation.
+- Build an absolute URL, such as `og:url` or `og:image`, from your public
+  origin. The prerender serves the page from a local origin.
+- `head` on a redirect fails when attaching.
+
 ## Child layout routes
 
 A parent route can supply a path prefix, guard, and layout that remains mounted

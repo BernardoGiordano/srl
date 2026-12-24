@@ -208,6 +208,60 @@ void test("a route's document holds its stylesheet and asks for nothing at high 
   assert.ok(html.endsWith('<body><app-root></app-root></body></html>'));
 });
 
+void test("a route's document carries the title and <meta> tags the router wrote", () => {
+  const fallback = withEntryHints(
+    '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Site</title>' +
+      '<meta name="description" content="The site">' +
+      '<link rel="stylesheet" crossorigin href="/assets/app-33333333.css" integrity="sha384-css">' +
+      '<script type="importmap">{}</script>' +
+      '<script type="module" crossorigin src="/assets/entry-AAAAAAAA.js"></script>' +
+      '</head><body><svg><title>Icon</title></svg><app-root></app-root></body></html>',
+    facts(),
+  );
+  const html = withRouteHead(fallback, routeFacts(), {
+    reads: [],
+    stylesheets: new Map([['/assets/app-33333333.css', 'a{}']]),
+    head: [
+      { name: 'title', attrs: [{ name: 'data-srl-head', value: 'Site' }], text: 'Fish & <Chips> — Site' },
+      {
+        name: 'meta',
+        attrs: [
+          { name: 'name', value: 'description' },
+          { name: 'content', value: 'Chips "with" fish' },
+          { name: 'data-srl-head', value: 'The site' },
+        ],
+        text: null,
+      },
+      {
+        name: 'meta',
+        attrs: [
+          { name: 'property', value: 'og:title' },
+          { name: 'content', value: 'Fish' },
+          { name: 'data-srl-head', value: '' },
+        ],
+        text: null,
+      },
+    ],
+  });
+  const head = html.slice(0, html.indexOf('<body>'));
+
+  assert.ok(
+    head.includes(
+      '<title data-srl-head="Site">Fish &amp; &lt;Chips&gt; — Site</title>' +
+        '<meta name="description" content="Chips &quot;with&quot; fish" data-srl-head="The site">' +
+        '<meta property="og:title" content="Fish" data-srl-head=""><style>a{}</style>',
+    ),
+    'each tag takes its namesake\'s place, and a new one follows them',
+  );
+  assert.equal(head.match(/<title/gu)?.length, 1);
+  assert.equal(head.match(/name="description"/gu)?.length, 1);
+  assert.ok(html.includes('<svg><title>Icon</title></svg>'), "the body's own titles stay");
+  assert.ok(
+    withRouteHead(fallback, routeFacts(), { reads: [], stylesheets: new Map() }).includes('<title>Site</title>'),
+    "a route that wrote nothing keeps the fallback's head",
+  );
+});
+
 void test("the fallback's own hints keep the browser's priority", () => {
   assert.ok(!FALLBACK.includes('fetchpriority'));
 });

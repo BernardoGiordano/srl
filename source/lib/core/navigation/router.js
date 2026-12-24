@@ -7,6 +7,7 @@ import { pageEnvironment } from '@core/foundation/environment.js';
 import { destination } from '@core/foundation/paths.js';
 import { scopedSignal, signal } from '@core/foundation/reactive.js';
 import { scoped } from '@core/foundation/scope.js';
+import { PageHead, routeHead } from '@core/navigation/head.js';
 import { assignProperty } from '@core/template/security.js';
 
 /** @import { MountAttempt } from '@core/elements/mount.js' */
@@ -32,6 +33,8 @@ import { assignProperty } from '@core/template/security.js';
  * A prerendered page arrives with the chain already on screen. The first navigation
  * keeps each carried view its chain names and gives it the level's data before it
  * renders. ADR-0150.
+ *
+ * Each navigation writes the chain's head when it commits. ADR-0157.
  */
 
 /* ── Navigation state, as signals ──────────────────────────────────────── */
@@ -207,6 +210,12 @@ function flattenRoutes(routes, prefix = '', ancestors = []) {
           `nothing, so its data would have nowhere to go.`,
       );
     }
+    if (route.head !== undefined && route.redirect !== undefined) {
+      throw new Error(
+        `Route "${route.path}" has both \`head\` and \`redirect\`. A redirect never ` +
+          `commits, so its head would never be written.`,
+      );
+    }
     if (
       route.resolve !== undefined &&
       route.component === undefined &&
@@ -364,6 +373,8 @@ class AppRouter {
 
   #listeners = new AbortController();
 
+  #head = new PageHead();
+
   /**
    * Aborts the resolvers of the navigation in flight. A newer navigation, a failed
    * sibling resolver and `stop` all abort it.
@@ -425,6 +436,7 @@ class AppRouter {
     this.#fetchController.abort();
     this.#listeners.abort();
     this.#listeners = new AbortController();
+    this.#head.stop();
 
     // Tracked like a navigation, so `settled` covers teardown and a throwing
     // `unmount` hook gets published.
@@ -601,6 +613,9 @@ class AppRouter {
           if (!attempt.live) return;
           publish(url, {});
           this.#committed = url.href;
+          this.#head.commit(routeHead([], { pathname: url.pathname, query: url.searchParams }), {
+            announce: staged.committed !== '',
+          });
           return;
         }
 
@@ -627,6 +642,10 @@ class AppRouter {
         const fetched = await this.#fetch(match, retained, attempt, controller);
         if (fetched === null) return;
 
+        // Before anything is published, so a head that throws fails a navigation
+        // that can still roll back.
+        const head = this.#headOf(match, fetched, retained);
+
         // Publish before creating the component, so its first render sees the right
         // params. `staged` lets a render that never reaches the screen roll this back.
         //
@@ -639,6 +658,7 @@ class AppRouter {
         await this.#render(fetched.slice(retained), retained, attempt, staged);
         if (!attempt.live) return;
 
+        this.#head.commit(head, { announce: staged.committed !== '' });
         if (isPush && url.hash === '') window.scrollTo({ top: 0 });
         return;
       }
@@ -850,6 +870,23 @@ class AppRouter {
     if (failures.length > 0) throw failures[0];
 
     return settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+  }
+
+  /**
+   * The chain's head, from each level's data. A retained level that resolved nothing
+   * this time gives its head the data it holds.
+   *
+   * @param {RouteMatch} match
+   * @param {readonly FetchedLevel[]} fetched
+   * @param {number} retained
+   */
+  #headOf(match, fetched, retained) {
+    const levels = fetched.map(({ route, data }, depth) => ({
+      route,
+      params: levelParams(match.chain, depth, match.params),
+      data: data ?? (depth < retained ? this.#frames[depth]?.data : undefined),
+    }));
+    return routeHead(levels, { pathname: match.pathname, query: match.query });
   }
 
   /**

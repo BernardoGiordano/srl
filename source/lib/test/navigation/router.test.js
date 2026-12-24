@@ -1762,6 +1762,196 @@ describe('router attachment', () => {
     });
   });
 
+  describe('document head', () => {
+    const fallbackTitle = 'Fallback';
+    const fallbackDescription = 'What the fallback says';
+    let savedTitle = '';
+
+    /** What the head shows, as `title | description | og:title`, with `-` for none. */
+    function headNow() {
+      const meta = (/** @type {string} */ selector) =>
+        document.head.querySelector(`meta[${selector}]`)?.getAttribute('content') ?? '-';
+      return `${document.title} | ${meta('name="description"')} | ${meta('property="og:title"')}`;
+    }
+
+    /** The head elements the router has marked, as `tag:value of the mark`. */
+    function marks() {
+      return [...document.head.querySelectorAll('[data-srl-head]')].map(
+        (element) => `${element.localName}:${element.getAttribute('data-srl-head') ?? ''}`,
+      );
+    }
+
+    beforeEach(() => {
+      savedTitle = document.title;
+      document.title = fallbackTitle;
+      const description = document.createElement('meta');
+      description.name = 'description';
+      description.content = fallbackDescription;
+      description.dataset.testHead = '';
+      document.head.append(description);
+    });
+
+    afterEach(() => {
+      for (const element of document.head.querySelectorAll('meta[data-srl-head], meta[data-test-head]')) {
+        element.remove();
+      }
+      document.head.querySelector('title')?.removeAttribute('data-srl-head');
+      document.title = savedTitle;
+    });
+
+    /** @type {RouteDef[]} */
+    const headed = [
+      { path: '/', component: 'test-home-view' },
+      {
+        path: '/orders/:id',
+        component: 'test-record-layout',
+        resolve: { record: ({ params }) => `Order ${params.id ?? '?'}` },
+        head: ({ data }) => ({
+          title: String(data.record),
+          meta: [
+            { name: 'description', content: `All about ${String(data.record)}` },
+            { property: 'og:title', content: String(data.record) },
+          ],
+        }),
+        children: [
+          { path: '', component: 'test-child-a-view' },
+          {
+            path: 'lines/:line',
+            component: 'test-child-b-view',
+            head: ({ params }) => ({ title: `Line ${params.line ?? '?'}` }),
+          },
+        ],
+      },
+    ];
+
+    it("writes the chain's head, a deeper level winning a tag", async () => {
+      await startAt(headed, '/orders/1/lines/3');
+
+      assert.equal(headNow(), 'Line 3 | All about Order 1 | Order 1');
+      assert.sameArray(marks(), [
+        `title:${fallbackTitle}`,
+        `meta:${fallbackDescription}`,
+        'meta:',
+      ]);
+    });
+
+    it("gives a route that names nothing the fallback's head back", async () => {
+      await startAt(headed, '/orders/1');
+      assert.equal(headNow(), 'Order 1 | All about Order 1 | Order 1');
+
+      await navigate('/');
+
+      assert.equal(headNow(), `${fallbackTitle} | ${fallbackDescription} | -`);
+      assert.sameArray(marks(), [], 'the fallback owns its tags again');
+    });
+
+    it('writes the head a retained level holds when only a child changes', async () => {
+      await startAt(headed, '/orders/1/lines/3');
+
+      await navigate('/orders/1');
+      assert.equal(headNow(), 'Order 1 | All about Order 1 | Order 1');
+
+      await navigate('/orders/2/lines/4');
+      assert.equal(headNow(), 'Line 4 | All about Order 2 | Order 2');
+    });
+
+    it('fails a navigation whose head throws, before anything changes', async () => {
+      const outlet = await startAt(
+        [
+          ...headed,
+          {
+            path: '/broken',
+            component: 'test-guarded-view',
+            head: () => {
+              throw new Error('no head today');
+            },
+          },
+        ],
+        '/orders/1',
+      );
+
+      await navigate('/broken');
+
+      assert.includes(present(navigationError.value).message, 'no head today');
+      assert.equal(outlet.firstElementChild?.localName, 'test-record-layout');
+      assert.equal(location.pathname, '/orders/1');
+      assert.equal(headNow(), 'Order 1 | All about Order 1 | Order 1');
+    });
+
+    it('refuses a <meta> that is not named once', async () => {
+      await startAt(
+        [
+          { path: '/', component: 'test-home-view' },
+          {
+            path: '/both',
+            component: 'test-guarded-view',
+            head: {
+              meta: [
+                /** @type {import('@core/navigation/types.js').HeadMeta} */ (
+                  /** @type {unknown} */ ({ name: 'a', property: 'b', content: 'c' })
+                ),
+              ],
+            },
+          },
+        ],
+        '/',
+      );
+
+      await navigate('/both');
+
+      assert.includes(present(navigationError.value).message, 'exactly one of `name` and `property`');
+      assert.equal(headNow(), `${fallbackTitle} | ${fallbackDescription} | -`);
+    });
+
+    it('refuses a head on a redirect', async () => {
+      const host = mount('<div><main></main></div>');
+      history.replaceState(null, '', '/');
+
+      await assert.rejects(
+        () => attachRouter(host, [{ path: '/', redirect: '/x', head: { title: 'never' } }]),
+        'has both `head` and `redirect`',
+      );
+    });
+
+    it('announces a new title after a navigation, and nothing on entry', async () => {
+      await startAt(headed, '/orders/1');
+      const announcer = present(document.querySelector('x-route-announcer'));
+      assert.equal(announcer.getAttribute('aria-live'), 'assertive');
+      assert.equal(announcer.textContent, '', 'the browser reads the loaded title itself');
+
+      await navigate('/orders/1/lines/3');
+      assert.equal(announcer.textContent, 'Line 3');
+
+      await navigate('/');
+      assert.equal(announcer.textContent, fallbackTitle);
+
+      present(app).stop();
+      assert.equal(document.querySelector('x-route-announcer'), null);
+    });
+
+    it('keeps a prerendered head, and gives the fallback its tags back after it', async () => {
+      // What the prerender writes for /orders/1. ADR-0157.
+      const title = present(document.head.querySelector('title'));
+      title.setAttribute('data-srl-head', fallbackTitle);
+      title.textContent = 'Order 1';
+      const description = present(document.head.querySelector('meta[name="description"]'));
+      description.setAttribute('data-srl-head', fallbackDescription);
+      description.setAttribute('content', 'All about Order 1');
+      const og = document.createElement('meta');
+      og.setAttribute('property', 'og:title');
+      og.content = 'Order 1';
+      og.setAttribute('data-srl-head', '');
+      document.head.append(og);
+      const written = document.head.innerHTML;
+
+      await startAt(headed, '/orders/1');
+      assert.equal(document.head.innerHTML, written, 'the entry navigation changes nothing');
+
+      await navigate('/');
+      assert.equal(headNow(), `${fallbackTitle} | ${fallbackDescription} | -`);
+    });
+  });
+
   describe('child layout routes', () => {
     beforeEach(() => {
       built.shell = 0;

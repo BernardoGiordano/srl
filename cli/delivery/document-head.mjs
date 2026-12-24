@@ -9,7 +9,8 @@
  *                   root module.
  *   withRouteHead   A prerendered document answers one route. Its head also names
  *                   what that route read while it rendered, and holds the stylesheet
- *                   itself. ADR-0153.
+ *                   itself. ADR-0153. Its title and `<meta>` tags are the ones the
+ *                   router wrote for the route. ADR-0157.
  *
  * The build computes the whole module graph in `chunks[].imports` and
  * `chunks[].dynamicImports`, validates it, and writes it to `artifact.json`. The
@@ -75,11 +76,18 @@ const RELEASE = '/build.json';
  */
 
 /**
+ * One element the router's head module wrote into the live page, read back as a
+ * `<title>` with its text or a `<meta>`.
+ *
+ * @typedef {{ name: string, attrs: Array<{ name: string, value: string }>, text: string | null }} HeadTag
+ */
+
+/**
  * What a prerendered document's head is written from besides the report. `stylesheets`
  * holds the text of each stylesheet the build emitted, by the URL the fallback links it
- * at.
+ * at. `head` holds the elements the router wrote for the route.
  *
- * @typedef {{ reads: readonly RouteRead[], stylesheets: ReadonlyMap<string, string> }} RouteHead
+ * @typedef {{ reads: readonly RouteRead[], stylesheets: ReadonlyMap<string, string>, head?: readonly HeadTag[] }} RouteHead
  */
 
 /**
@@ -220,7 +228,7 @@ function variesByCookie(vary) {
  */
 export function withEntryHints(html, facts) {
   const hints = entryHints(facts).map((hint) => linkFor(hint));
-  return rewriteHead(html, hints, (node) => node);
+  return rewriteHead(html, hints, (nodes) => nodes);
 }
 
 /**
@@ -234,22 +242,69 @@ export function withEntryHints(html, facts) {
  * The stylesheet and the hints ship together. Hints beside a linked stylesheet delay
  * the first paint, because they share the connection it waits on.
  *
+ * The router's title and `<meta>` tags take the place of the fallback's namesakes, as
+ * they did in the live page. ADR-0157.
+ *
  * @param {string} html The fallback, as `withEntryHints` left it.
  * @param {HeadFacts} facts
  * @param {RouteHead} route
  * @returns {string}
  */
-export function withRouteHead(html, facts, { reads, stylesheets }) {
+export function withRouteHead(html, facts, { reads, stylesheets, head = [] }) {
   const replaced = new Set(entryHints(facts).map(({ rel, href }) => `${rel} ${href}`));
   const hints = routeHints(facts, reads).map((hint) => linkFor(hint, 'low'));
-  return rewriteHead(html, hints, (node) => {
-    if (node.tagName !== 'link') return node;
-    const rel = attribute(node, 'rel') ?? '';
-    const href = attribute(node, 'href') ?? '';
-    const css = rel === 'stylesheet' ? stylesheets.get(href) : undefined;
-    if (css !== undefined) return element('style', [], styleText(css));
-    return replaced.has(`${rel} ${href}`) ? null : node;
+  const written = head.map(({ name, attrs, text }) => element(name, attrs, text ?? undefined));
+  return rewriteHead(html, hints, (nodes) =>
+    withWrittenTags(
+      nodes.flatMap((node) => {
+        if (node.tagName !== 'link') return [node];
+        const rel = attribute(node, 'rel') ?? '';
+        const href = attribute(node, 'href') ?? '';
+        const css = rel === 'stylesheet' ? stylesheets.get(href) : undefined;
+        if (css !== undefined) return [element('style', [], styleText(css))];
+        return replaced.has(`${rel} ${href}`) ? [] : [node];
+      }),
+      written,
+    ),
+  );
+}
+
+/**
+ * `nodes` with each written tag in place of the first one it shares a key with. A tag
+ * the fallback lacks follows its last title or `<meta>`, so the metadata stays together
+ * ahead of the inlined stylesheet.
+ *
+ * @param {HeadNode[]} nodes
+ * @param {readonly HeadNode[]} written
+ * @returns {HeadNode[]}
+ */
+function withWrittenTags(nodes, written) {
+  const byKey = new Map(written.map((node) => [tagKey(node), node]));
+  const placed = nodes.map((node) => {
+    const key = tagKey(node);
+    const tag = key === null ? undefined : byKey.get(key);
+    if (tag === undefined) return node;
+    byKey.delete(key);
+    return tag;
   });
+  const last = placed.findLastIndex((node) => node.tagName === 'title' || node.tagName === 'meta');
+  placed.splice(last + 1, 0, ...byKey.values());
+  return placed;
+}
+
+/**
+ * Which title or `<meta>` a head element is, as the router's head module keys them.
+ *
+ * @param {HeadNode} node
+ * @returns {string | null}
+ */
+function tagKey(node) {
+  if (node.tagName === 'title') return 'title';
+  if (node.tagName !== 'meta') return null;
+  const name = attribute(node, 'name');
+  if (name !== null) return `name:${name}`;
+  const property = attribute(node, 'property');
+  return property === null ? null : `property:${property}`;
 }
 
 /**
@@ -293,15 +348,15 @@ function pinsOf(facts) {
 }
 
 /**
- * A document with `hints` in front of the module script that starts the application, and
- * each other node of its head as `replace` returns it, or dropped for null.
+ * A document with its head's nodes as `rewrite` returns them, and `hints` in front of
+ * the module script that starts the application.
  *
  * @param {string} html
  * @param {readonly HeadNode[]} hints
- * @param {(node: HeadNode) => HeadNode | null} replace
+ * @param {(nodes: HeadNode[]) => HeadNode[]} rewrite
  * @returns {string}
  */
-function rewriteHead(html, hints, replace) {
+function rewriteHead(html, hints, rewrite) {
   const document = /** @type {HeadNode} */ (/** @type {unknown} */ (parse(html)));
   const head = findHead(document);
   if (head?.childNodes === undefined) {
@@ -313,11 +368,7 @@ function rewriteHead(html, hints, replace) {
   if (entry === undefined) {
     throw new Error('document-head: production HTML has no module entry to hint for.');
   }
-  head.childNodes = head.childNodes.flatMap((node) => {
-    if (node === entry) return [...hints, entry];
-    const kept = replace(node);
-    return kept === null ? [] : [kept];
-  });
+  head.childNodes = rewrite(head.childNodes).flatMap((node) => (node === entry ? [...hints, entry] : [node]));
   return serialize(/** @type {never} */ (document));
 }
 

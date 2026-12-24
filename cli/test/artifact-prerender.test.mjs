@@ -291,6 +291,13 @@ void test("the example's /login prerenders through its upstream, and the applica
     assert.ok(hinted.some((href) => /^\/assets\/i18n\/en-[^/]+\.json$/u.test(href)), 'the locale is hinted');
     assert.ok(hinted.some((href) => /login-page[^/]*\.html$/u.test(href)), 'the page template is hinted');
     assert.ok(hinted.includes('/auth/session'), 'the session read is hinted');
+    // The router's title replaced the fallback's, and remembers it. ADR-0157.
+    const fallbackTitle = /<title>([^<]+)<\/title>/u.exec(fallback)?.[1];
+    assert.ok(fallbackTitle !== undefined);
+    assert.equal(
+      /<title[^>]*>[^<]*<\/title>/u.exec(headOf(login))?.[0],
+      `<title data-srl-head="${fallbackTitle}">Sign in — Meridian</title>`,
+    );
     assert.match(login, /<app-root data-projects-content="">/u);
     assert.match(login, /<main [^>]*data-mounts-view="">\s*<login-page data-projects-content="">/u);
     // The page read the document's own language, not the machine's.
@@ -425,9 +432,12 @@ void test("the example's /login prerenders through its upstream, and the applica
           upgraded: document.querySelector('login-page') instanceof (customElements.get('login-page') ?? Object),
           carried: watch.carried !== null && document.querySelector('login-page') === watch.carried,
           emptyFrames: watch.emptyFrames,
+          titles: document.head.querySelectorAll('title').length,
+          // In the visitor's language, which may not be the document's.
+          titled: document.title === `${document.querySelector('login-page h1')?.textContent ?? ''} — Meridian`,
         };
       }),
-      { pages: 1, forms: 1, mains: 1, upgraded: true, carried: true, emptyFrames: 0 },
+      { pages: 1, forms: 1, mains: 1, upgraded: true, carried: true, emptyFrames: 0, titles: 1, titled: true },
       'the router keeps the carried page, and takeover replaces its render instead of adding to it',
     );
     assert.deepEqual(thrown, []);
