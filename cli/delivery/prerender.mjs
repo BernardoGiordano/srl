@@ -10,7 +10,9 @@
  * Its title and `<meta>` tags are the ones the router wrote for the route. ADR-0157.
  *
  * Every route is read before any document is written, so the origin answers every
- * navigation with the fallback.
+ * navigation with the fallback. A route that fails doesn't stop the others.
+ * `renderDocuments` returns each route's outcome, and the build's stage fails when any
+ * route did. ADR-0151.
  *
  * A page's reads reach an API through the forwarding rule `srl serve --proxy` uses,
  * with GET and HEAD only, so a prerender never writes. ADR-0149.
@@ -87,8 +89,17 @@ const HEAD_ATTRIBUTES = new Map([
  */
 
 /**
+ * One route's render. A route that failed has no `html` or `record`, and `error` says
+ * why.
+ *
+ * @typedef {{ route: string, path: string, html: string, record: DocumentRecord | null, error: null }
+ *   | { route: string, path: string, html: null, record: null, error: string }} RouteOutcome
+ */
+
+/**
  * A document stage that prerenders `routes`. The returned documents are the fallback
- * first, then one per route in the order given.
+ * first, then one per route in the order given. A route that fails fails the build,
+ * which names every route that did.
  *
  * @param {readonly string[]} routes
  * @param {PrerenderOptions} [options]
@@ -96,9 +107,15 @@ const HEAD_ATTRIBUTES = new Map([
  */
 export function prerenderStage(routes, options = {}) {
   return async (artifact) => {
+    const outcomes = await renderDocuments(routes, artifact, options);
+    const rendered = outcomes.flatMap((outcome) => (outcome.error === null ? [outcome] : []));
+    if (rendered.length < outcomes.length) {
+      const failures = outcomes.flatMap(({ route, error }) => (error === null ? [] : [`prerender: ${route}: ${error}`]));
+      throw new Error(failures.join('\n'));
+    }
     /** @type {ArtifactDocument[]} */
     const documents = [artifact.fallback];
-    for (const { path, route, html } of await renderDocuments(routes, artifact, options)) {
+    for (const { path, route, html } of rendered) {
       await writeWithin(artifact.root, path, html);
       documents.push({ path, route, fallback: false });
     }
@@ -107,8 +124,9 @@ export function prerenderStage(routes, options = {}) {
 }
 
 /**
- * The document of each route in order, rendered from a servable artifact. It writes
- * nothing, so a route that fails leaves no document of another behind.
+ * Each route's document in order, rendered from a servable artifact, or why the route
+ * failed. A route that fails doesn't stop the others. Nothing is written, so the caller
+ * decides what a failure leaves behind.
  *
  * `artifact.documents` names the documents the artifact already holds, which a build's
  * own stage has none of. Their directories may be rendered into again.
@@ -116,7 +134,7 @@ export function prerenderStage(routes, options = {}) {
  * @param {readonly string[]} routes
  * @param {ServableArtifact & { documents?: readonly ArtifactDocument[] }} artifact
  * @param {PrerenderOptions} [options]
- * @returns {Promise<Array<{ route: string, path: string, html: string, record: DocumentRecord | null }>>}
+ * @returns {Promise<RouteOutcome[]>}
  */
 export async function renderDocuments(routes, artifact, options = {}) {
   const { root, fallback, security, documents = [] } = artifact;
@@ -141,15 +159,18 @@ export async function renderDocuments(routes, artifact, options = {}) {
     recordReads: options.recordReads ?? false,
   });
   const stylesheets = await emittedStylesheets(publicDir, security);
-  return [...renders].map(([route, { root: render, head, reads, record }]) => {
-    const html = withRouteHead(shell, artifact, { reads, stylesheets, head });
+  return [...renders].map(([route, render]) => {
+    const path = documentPath(route);
+    if (render.error !== null) return { route, path, html: null, record: null, error: render.error };
+    const html = withRouteHead(shell, artifact, { reads: render.reads, stylesheets, head: render.head });
     // The body's root is the last one, whatever the inlined stylesheet says.
     const at = html.lastIndexOf(EMPTY_ROOT);
     return {
       route,
-      path: documentPath(route),
-      html: html.slice(0, at) + render + html.slice(at + EMPTY_ROOT.length),
-      record,
+      path,
+      html: html.slice(0, at) + render.root + html.slice(at + EMPTY_ROOT.length),
+      record: render.record,
+      error: null,
     };
   });
 }
@@ -229,7 +250,7 @@ export async function admitRoutes(routes, publicDir, upstreams, documents) {
 
 /**
  * Open each route in Chrome and return its rendered `<app-root>`, with what the page
- * requested to render it.
+ * requested to render it, or why the route failed.
  *
  * `lang` is the fallback's `<html lang>`. Each page reads it as the visitor's only
  * language, so the render agrees with the document it is written into rather than
@@ -317,14 +338,18 @@ async function renderRoutes(
       unreachable.length = 0;
       recorded.clear();
       const url = `${origin.url}${route}`;
-      const { root, head, reads, clock } = await renderRoute(browser, url, route, {
-        timeout,
-        lang,
-        unreachable,
-        watchClock: recordReads,
-      });
-      const entry = recordReads ? { clock, reads: await Promise.all(recorded.values()) } : null;
-      renders.set(route, { root, head, reads, record: entry });
+      try {
+        const { root, head, reads, clock } = await renderRoute(browser, url, route, {
+          timeout,
+          lang,
+          unreachable,
+          watchClock: recordReads,
+        });
+        const entry = recordReads ? { clock, reads: await Promise.all(recorded.values()) } : null;
+        renders.set(route, { root, head, reads, record: entry, error: null });
+      } catch (error) {
+        renders.set(route, { error: error instanceof Error ? error.message : String(error) });
+      }
     }
     return renders;
   } finally {
@@ -333,13 +358,19 @@ async function renderRoutes(
   }
 }
 
-/** @typedef {{ root: string, head: HeadTag[], reads: RouteRead[], record: DocumentRecord | null }} RouteRender */
+/**
+ * @typedef {{ root: string, head: HeadTag[], reads: RouteRead[], record: DocumentRecord | null, error: null }
+ *   | { error: string }} RouteRender
+ */
 
 /**
  * One route in a fresh browser context, so no route reads another's storage. The
  * first uncaught error in the page fails the route, as the timeout does. A failure
  * names any upstream that didn't answer, because a page that saw a 502 reports only
  * a failed navigation.
+ *
+ * The capture waits for the render itself, so the page loads only to
+ * `DOMContentLoaded`. Nothing the capture reads needs the `load` event.
  *
  * @param {import('puppeteer-core').Browser} browser
  * @param {string} url
@@ -387,7 +418,7 @@ async function renderRoute(browser, url, route, { timeout, lang, unreachable, wa
     }
     const capture = await Promise.race([
       page
-        .goto(url, { waitUntil: 'load', timeout })
+        .goto(url, { waitUntil: 'domcontentloaded', timeout })
         .then(() => page.evaluate(captureRoot, NAVIGATION_MEASURE, SETTLED_URL, CLOCK_READ, HEAD_MARK)),
       failed,
     ]);
@@ -397,10 +428,7 @@ async function renderRoute(browser, url, route, { timeout, lang, unreachable, wa
       ...(logged.length === 0 ? [] : [`The console logged: ${logged.join(' | ')}.`]),
       ...(unreachable.length === 0 ? [] : [`No upstream answered: ${unreachable.join(' | ')}.`]),
     ];
-    throw new Error(
-      [`prerender: ${route}: ${cause instanceof Error ? cause.message : String(cause)}.`, ...notes].join(' '),
-      { cause },
-    );
+    throw new Error([`${cause instanceof Error ? cause.message : String(cause)}.`, ...notes].join(' '), { cause });
   } finally {
     clearTimeout(timer);
     await context.close();
@@ -491,11 +519,11 @@ export function watchClock(key) {
  * @param {string} headMark the attribute the router marks a head element with
  * @returns {Promise<Capture>}
  */
-async function captureRoot(measure, settledUrl, clockRead, headMark) {
+export async function captureRoot(measure, settledUrl, clockRead, headMark) {
   /** @type {{ failed: boolean }} */
   const detail = await new Promise((resolve) => {
     const observer = new PerformanceObserver((list) => {
-      const entry = /** @type {PerformanceMeasure | undefined} */ (list.getEntriesByName(measure)[0]);
+      const entry = /** @type {PerformanceMeasure | undefined} */ (list.getEntriesByName(measure).at(-1));
       if (entry === undefined) return;
       observer.disconnect();
       resolve(entry.detail);

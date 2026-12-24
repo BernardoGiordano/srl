@@ -223,7 +223,8 @@ the takeover.
 - The build fails for `/`, which stays the empty fallback, and for a path that
   isn't plain or whose first segment names a file the build emits.
 - It also fails when a route redirects, its navigation fails, the page throws,
-  the render holds a `<script>`, or nothing settles within 30 seconds.
+  the render holds a `<script>`, or nothing settles within 30 seconds. The other
+  routes still render, so one build names every route that failed.
 - A static host serves the document by its directory index. `verify-http`
   checks that each route answers with its document's bytes.
 
@@ -273,9 +274,10 @@ npx srl prerender --artifact dist/web --out /srv/site --route /blog --route /blo
 
 `--out` is the directory a server answers from. It must hold the same build as
 the artifact, or the command refuses, because a document pins its own build's
-files. The artifact is never written. A route that fails changes nothing, and a
-route the build didn't name is added. Run one refresh at a time. To remove a
-document, delete its `index.html`.
+files. The artifact is never written. A route the build didn't name is added.
+A route that fails keeps its document, the routes that rendered are written, and
+the command exits 1. Run one refresh at a time. To remove a document, delete its
+`index.html`.
 [ADR-0151](../adr/0151-a-document-is-rendered-again-after-its-build.md) records
 the command.
 
@@ -291,8 +293,10 @@ npx srl prerender --artifact dist/web --out /srv/site --route /blog --route /cv 
 
 A route renders when the record has no render of it, its document is missing,
 its page read the clock, or one of its reads answers differently. `--json`
-prints each route with `rendered` and the reason. The first refresh after a
-deploy renders every route, because the record names the build it describes.
+prints each route with `rendered`, the reason, and an `error` that is null unless
+its render failed. A route that failed keeps its record entry, so the next
+refresh renders it again. The first refresh after a deploy renders every route,
+because the record names the build it describes.
 [ADR-0155](../adr/0155-a-refresh-renders-only-what-its-reads-changed.md)
 records the rule.
 

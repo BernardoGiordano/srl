@@ -53,8 +53,9 @@ route renders when one of these holds:
 - a recorded read answers differently, or doesn't answer.
 
 Chrome starts only when some route renders. The record is written after the documents.
-A record of another build, of another version or that doesn't parse counts as no
-record. `--json` prints each route with `rendered` and the reason. A record and a
+A route that failed keeps its entry, which still describes its served document
+(ADR-0151). A record of another build, of another version or that doesn't parse counts
+as no record. `--json` prints each route with `rendered`, the reason and any `error`. A record and a
 `route` hook together are refused, because the hook's answers can't be asked again.
 
 `savePreference` stops storing `savedAt`. Nothing read it, and `configureI18n` saves the

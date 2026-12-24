@@ -19,8 +19,9 @@
  * which must hold the same build. A document carries the import map of its own build, so
  * one written beside another build's files would pin modules that aren't there.
  *
- * Every route renders before any document is written, so a route that fails changes
- * nothing.
+ * Every route renders before any document is written. A route that fails keeps its
+ * document and its record entry, the others are written, and the command exits
+ * non-zero.
  */
 
 import { createHash } from 'node:crypto';
@@ -44,10 +45,11 @@ import { readRecord, renderReasons, writeRecord } from './render-record.mjs';
 /** @import { PrerenderOptions } from './prerender.mjs' */
 
 /**
- * One route of a refresh. `reason` says why it rendered, and is null for a route the
- * record left alone.
+ * One route of a refresh. `reason` says why it had to render, and is null for a route
+ * the record left alone. `error` says why its render failed, and is null otherwise. A
+ * route that failed keeps the document and the record entry it had.
  *
- * @typedef {{ route: string, file: string, rendered: boolean, reason: string | null }} RefreshedDocument
+ * @typedef {{ route: string, file: string, rendered: boolean, reason: string | null, error: string | null }} RefreshedDocument
  */
 
 /**
@@ -113,15 +115,20 @@ export async function refreshDocuments({ artifactRoot, servedDir, routes, record
       ),
   });
   const stale = routes.filter((route) => reasons.get(route) !== null);
-  const documents =
+  const outcomes =
     stale.length === 0
       ? []
       : await renderDocuments(stale, { ...report, root, fallback }, { ...options, recordReads: record !== undefined });
   // A deploy can land while Chrome renders.
   await requireSameBuild();
 
+  const documents = outcomes.flatMap((outcome) => (outcome.error === null ? [outcome] : []));
+  const errors = new Map(
+    outcomes.flatMap(({ route, error }) => (error === null ? [] : [/** @type {const} */ ([route, error])])),
+  );
   for (const { route, html } of documents) await replaceWithin(served, fileOf(route), html);
   if (record !== undefined) {
+    // A failed route's old entry still describes its document, which stays served.
     const rendered = documents.flatMap((document) =>
       document.record === null ? [] : [/** @type {const} */ ([document.route, document.record])],
     );
@@ -129,7 +136,8 @@ export async function refreshDocuments({ artifactRoot, servedDir, routes, record
   }
   return routes.map((route) => {
     const reason = reasons.get(route) ?? null;
-    return { route, file: join(served, fileOf(route)), rendered: reason !== null, reason };
+    const error = errors.get(route) ?? null;
+    return { route, file: join(served, fileOf(route)), rendered: reason !== null && error === null, reason, error };
   });
 }
 
@@ -163,11 +171,13 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     if (values.json) {
       console.log(JSON.stringify(refreshed));
     } else {
-      for (const { route, file, rendered, reason } of refreshed) {
-        if (!rendered) console.log(`${route} unchanged`);
+      for (const { route, file, rendered, reason, error } of refreshed) {
+        if (error !== null) console.error(`prerender: ${route}: ${error}`);
+        else if (!rendered) console.log(`${route} unchanged`);
         else console.log(`${route} -> ${file}${values.record === undefined ? '' : ` (${String(reason)})`}`);
       }
     }
+    if (refreshed.some(({ error }) => error !== null)) process.exitCode = 1;
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

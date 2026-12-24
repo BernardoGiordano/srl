@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { buildArtifact, buildRemoteArtifact } from '../delivery/build.mjs';
 import { within, writeWithin } from '../delivery/output-tree.mjs';
-import { launchChrome, prerenderStage, watchClock } from '../delivery/prerender.mjs';
+import { captureRoot, launchChrome, prerenderStage, watchClock } from '../delivery/prerender.mjs';
 import { refreshDocuments } from '../delivery/refresh-documents.mjs';
 import { REPO, apps } from '../layout.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
@@ -135,6 +135,33 @@ void test('a document stage the seal cannot admit fails the build', async () => 
       /\/api\/site is forwarded to http:\/\/127\.0\.0\.1:9, so it has no document/u,
     );
   });
+});
+
+void test('a build renders every route and names each one that failed', async () => {
+  await withPlainFixture(async (build, outDir) => {
+    // The fixture has no router, so no navigation ever settles.
+    await assert.rejects(
+      build(prerenderStage(['/a', '/b'], { timeout: 500 })),
+      /prerender: \/a: no navigation settled within 500 ms\.[^\n]*\nprerender: \/b: no navigation settled within 500 ms\./u,
+    );
+    await assert.rejects(readdir(join(outDir, 'public', 'a')), { code: 'ENOENT' });
+  });
+});
+
+void test('the capture reads the newest navigation measure', async () => {
+  const browser = await launchChrome('http://127.0.0.1:1');
+  try {
+    const page = await browser.newPage();
+    await page.goto('data:text/html,<p>no root</p>');
+    await page.evaluate(() => {
+      performance.measure('srl:navigation', { start: 0, detail: { failed: true } });
+      performance.measure('srl:navigation', { start: 0, detail: { failed: false } });
+    });
+    const capture = await page.evaluate(captureRoot, 'srl:navigation', '/unused', 'test.clock', 'data-srl-head');
+    assert.equal(capture.failed, false);
+  } finally {
+    await browser.close();
+  }
 });
 
 void test('a refresh writes only beside the files of its own build', async () => {
@@ -323,6 +350,7 @@ void test("the example's /login prerenders through its upstream, and the applica
         file: join(served, 'login', 'index.html'),
         rendered: true,
         reason: 'the record has no render of it',
+        error: null,
       },
     ]);
     /** @param {string} html lit names its markers at random in each page */
@@ -367,6 +395,35 @@ void test("the example's /login prerenders through its upstream, and the applica
     assert.deepEqual(outcome(await refreshLogin()), [{ rendered: true, reason: '/auth/session changed' }]);
     assert.match(await readFile(servedLogin, 'utf8'), /<login-page data-projects-content="">/u);
     auth.answer.body = '{}';
+
+    // A route that fails keeps its document and its record entry, and the routes that
+    // rendered are written. /sales sends a signed-out visitor to /login. ADR-0151.
+    const servedSales = join(served, 'sales', 'index.html');
+    await mkdir(join(served, 'sales'));
+    await writeFile(servedSales, 'kept');
+    const stale = { clock: false, reads: [{ href: '/auth/session', headers: {}, digest: 'stale' }] };
+    const saved = /** @type {{ documents: Record<string, unknown> }} */ (JSON.parse(await readFile(record, 'utf8')));
+    saved.documents['/sales'] = stale;
+    await writeFile(record, JSON.stringify(saved));
+    await writeFile(servedLogin, 'an old document');
+    const mixed = await refreshDocuments({
+      artifactRoot: String(shell.root),
+      servedDir: served,
+      routes: ['/login', '/sales'],
+      upstreams: [auth.upstream],
+      record,
+    });
+    assert.deepEqual(
+      mixed.map(({ route, rendered, reason, error }) => ({ route, rendered, reason, error: error !== null })),
+      [
+        { route: '/login', rendered: true, reason: '/auth/session changed', error: false },
+        { route: '/sales', rendered: false, reason: '/auth/session changed', error: true },
+      ],
+    );
+    assert.match(String(mixed[1]?.error), /^it redirected to \/login, so it has no document of its own\./u);
+    assert.match(await readFile(servedLogin, 'utf8'), /<login-page data-projects-content="">/u);
+    assert.equal(await readFile(servedSales, 'utf8'), 'kept');
+    assert.deepEqual(JSON.parse(await readFile(record, 'utf8')).documents['/sales'], stale);
 
     /** @type {string[]} */
     const requested = [];

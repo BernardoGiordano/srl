@@ -53,16 +53,17 @@ The shell build seals the fallback, then runs one document stage, then checks.
   resolves only the origin's host.
 - The router records a `srl:navigation` User Timing measure when the newest navigation
   settles. Its detail is `{ url, failed }`, and a superseded navigation records none.
-- The prerender waits for that measure, then runs `settled()` on `<app-root>`. The
-  origin serves the library's own `settled.js`, so the build and the tests share one
-  definition of a finished render (ADR-0079).
+- The prerender loads each page to `DOMContentLoaded`, waits for that measure, then
+  runs `settled()` on `<app-root>`. The origin serves the library's own `settled.js`, so
+  the build and the tests share one definition of a finished render (ADR-0079).
 - Each page reads the fallback's `<html lang>` as the visitor's only language.
 - Every route is read before any document is written, so the fallback answers each
   navigation. A route's document is the fallback with the live `<app-root>` in place of
   the empty one and a head of its own (ADR-0153).
 - A route fails the build when it is `/`, isn't a plain path, or starts with a name the
   build emits. It also fails when it redirects, fails its navigation, throws, renders a
-  `<script>`, or doesn't settle within 30 seconds.
+  `<script>`, or doesn't settle within 30 seconds. The other routes still render, and
+  the build names every route that failed (ADR-0151).
 - `options.upstreams` forwards a page's reads, and `srl build --proxy` sets it
   (ADR-0149). `options.route` is an origin `route` hook for any other request beyond
   the artifact.

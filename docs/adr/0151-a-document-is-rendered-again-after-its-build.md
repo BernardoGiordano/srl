@@ -13,7 +13,7 @@ deploy. A visitor sees current data once the router takes the document over.
 The build's stage already renders one route from a servable artifact. What was missing
 is a way to run it on a build that has shipped.
 
-Four alternatives lost.
+Five alternatives lost.
 
 - **A whole build per edit.** It bundles every chunk again to change one document, and
   needs the application's source and its toolchain where the edit happens.
@@ -25,6 +25,9 @@ Four alternatives lost.
 - **Take the artifact's own document as the starting page.** The origin answers a
   directory with its `index.html`, so the page would start on the old render and keep
   whatever takeover leaves on the host.
+- **Write nothing when one route fails.** One broken page held back every other edit.
+  santella.dev retried each route alone, which started Chrome once per route on a 1 GB
+  server.
 
 ## Decision
 
@@ -32,9 +35,11 @@ Four alternatives lost.
 routes of a finished build and writes their documents into the directory a server
 answers from.
 
-- `renderDocuments` in `prerender.mjs` returns each route's document and writes nothing.
-  The build's stage and the command both call it, so a refreshed document is the one the
-  build would have written.
+- `renderDocuments` in `prerender.mjs` returns each route's outcome, its document or why
+  it failed, and writes nothing. A route that fails doesn't stop the others. The build's
+  stage and the command both call it, so a refreshed document is the one the build would
+  have written.
+- The build's stage fails when any route failed, and names each one.
 - The artifact is only read. The command refuses its own `public/` as `--out`.
 - The served directory must hold the same build. Its fallback is compared with the
   artifact's bytes before Chrome starts and again before the first write, because a
@@ -42,8 +47,10 @@ answers from.
 - The artifact's fallback must match the hash its report records. Every other file is
   pinned by the import map, which Chrome enforces.
 - The origin answers each route that already has a document with the fallback.
-- Every route renders before any document is written, so a route that fails changes
-  nothing.
+- Every route renders before any document is written. The command then writes the
+  routes that rendered. A route that failed keeps its served document and its record
+  entry (ADR-0155), and the command exits non-zero. `--json` gives each route's `error`,
+  or null.
 - Each document is renamed into place, so a reader gets the old one or the new one.
 - The refusals of ADR-0148 hold. The directory of an existing document may be rendered
   into again, and a route the build never named may be added.
@@ -57,6 +64,11 @@ answers from.
   the ones whose reads changed
   ([ADR-0155](0155-a-refresh-renders-only-what-its-reads-changed.md)).
 - Removing a document is the caller's, as deleting `<route>/index.html`.
+- Whatever made a failed route render still holds at the next refresh, because its
+  document and its record entry are the old ones. So it renders again, and a caller
+  needs no retry of its own.
+- A build with a broken route renders the rest before it fails. A route that never
+  settles costs its 30 seconds even when an earlier route already failed.
 - The service worker names the documents its build shipped. A route added later is
   answered offline by the fallback.
 - A deploy that lands between the second check and the last rename leaves a document of

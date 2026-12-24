@@ -159,11 +159,12 @@ Delivery
                             render routes of a finished build again, so a
                             document follows an edit without a deploy. --out is
                             the directory a server answers from, and it must
-                            hold the same build. The artifact isn't changed,
-                            and a route that fails changes nothing. --record
+                            hold the same build. The artifact isn't changed.
+                            A route that fails keeps its document, the others
+                            are written, and the command exits 1. --record
                             keeps what each page read, and a route whose reads
                             answer as before is left alone. --json prints each
-                            route, its file, and why it rendered
+                            route, its file, why it rendered, and any error
   templates [--app <name>]  the per-application template bundle for a
                             deployment with no build step
   importmap [--write]       print the import-map fragment an application pastes
