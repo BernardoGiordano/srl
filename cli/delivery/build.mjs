@@ -45,7 +45,7 @@ import {
   writeReport,
 } from './artifact-report.mjs';
 import { styleText, withEntryHints } from './document-head.mjs';
-import { prerenderStage } from './prerender.mjs';
+import { parseConcurrency, prerenderStage } from './prerender.mjs';
 import {
   admitOutput,
   copyWithin,
@@ -3197,6 +3197,9 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
       throw new Error("--proxy forwards a prerender's reads, so it needs --prerender.");
     }
     const upstreams = /** @type {string[]} */ (proxies).map(parseUpstream);
+    const concurrencyIndex = process.argv.indexOf('--concurrency');
+    const concurrency =
+      concurrencyIndex === -1 ? undefined : parseConcurrency(process.argv[concurrencyIndex + 1] ?? '');
     const remoteReports = [];
     for (const [index, argument] of process.argv.entries()) {
       if (argument !== '--remote-report') continue;
@@ -3243,7 +3246,10 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
             documents:
               prerender.length === 0
                 ? fallbackStage
-                : prerenderStage(/** @type {string[]} */ (prerender), { upstreams }),
+                : prerenderStage(/** @type {string[]} */ (prerender), {
+                    upstreams,
+                    ...(concurrency === undefined ? {} : { concurrency }),
+                  }),
           })
         : await buildRemoteArtifact({
             app,

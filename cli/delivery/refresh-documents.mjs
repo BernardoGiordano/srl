@@ -19,6 +19,9 @@
  * which must hold the same build. A document carries the import map of its own build, so
  * one written beside another build's files would pin modules that aren't there.
  *
+ * Routes render one at a time unless `concurrency` says otherwise, because a refresh
+ * usually runs beside its API on a small server. ADR-0160.
+ *
  * Every route renders before any document is written. A route that fails keeps its
  * document and its record entry, the others are written, and the command exits
  * non-zero.
@@ -39,7 +42,7 @@ import {
   readReport,
 } from './artifact-report.mjs';
 import { replaceWithin, within } from './output-tree.mjs';
-import { admitRoutes, documentLanguage, renderDocuments } from './prerender.mjs';
+import { admitRoutes, documentLanguage, parseConcurrency, renderDocuments } from './prerender.mjs';
 import { readRecord, renderReasons, writeRecord } from './render-record.mjs';
 
 /** @import { PrerenderOptions } from './prerender.mjs' */
@@ -143,7 +146,7 @@ export async function refreshDocuments({ artifactRoot, servedDir, routes, record
 
 const USAGE =
   'usage: srl prerender --artifact <dir> --out <served directory> --route <route>... ' +
-  '[--proxy <prefix>=<origin>]... [--record <file>] [--json]';
+  '[--proxy <prefix>=<origin>]... [--record <file>] [--concurrency <n>] [--json]';
 
 /* Guarded CLI adapter. */
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
@@ -155,18 +158,21 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
         route: { type: 'string', multiple: true, default: [] },
         proxy: { type: 'string', multiple: true, default: [] },
         record: { type: 'string' },
+        concurrency: { type: 'string' },
         json: { type: 'boolean', default: false },
       },
     });
     if (values.artifact === undefined || values.out === undefined || values.route.length === 0) {
       throw new Error(USAGE);
     }
+    const concurrency = parseConcurrency(values.concurrency);
     const refreshed = await refreshDocuments({
       artifactRoot: values.artifact,
       servedDir: values.out,
       routes: values.route,
       upstreams: values.proxy.map(parseUpstream),
       ...(values.record === undefined ? {} : { record: resolve(values.record) }),
+      ...(concurrency === undefined ? {} : { concurrency }),
     });
     if (values.json) {
       console.log(JSON.stringify(refreshed));

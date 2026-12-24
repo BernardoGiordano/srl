@@ -273,6 +273,12 @@ npx srl build --prerender /projects --proxy /api/=http://127.0.0.1:8001
 [ADR-0149](../adr/0149-one-forwarding-rule-for-the-dev-server-and-the-prerender.md)
 records the shared rule.
 
+A build renders four routes at once, or fewer on a machine with fewer cores, and
+`srl prerender` renders one. `--concurrency <n>` changes either. More routes at once
+help when the API is far away, and each one takes about 350 MB.
+[ADR-0160](../adr/0160-routes-render-at-once-in-tabs-they-reuse.md) has the
+measurements.
+
 ### The document's head
 
 The head holds the compiled stylesheet in a `<style>`, so the render paints from

@@ -130,6 +130,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0157](0157-a-route-writes-the-documents-head.md) | A route writes the document's head | accepted | `source/lib/core/navigation/head.js`, `source/lib/core/navigation/router.js`, `source/lib/core/navigation/types.d.ts`, `cli/delivery/prerender.mjs`, `cli/delivery/document-head.mjs` |
 | [ADR-0158](0158-the-fallback-has-its-own-file.md) | The fallback has its own file | accepted | `cli/delivery/artifact-report.mjs`, `cli/delivery/build.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/verify-http.mjs` |
 | [ADR-0159](0159-a-refreshed-document-is-verified-by-what-it-runs.md) | A refreshed document is verified by what it runs | accepted | `cli/delivery/verify-http.mjs`, `cli/bin/srl.mjs` |
+| [ADR-0160](0160-routes-render-at-once-in-tabs-they-reuse.md) | Routes render at once, in tabs they reuse | accepted | `cli/delivery/prerender.mjs`, `cli/delivery/refresh-documents.mjs`, `cli/delivery/build.mjs` |
 
 <!-- /generated:adr-index -->
 

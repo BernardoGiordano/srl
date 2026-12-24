@@ -3,7 +3,7 @@
  * renders the same documents again after the build. ADR-0151.
  *
  * The stage serves the sealed fallback through the application origin and opens each
- * declared route in headless Chrome. It waits for the router's navigation measure,
+ * declared route in headless Chrome, several at once. ADR-0160. It waits for the router's navigation measure,
  * then for the rendered tree to settle, and reads the live `<app-root>`. Each route's
  * document is the fallback with that element in place of the empty one. Its import map
  * is the fallback's, and its head names what the page requested on the way. ADR-0153.
@@ -26,6 +26,7 @@
 
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { format } from 'node:util';
 
@@ -41,7 +42,7 @@ import { WORKER } from './service-worker.mjs';
 /** @import { ArtifactDocument, ArtifactSecurity } from './artifact-report.mjs' */
 /** @import { DocumentStage, ServableArtifact } from './build.mjs' */
 /** @import { HeadTag, RouteRead } from './document-head.mjs' */
-/** @import { DocumentRecord, RecordedRead } from './render-record.mjs' */
+/** @import { Ask, DocumentRecord, RecordedRead } from './render-record.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 
 /**
@@ -59,6 +60,21 @@ const SETTLED_FILE = join(LIB, 'core', 'elements', 'settled.js');
 
 /** How long one route may take to settle before the build fails. */
 const ROUTE_TIMEOUT_MS = 30_000;
+
+/**
+ * How many routes render in one tab before a new one replaces it. A tab's process grows
+ * with each route it loads.
+ */
+const ROUTES_PER_TAB = 10;
+
+/**
+ * How many routes a build renders at once by default, on a machine with as many cores.
+ * A build often reads an API over a network, and the wait for its answers overlaps.
+ */
+const BUILD_CONCURRENCY = 4;
+
+/** Where every prerender origin listens, and the one host Chrome resolves. */
+const HOST = '127.0.0.1';
 
 /** The fallback's empty root, which each route's render replaces. */
 const EMPTY_ROOT = '<app-root></app-root>';
@@ -85,7 +101,8 @@ const HEAD_ATTRIBUTES = new Map([
  * is an origin `route` hook for any other request beyond the artifact, consulted
  * before the upstreams and the artifact's files. `recordReads` gives each document
  * its render record, which asks each read once more and watches the page's clock.
- * @typedef {{ timeout?: number, upstreams?: ReadonlyArray<Upstream>, route?: PrerenderRoute, recordReads?: boolean }} PrerenderOptions
+ * `concurrency` is how many routes render at once, one unless given.
+ * @typedef {{ timeout?: number, upstreams?: ReadonlyArray<Upstream>, route?: PrerenderRoute, recordReads?: boolean, concurrency?: number }} PrerenderOptions
  */
 
 /**
@@ -99,7 +116,8 @@ const HEAD_ATTRIBUTES = new Map([
 /**
  * A document stage that prerenders `routes`. The returned documents are the fallback
  * first, then one per route in the order given. A route that fails fails the build,
- * which names every route that did.
+ * which names every route that did. Several routes render at once unless `options` says
+ * otherwise. ADR-0160.
  *
  * @param {readonly string[]} routes
  * @param {PrerenderOptions} [options]
@@ -107,7 +125,10 @@ const HEAD_ATTRIBUTES = new Map([
  */
 export function prerenderStage(routes, options = {}) {
   return async (artifact) => {
-    const outcomes = await renderDocuments(routes, artifact, options);
+    const outcomes = await renderDocuments(routes, artifact, {
+      ...options,
+      concurrency: options.concurrency ?? Math.min(BUILD_CONCURRENCY, availableParallelism()),
+    });
     const rendered = outcomes.flatMap((outcome) => (outcome.error === null ? [outcome] : []));
     if (rendered.length < outcomes.length) {
       const failures = outcomes.flatMap(({ route, error }) => (error === null ? [] : [`prerender: ${route}: ${error}`]));
@@ -157,9 +178,11 @@ export async function renderDocuments(routes, artifact, options = {}) {
     upstreams,
     lang: documentLanguage(shell),
     recordReads: options.recordReads ?? false,
+    concurrency: options.concurrency ?? 1,
   });
   const stylesheets = await emittedStylesheets(publicDir, security);
-  return [...renders].map(([route, render]) => {
+  return renders.map((render, index) => {
+    const route = /** @type {string} */ (routes[index]);
     const path = documentPath(route);
     if (render.error !== null) return { route, path, html: null, record: null, error: render.error };
     const html = withRouteHead(shell, artifact, { reads: render.reads, stylesheets, head: render.head });
@@ -245,44 +268,152 @@ export async function admitRoutes(routes, publicDir, upstreams, documents) {
 }
 
 /**
+ * What every route's render shares. `documents` are the routes the artifact already
+ * holds a document for, and `lang` is the fallback's `<html lang>`.
+ *
+ * @typedef {{
+ *   publicDir: string,
+ *   shell: string,
+ *   documents: ReadonlySet<string>,
+ *   fallbackFile: string,
+ *   csp: string,
+ *   timeout: number,
+ *   respond: PrerenderRoute,
+ *   upstreams: ReadonlyArray<Upstream>,
+ *   lang: string | null,
+ *   recordReads: boolean,
+ * }} RenderSite
+ */
+
+/**
+ * @typedef {{ root: string, head: HeadTag[], reads: RouteRead[], record: DocumentRecord | null, error: null }
+ *   | { error: string }} RouteRender
+ */
+
+/**
  * Open each route in Chrome and return its rendered `<app-root>`, with what the page
  * requested to render it, or why the route failed.
  *
- * `lang` is the fallback's `<html lang>`. Each page reads it as the visitor's only
- * language, so the render agrees with the document it is written into rather than
- * with the machine that built it.
- *
- * The routes render one at a time, so `unreachable` holds only the current route's
- * failed forwards.
- *
- * `documents` are the routes the artifact already holds a document for. The origin
- * answers those with `shell`, the fallback's bytes, because a directory on disk would
- * otherwise answer with its own document and the page would start on an old render.
- *
- * With `recordReads`, the origin asks each read the page sends through an upstream
- * before it forwards the page's own request, so the record's answer is never newer
- * than the page's.
+ * `concurrency` workers take routes from one list, and each renders in a tab it keeps,
+ * because opening a tab costs more than rendering most routes. A tab whose route failed
+ * is replaced. ADR-0160.
  *
  * @param {readonly string[]} routes
- * @param {{ publicDir: string, shell: string, documents: ReadonlySet<string>, fallbackFile: string, csp: string, timeout: number, respond: PrerenderRoute, upstreams: ReadonlyArray<Upstream>, lang: string | null, recordReads: boolean }} options
- * @returns {Promise<Map<string, RouteRender>>}
+ * @param {RenderSite & { concurrency: number }} site
+ * @returns {Promise<RouteRender[]>} one per route, in the order given
  */
-async function renderRoutes(
-  routes,
-  { publicDir, shell, documents, fallbackFile, csp, timeout, respond, upstreams, lang, recordReads },
-) {
+async function renderRoutes(routes, { concurrency, ...site }) {
   const settledModule = await readFile(SETTLED_FILE);
+  // Shared, so a read many pages make is asked once for all their records.
+  const ask = site.recordReads ? asker(site.upstreams, site.lang) : null;
+  const browser = await launchChrome(`http://${HOST}`);
+  /** @type {RouteRender[]} */
+  const renders = [];
+  const waiting = routes.entries();
+  const work = async () => {
+    /** @type {Tab | null} */
+    let tab = null;
+    let rendered = 0;
+    for (const [index, route] of waiting) {
+      const origin = await routeOrigin(site, settledModule, ask);
+      try {
+        tab ??= await openTab(browser, site);
+        renders[index] = await renderRoute(tab.page, origin, route, site);
+        await tab.leave(origin);
+        rendered += 1;
+        if (rendered % ROUTES_PER_TAB === 0) {
+          await tab.close();
+          tab = null;
+        }
+      } catch (error) {
+        renders[index] ??= { error: error instanceof Error ? error.message : String(error) };
+        await tab?.close();
+        tab = null;
+      } finally {
+        await origin.close();
+      }
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(concurrency, routes.length) }, work));
+    return renders;
+  } finally {
+    await browser.close();
+  }
+}
+
+/** @typedef {Awaited<ReturnType<typeof openTab>>} Tab */
+/** @typedef {Awaited<ReturnType<typeof routeOrigin>>} RouteOrigin */
+
+/**
+ * A page in a browser context of its own, ready to load one route after another.
+ *
+ * The page reads `lang` as the visitor's only language, so the render agrees with the
+ * document it is written into rather than with the machine that built it.
+ *
+ * `leave` empties the page between two routes. It ends the last document, so nothing it
+ * still does reaches the next route, then deletes what the document stored. Each route
+ * has an origin of its own, but a cookie belongs to a host whatever its port, and a port
+ * can come back.
+ *
+ * @param {import('puppeteer-core').Browser} browser
+ * @param {RenderSite} site
+ */
+async function openTab(browser, { lang, recordReads }) {
+  const context = await browser.createBrowserContext();
+  const page = await context.newPage();
+  const session = await page.createCDPSession();
+  if (recordReads) await page.evaluateOnNewDocument(watchClock, CLOCK_READ);
+  if (lang !== null) {
+    await session.send('Network.setUserAgentOverride', {
+      userAgent: await browser.userAgent(),
+      acceptLanguage: lang,
+    });
+    await session.send('Emulation.setLocaleOverride', { locale: lang });
+  }
+  return {
+    page,
+    /** @param {RouteOrigin} origin */
+    leave: async (origin) => {
+      await page.goto('about:blank');
+      await origin.close();
+      await session.send('Storage.clearDataForOrigin', { origin: origin.url, storageTypes: 'all' });
+    },
+    close: () => context.close(),
+  };
+}
+
+/**
+ * The origin one route's page loads from. Each render has its own, so every request it
+ * answers belongs to that route. `unreachable` holds the route's failed forwards, and
+ * `recorded` its reads, by request.
+ *
+ * It answers a route that already has a document with `shell`, the fallback's bytes. A
+ * directory on disk would otherwise answer with its own document, and the page would
+ * start on an old render.
+ *
+ * With `ask`, it asks each read the page sends through an upstream before it forwards
+ * the page's own request, so the record's answer is never newer than the page's.
+ *
+ * @param {RenderSite} site
+ * @param {Buffer} settledModule
+ * @param {Ask | null} ask
+ */
+async function routeOrigin({ publicDir, shell, documents, fallbackFile, csp, respond, upstreams }, settledModule, ask) {
   /** @type {string[]} */
   const unreachable = [];
-  const ask = asker(upstreams, lang);
-  /** @type {Map<string, Promise<RecordedRead>>} the current route's reads, by request */
+  /** @type {Map<string, Promise<RecordedRead>>} */
   const recorded = new Map();
   /**
    * @param {import('node:http').IncomingMessage} request
    * @param {URL} url
    */
   const record = async (request, url) => {
-    if (upstreamFor(url.pathname, upstreams) === null || !isPageRead(request.method ?? '', request.headers)) {
+    if (
+      ask === null ||
+      upstreamFor(url.pathname, upstreams) === null ||
+      !isPageRead(request.method ?? '', request.headers)
+    ) {
       return;
     }
     const href = `${url.pathname}${url.search}`;
@@ -299,83 +430,52 @@ async function renderRoutes(
     readOnly: true,
     log: (line, ...values) => unreachable.push(format(line, ...values).trim().replace(/\s+/gu, ' ')),
   });
-  const origin = await serveOrigin({
-    mounts: [['/', publicDir]],
-    fallback: fallbackFile,
-    headers: (_pathname, file) => ({
-      'Cache-Control': 'no-store',
-      ...(file === fallbackFile ? { 'Content-Security-Policy': csp } : {}),
-    }),
-    route: async (request, response, url) => {
-      if (url.pathname === SETTLED_URL) {
-        send(response, { type: 'text/javascript; charset=utf-8', body: settledModule });
-        return true;
-      }
-      if (documents.has(url.pathname)) {
-        send(response, {
-          type: 'text/html; charset=utf-8',
-          body: Buffer.from(shell),
-          headers: { 'Content-Security-Policy': csp },
-        });
-        return true;
-      }
-      if (await respond(request, response, url)) return true;
-      if (recordReads) await record(request, url);
-      return forwards.route(request, response, url);
+  const origin = await serveOrigin(
+    {
+      mounts: [['/', publicDir]],
+      fallback: fallbackFile,
+      headers: (_pathname, file) => ({
+        'Cache-Control': 'no-store',
+        ...(file === fallbackFile ? { 'Content-Security-Policy': csp } : {}),
+      }),
+      route: async (request, response, url) => {
+        if (url.pathname === SETTLED_URL) {
+          send(response, { type: 'text/javascript; charset=utf-8', body: settledModule });
+          return true;
+        }
+        if (documents.has(url.pathname)) {
+          send(response, {
+            type: 'text/html; charset=utf-8',
+            body: Buffer.from(shell),
+            headers: { 'Content-Security-Policy': csp },
+          });
+          return true;
+        }
+        if (await respond(request, response, url)) return true;
+        await record(request, url);
+        return forwards.route(request, response, url);
+      },
     },
-  });
-  /** @type {import('puppeteer-core').Browser | undefined} */
-  let browser;
-  try {
-    browser = await launchChrome(origin.url);
-    /** @type {Map<string, RouteRender>} */
-    const renders = new Map();
-    for (const route of routes) {
-      unreachable.length = 0;
-      recorded.clear();
-      const url = `${origin.url}${route}`;
-      try {
-        const { root, head, reads, clock } = await renderRoute(browser, url, route, {
-          timeout,
-          lang,
-          unreachable,
-          watchClock: recordReads,
-        });
-        const entry = recordReads ? { clock, reads: await Promise.all(recorded.values()) } : null;
-        renders.set(route, { root, head, reads, record: entry, error: null });
-      } catch (error) {
-        renders.set(route, { error: error instanceof Error ? error.message : String(error) });
-      }
-    }
-    return renders;
-  } finally {
-    await browser?.close();
-    await origin.close();
-  }
+    { host: HOST },
+  );
+  return { url: origin.url, unreachable, recorded, close: origin.close };
 }
 
 /**
- * @typedef {{ root: string, head: HeadTag[], reads: RouteRead[], record: DocumentRecord | null, error: null }
- *   | { error: string }} RouteRender
- */
-
-/**
- * One route in a fresh browser context, so no route reads another's storage. The
- * first uncaught error in the page fails the route, as the timeout does. A failure
- * names any upstream that didn't answer, because a page that saw a 502 reports only
- * a failed navigation.
+ * One route's render. The first uncaught error in the page fails the route, as the
+ * timeout does. A failure names any upstream that didn't answer, because a page that saw
+ * a 502 reports only a failed navigation.
  *
  * The capture waits for the render itself, so the page loads only to
  * `DOMContentLoaded`. Nothing the capture reads needs the `load` event.
  *
- * @param {import('puppeteer-core').Browser} browser
- * @param {string} url
+ * @param {import('puppeteer-core').Page} page
+ * @param {RouteOrigin} origin
  * @param {string} route
- * @param {{ timeout: number, lang: string | null, unreachable: readonly string[], watchClock: boolean }} options
- * @returns {Promise<{ root: string, head: HeadTag[], reads: RouteRead[], clock: boolean }>}
+ * @param {RenderSite} site
+ * @returns {Promise<RouteRender>}
  */
-async function renderRoute(browser, url, route, { timeout, lang, unreachable, watchClock: watch }) {
-  const context = await browser.createBrowserContext();
+async function renderRoute(page, origin, route, { timeout, recordReads }) {
   /** @type {string[]} */
   const logged = [];
   /** @type {RouteRead[]} */
@@ -391,43 +491,42 @@ async function renderRoute(browser, url, route, { timeout, lang, unreachable, wa
   const timer = setTimeout(() => {
     fail(new Error(`no navigation settled within ${String(timeout)} ms`));
   }, timeout);
+
+  /** @param {unknown} error */
+  const onError = (error) => {
+    fail(new Error(`the page threw ${error instanceof Error ? error.message : String(error)}`));
+  };
+  /** @param {import('puppeteer-core').ConsoleMessage} message */
+  const onConsole = (message) => {
+    if (message.type() === 'error') logged.push(message.text());
+  };
+  /** @param {import('puppeteer-core').HTTPResponse} response */
+  const onResponse = (response) => {
+    const read = readOf(response, origin.url);
+    if (read !== null) reads.push(read);
+  };
+  page.on('pageerror', onError).on('console', onConsole).on('response', onResponse);
   try {
-    const page = await context.newPage();
-    page.on('pageerror', (error) => {
-      fail(new Error(`the page threw ${error instanceof Error ? error.message : String(error)}`));
-    });
-    page.on('console', (message) => {
-      if (message.type() === 'error') logged.push(message.text());
-    });
-    page.on('response', (response) => {
-      const read = readOf(response, new URL(url).origin);
-      if (read !== null) reads.push(read);
-    });
-    if (watch) await page.evaluateOnNewDocument(watchClock, CLOCK_READ);
-    if (lang !== null) {
-      const session = await page.createCDPSession();
-      await session.send('Network.setUserAgentOverride', {
-        userAgent: await browser.userAgent(),
-        acceptLanguage: lang,
-      });
-      await session.send('Emulation.setLocaleOverride', { locale: lang });
-    }
     const capture = await Promise.race([
       page
-        .goto(url, { waitUntil: 'domcontentloaded', timeout })
+        .goto(`${origin.url}${route}`, { waitUntil: 'domcontentloaded', timeout })
         .then(() => page.evaluate(captureRoot, NAVIGATION_MEASURE, SETTLED_URL, CLOCK_READ, HEAD_MARK)),
       failed,
     ]);
-    return { ...admitCapture(route, capture), reads, clock: capture.clock };
+    const { root, head } = admitCapture(route, capture);
+    const record = recordReads
+      ? { clock: capture.clock, reads: await Promise.all(origin.recorded.values()) }
+      : null;
+    return { root, head, reads, record, error: null };
   } catch (cause) {
     const notes = [
       ...(logged.length === 0 ? [] : [`The console logged: ${logged.join(' | ')}.`]),
-      ...(unreachable.length === 0 ? [] : [`No upstream answered: ${unreachable.join(' | ')}.`]),
+      ...(origin.unreachable.length === 0 ? [] : [`No upstream answered: ${origin.unreachable.join(' | ')}.`]),
     ];
     throw new Error([`${cause instanceof Error ? cause.message : String(cause)}.`, ...notes].join(' '), { cause });
   } finally {
     clearTimeout(timer);
-    await context.close();
+    page.off('pageerror', onError).off('console', onConsole).off('response', onResponse);
   }
 }
 
@@ -578,14 +677,14 @@ function admitCapture(route, capture) {
  * A headless Chrome that resolves only `origin`'s host and reaches nothing else.
  *
  * `CHROME_PATH` names the executable. Without it, the first installation
- * `chrome-launcher` finds is used.
+ * `chrome-launcher` finds is used. Listing every installation takes seconds on macOS.
  *
  * @param {string} origin
  * @returns {Promise<import('puppeteer-core').Browser>}
  */
 export async function launchChrome(origin) {
   const { Launcher, puppeteer } = await chromeDriver();
-  const executablePath = process.env.CHROME_PATH ?? Launcher.getInstallations()[0];
+  const executablePath = process.env.CHROME_PATH ?? Launcher.getFirstInstallation();
   if (executablePath === undefined || executablePath === '') {
     throw new Error('No Chrome installation found. Set CHROME_PATH to a Chrome executable.');
   }
@@ -605,6 +704,18 @@ export async function launchChrome(origin) {
       '--no-default-browser-check',
     ],
   });
+}
+
+/**
+ * A `--concurrency` value as a count, or undefined when the flag is absent.
+ *
+ * @param {string | undefined} value
+ * @returns {number | undefined}
+ */
+export function parseConcurrency(value) {
+  if (value === undefined) return undefined;
+  if (!/^[1-9]\d?$/u.test(value)) throw new Error(`--concurrency must be a number from 1 to 99: ${value}`);
+  return Number(value);
 }
 
 /** The two optional peers, or a refusal that names them. */

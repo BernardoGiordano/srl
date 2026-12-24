@@ -136,6 +136,7 @@ Delivery
   build [--app <name>] [--out <dir>] [--force] [--remote <name>]
         [--templates split|split-lazy|bundle] [--worker cache|retire]
         [--prerender <route> ...] [--proxy <prefix>=<origin> ...]
+        [--concurrency <n>]
                             the production artifact: minified, hash-named
                             chunks, a production document pinning a sha384
                             for each, and artifact.json describing all of it.
@@ -152,12 +153,15 @@ Delivery
                             Chrome and ships its document beside the
                             fallback. --proxy forwards the page's GET and
                             HEAD requests under a prefix, as serve does.
+                            --concurrency is how many routes render at
+                            once, four unless given.
                             --out replaces only a directory a
                             build wrote, and --force replaces any other
                             except one that holds the project or the home
                             directory
   prerender --artifact <dir> --out <dir> --route <route>...
-        [--proxy <prefix>=<origin>]... [--record <file>] [--json]
+        [--proxy <prefix>=<origin>]... [--record <file>]
+        [--concurrency <n>] [--json]
                             render routes of a finished build again, so a
                             document follows an edit without a deploy. --out is
                             the directory a server answers from, and it must
@@ -165,7 +169,8 @@ Delivery
                             A route that fails keeps its document, the others
                             are written, and the command exits 1. --record
                             keeps what each page read, and a route whose reads
-                            answer as before is left alone. --json prints each
+                            answer as before is left alone. --concurrency is
+                            one unless given. --json prints each
                             route, its file, why it rendered, and any error
   templates [--app <name>]  the per-application template bundle for a
                             deployment with no build step

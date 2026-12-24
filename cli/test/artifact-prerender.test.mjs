@@ -5,9 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { buildArtifact, buildRemoteArtifact } from '../delivery/build.mjs';
+import { fallbackDocument } from '../delivery/artifact-report.mjs';
+import { buildArtifact, buildRemoteArtifact, fallbackStage } from '../delivery/build.mjs';
 import { within, writeWithin } from '../delivery/output-tree.mjs';
-import { captureRoot, launchChrome, prerenderStage, watchClock } from '../delivery/prerender.mjs';
+import {
+  captureRoot,
+  launchChrome,
+  prerenderStage,
+  renderDocuments,
+  watchClock,
+} from '../delivery/prerender.mjs';
 import { refreshDocuments } from '../delivery/refresh-documents.mjs';
 import { verifyHttpArtifact } from '../delivery/verify-http.mjs';
 import { REPO, apps } from '../layout.mjs';
@@ -239,6 +246,87 @@ void test('/ is prerendered like any route, at build time or after it', async ()
     });
   } finally {
     api.close();
+  }
+});
+
+void test('routes render at once, and each keeps its own reads and failures', async () => {
+  /** @type {Set<string>} */
+  const asked = new Set();
+  /** @type {Array<() => void>} */
+  const held = [];
+  const server = createServer((request, response) => {
+    held.push(() => {
+      if (request.url === '/api/two') request.socket.destroy();
+      else response.writeHead(200, { 'Content-Type': 'text/plain' }).end(request.url);
+    });
+    // Nothing answers until all three pages have asked, so one at a time never settles.
+    if (asked.add(String(request.url)).size < 3) return;
+    for (const answer of held.splice(0)) answer();
+  });
+  await new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => { resolve(undefined); });
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+  try {
+    await withFixture('artifact-routes', async (build, outDir) => {
+      const report = await build(fallbackStage);
+      const outcomes = await renderDocuments(
+        ['/one', '/two', '/three'],
+        { ...report, root: outDir, fallback: fallbackDocument(report) },
+        {
+          upstreams: [parseUpstream(`/api/=http://127.0.0.1:${String(port)}`)],
+          concurrency: 3,
+          recordReads: true,
+          timeout: 10_000,
+        },
+      );
+      assert.deepEqual(
+        outcomes.map(({ route, record }) => [route, record?.reads.map(({ href }) => href) ?? null]),
+        [
+          ['/one', ['/api/one']],
+          ['/two', null],
+          ['/three', ['/api/three']],
+        ],
+      );
+      assert.match(String(outcomes[0]?.html), /<title[^>]*>\/api\/one<\/title>/u);
+      const failure = String(outcomes[1]?.error);
+      assert.match(failure, /^its navigation failed\..*No upstream answered: .*\/api\/two/u);
+      assert.doesNotMatch(failure, /\/api\/(?:one|three)/u);
+    });
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+void test('a route starts without what the route before it left in the tab', async () => {
+  /** @type {Array<{ url: string, cookie: string | undefined, language: string | undefined }>} */
+  const seen = [];
+  const server = createServer((request, response) => {
+    const { cookie, 'accept-language': language } = request.headers;
+    seen.push({ url: String(request.url), cookie, language });
+    response.writeHead(200, { 'Content-Type': 'text/plain', 'Set-Cookie': 'visitor=1; Path=/' }).end(request.url);
+  });
+  await new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => { resolve(undefined); });
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+  try {
+    await withFixture('artifact-routes', async (build) => {
+      await build(
+        prerenderStage(['/one', '/two', '/three'], {
+          upstreams: [parseUpstream(`/api/=http://127.0.0.1:${String(port)}`)],
+          concurrency: 1,
+        }),
+      );
+    });
+    assert.deepEqual(
+      seen,
+      ['/api/one', '/api/two', '/api/three'].map((url) => ({ url, cookie: undefined, language: 'en' })),
+    );
+  } finally {
+    server.closeAllConnections();
+    server.close();
   }
 });
 

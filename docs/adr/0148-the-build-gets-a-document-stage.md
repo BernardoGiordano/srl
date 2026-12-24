@@ -49,8 +49,9 @@ The shell build seals the fallback, then runs one document stage, then checks.
 - `prerenderStage(routes, options)` is the second adapter. `srl build --prerender
   <route>`, given once per route, selects it.
 - The prerender serves the artifact through `cli/origin`, with the report's CSP on the
-  fallback. It opens each route in a fresh browser context of a headless Chrome that
-  resolves only the origin's host.
+  fallback. It opens each route in a headless Chrome that resolves only the origin's
+  host, with nothing left from another route
+  ([ADR-0160](0160-routes-render-at-once-in-tabs-they-reuse.md)).
 - The router records a `srl:navigation` User Timing measure when the newest navigation
   settles. Its detail is `{ url, failed }`, and a superseded navigation records none.
 - The prerender loads each page to `DOMContentLoaded`, waits for that measure, then
