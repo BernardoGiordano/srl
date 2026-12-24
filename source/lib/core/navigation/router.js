@@ -1,8 +1,8 @@
 import { defineComponent } from '@core/elements/component.js';
 import { defineElementDefault } from '@core/elements/element-defaults.js';
 import { MountSequence, assignProps, createElement, defineTag } from '@core/elements/mount.js';
-import { isCarried, isMountPoint } from '@core/elements/projection.js';
 import { whenRendered } from '@core/elements/settled.js';
+import { CarriedChain, isCarried } from '@core/elements/takeover.js';
 import { pageEnvironment } from '@core/foundation/environment.js';
 import { destination } from '@core/foundation/paths.js';
 import { scopedSignal, signal } from '@core/foundation/reactive.js';
@@ -363,13 +363,10 @@ class AppRouter {
   #committed = '';
 
   /**
-   * The views a snapshot carried into the outlet when the router started, root
-   * first. The first navigation that places a chain keeps the ones it names and
-   * removes the rest. ADR-0150.
-   *
-   * @type {HTMLElement[]}
+   * The views a snapshot carried into the outlet. The first navigation that places a
+   * chain keeps the ones it names. ADR-0150.
    */
-  #carried = [];
+  #carried;
 
   #listeners = new AbortController();
 
@@ -392,6 +389,7 @@ class AppRouter {
   /** @param {HTMLElement} outlet */
   constructor(outlet) {
     this.#outlet = outlet;
+    this.#carried = new CarriedChain(outlet, ROUTE_OUTLET_TAG);
   }
 
   /**
@@ -417,11 +415,14 @@ class AppRouter {
     queryParams.value = entry.searchParams;
     currentPath.value = entry.pathname;
 
-    this.#carried = carriedChain(this.#outlet);
-
-    window.addEventListener('popstate', () => void this.#dispatch(location.href, false), {
-      signal: abort,
-    });
+    window.addEventListener(
+      'popstate',
+      () => {
+        this.#carried.leave();
+        void this.#dispatch(location.href, false);
+      },
+      { signal: abort },
+    );
 
     // One delegated listener, so every `<a href>` works, including links rendered
     // later.
@@ -477,6 +478,7 @@ class AppRouter {
     if (options?.replace === true) history.replaceState(null, '', href);
     else history.pushState(null, '', href);
 
+    this.#carried.leave();
     void this.#dispatch(href, true);
     await this.settled();
   }
@@ -607,8 +609,8 @@ class AppRouter {
         if (match === null) {
           // Release before publishing the URL, so the empty screen and the route
           // state agree.
-          if (this.#frames.length > 0 || this.#carried.length > 0) staged.mutated = true;
-          this.#dropCarried([]);
+          if (this.#frames.length > 0 || !this.#carried.empty) staged.mutated = true;
+          this.#carried.drop([]);
           await this.#deactivateFrom(0);
           if (!attempt.live) return;
           publish(url, {});
@@ -955,7 +957,10 @@ class AppRouter {
    * @returns {Promise<EnteringLevel[] | null>}
    */
   async #prepare(entering, attempt) {
-    const carried = this.#frames.length === 0 ? claimCarried(entering, this.#carried) : [];
+    // A route with `mount` builds its own element, so it keeps no view.
+    const carried = this.#carried.claim(
+      entering.map(({ route, tag }) => (route.mount === undefined ? tag : null)),
+    );
 
     const staging = entering.map(async (level, index) => {
       const request = mountRequest(level);
@@ -1037,7 +1042,7 @@ class AppRouter {
       }
     }
 
-    this.#dropCarried(entering.map((level) => level.element));
+    this.#carried.drop(entering.map((level) => level.element));
 
     for (const [index, level] of entering.entries()) {
       const { route, request, element, paramsKey, data } = level;
@@ -1112,20 +1117,6 @@ class AppRouter {
   }
 
   /**
-   * Remove the carried views no level kept, and stop offering any. They are the old
-   * screen, so they go when the new chain is placed.
-   *
-   * @param {readonly (HTMLElement | null)[]} kept
-   */
-  #dropCarried(kept) {
-    const carried = this.#carried;
-    this.#carried = [];
-    for (const view of [...carried].reverse()) {
-      if (!kept.includes(view)) view.remove();
-    }
-  }
-
-  /**
    * Release the levels at `depth` and below, deepest first, so a child goes before
    * its layout.
    *
@@ -1188,60 +1179,6 @@ async function releaseAll(levels) {
     if (level === undefined || level.element === null || isCarried(level.element)) continue;
     await level.request.release?.(level.element);
   }
-}
-
-/**
- * The views a snapshot carried, root first. Each is the only child of a mount
- * point and still waits to take over. The next mount point is the view's own
- * `<x-route-outlet>`, found as `outletIn` finds it. ADR-0150.
- *
- * @param {HTMLElement} outlet
- * @returns {HTMLElement[]}
- */
-function carriedChain(outlet) {
-  /** @type {HTMLElement[]} */
-  const chain = [];
-  /** @type {Element | null} */
-  let container = outlet;
-
-  while (container !== null && isMountPoint(container) && container.childElementCount === 1) {
-    /** @type {Element | null} */
-    const view = container.firstElementChild;
-    if (!(view instanceof HTMLElement) || !isCarried(view)) break;
-    chain.push(view);
-    container = view.querySelector(ROUTE_OUTLET_TAG);
-  }
-  return chain;
-}
-
-/**
- * Which entering level keeps which carried view, by index into `entering`.
- *
- * Views and levels pair in order, skipping componentless levels, which render
- * nothing. Pairing stops at the first level whose element differs, because the
- * views below it sit in an outlet that element will not have. A route with `mount`
- * always builds its own element.
- *
- * @param {readonly FetchedLevel[]} entering
- * @param {readonly HTMLElement[]} carried
- * @returns {(HTMLElement | undefined)[]}
- */
-function claimCarried(entering, carried) {
-  /** @type {(HTMLElement | undefined)[]} */
-  const claimed = [];
-  let next = 0;
-
-  for (const { route, tag } of entering) {
-    if (route.mount === undefined && tag === undefined) {
-      claimed.push(undefined);
-      continue;
-    }
-    const view = carried[next];
-    if (route.mount !== undefined || view === undefined || view.localName !== tag) break;
-    claimed.push(view);
-    next += 1;
-  }
-  return claimed;
 }
 
 /**

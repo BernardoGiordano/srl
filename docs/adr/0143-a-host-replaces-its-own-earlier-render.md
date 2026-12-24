@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-11
-- Affects: `source/lib/core/elements/projection.js`, `source/lib/core/elements/signal-element.js`, `source/lib/core/elements/mount.js`
+- Affects: `source/lib/core/elements/takeover.js`, `source/lib/core/elements/projection.js`, `source/lib/core/elements/signal-element.js`, `source/lib/core/elements/mount.js`
 
 ## Context
 
@@ -37,11 +37,11 @@ Three alternatives lost.
 ## Decision
 
 A host that carries `data-projects-content` before its first capture holds its own
-earlier render. `captureContent` sorts that render's children three ways.
+earlier render. `claimChildren` sorts that render's children three ways.
 
 - The children of the host's own markers are authored content and go to the
   buckets. A marker belongs to its nearest marked ancestor, as in ADR-0141.
-- The children of a mount point wait for the host's first render. `handOver` puts
+- The children of a mount point wait for the host's first render. `restoreViews` puts
   them in the element at the same path in that render, if it has the same tag and
   is empty.
 - Everything else is the earlier render, and the host drops it before rendering.
@@ -62,11 +62,12 @@ commit keeps the carried views its chain names. ADR-0150 records both.
 
 - Every prerendered host renders once more on takeover. A client-rendered start
   pays the same render.
-- State outside the markup is lost, such as an input value typed before takeover
-  in a host's own render. Authored nodes keep their identity and that state.
+- State outside the markup is lost, except what the visitor typed or clicked
+  ([ADR-0161](0161-one-module-takes-a-carried-page-over.md)). Authored nodes keep their
+  identity and their state.
 - A mount point that the first render draws behind a nested component rendering
   asynchronously is not found, so its view is dropped. It stays empty until its
-  mount places again.
+  mount places again, and the loss leaves a mark (ADR-0161).
 - Components inside a carried chain upgrade and wait. They render once the router
   places them (ADR-0150).
 - A failed entry navigation leaves the prerendered chain on screen, as a failed

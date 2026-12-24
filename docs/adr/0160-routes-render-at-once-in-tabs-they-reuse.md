@@ -47,8 +47,8 @@ Four alternatives lost.
 
 - Each route's page loads from an origin of its own on a new port. Its origin holds its
   failed forwards and its recorded reads, so nothing needs a tag.
-- Between two routes a tab goes to `about:blank`, which ends the old document. The origin
-  closes, and Chrome deletes what it stored, cookies included.
+- Between two loads a tab goes to `about:blank`, which ends the old document, and Chrome
+  deletes what it stored, cookies included.
 - A worker opens a new tab after ten routes and after any route that failed.
 - The records share one asker, so a read many pages make is still asked once (ADR-0155).
 - `srl build` renders four routes at once, or as many as the machine has cores when that

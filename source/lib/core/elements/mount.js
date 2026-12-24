@@ -15,7 +15,7 @@
  */
 
 import { resolveTag } from '@core/elements/component.js';
-import { markMountPoint, releaseView } from '@core/elements/projection.js';
+import { placeView } from '@core/elements/takeover.js';
 import { assignProperty } from '@core/template/security.js';
 
 /** @import { MountRequest } from '@core/elements/types.js' */
@@ -285,13 +285,7 @@ export class MountAttempt {
     if (!(await this.keep(element, request))) return false;
     if (element === null) return true;
 
-    // The mark keeps a placed view on screen when a host takes over its earlier
-    // render, until this mount places again. ADR-0143.
-    markMountPoint(container);
-    if (container.childNodes.length !== 1 || container.firstChild !== element) {
-      container.replaceChildren(element);
-    }
-    releaseView(element);
+    placeView(container, element);
     return true;
   }
 }

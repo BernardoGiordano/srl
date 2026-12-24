@@ -1,7 +1,7 @@
 import { html } from 'lit';
 import { SignalElement } from '@core/elements/signal-element.js';
 import { attachRouter, navigationError } from '@core/navigation/router.js';
-import { isCarried } from '@core/elements/projection.js';
+import { TAKEOVER_MARK, isCarried } from '@core/elements/takeover.js';
 import { assert, mount, present, settled, unmountAll } from '../harness.js';
 
 /** @import { RouterAttachment } from '@core/navigation/router.js' */
@@ -167,6 +167,13 @@ function lazyLevel(tag, base, gates, record) {
   };
 }
 
+/** What the takeover lost since the test began. */
+function losses() {
+  return performance
+    .getEntriesByName(TAKEOVER_MARK, 'mark')
+    .map((entry) => /** @type {{ detail: { message: string } }} */ (/** @type {unknown} */ (entry)).detail.message);
+}
+
 let serial = 0;
 
 describe('the entry navigation over a carried chain', () => {
@@ -225,6 +232,7 @@ describe('the entry navigation over a carried chain', () => {
     restoreUrl = location.pathname + location.search;
     navigationError.value = null;
     renders.length = 0;
+    performance.clearMarks(TAKEOVER_MARK);
   });
 
   afterEach(() => {
@@ -267,6 +275,7 @@ describe('the entry navigation over a carried chain', () => {
     assert.equal(main.firstElementChild, layout, 'the router keeps the carried layout');
     assert.equal(layout.querySelector('x-route-outlet')?.firstElementChild, page, 'and the page');
     assert.equal(page.querySelector('.page')?.textContent, 'item 7, live');
+    assert.sameArray(losses(), []);
     assert.sameArray(renders, [
       `${tags.layout}:site, live`,
       `${tags.page}:item 7, live`,
@@ -307,6 +316,8 @@ describe('the entry navigation over a carried chain', () => {
 
     assert.equal(present(shell.querySelector('main')).firstElementChild, layout);
     assert.notOk(page.isConnected, 'the carried page goes');
+    assert.equal(losses().length, 1);
+    assert.includes(losses()[0] ?? '', `showed <${tags.page}>, and the entry navigation drew <${other}>`);
     assert.equal(layout.querySelector('x-route-outlet')?.firstElementChild?.localName, other);
     assert.sameArray(renders, [
       `${tags.layout}:site, live`,
@@ -384,5 +395,31 @@ describe('the entry navigation over a carried chain', () => {
       `${tags.page}:item 9, live`,
       'carried-label:item 9, live',
     ]);
+  });
+
+  it('expects the carried page to go when the visitor leaves for another', async () => {
+    const { markup, tags } = await snapshotAt('/items/7');
+    const shell = mount(markup);
+    const page = present(shell.querySelector(tags.page));
+    const data = deferred();
+    const other = `left-page-${serial}`;
+    const [layout] = lazyRoutes(tags, { modules: Promise.resolve(), data: data.promise });
+
+    const attaching = attachRouter(shell, [
+      present(layout),
+      { path: '/elsewhere', ...lazyLevel(other, CarriedPage, open, () => 'elsewhere') },
+    ]);
+    await animationFrames(1);
+    history.pushState(null, '', '/elsewhere');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    data.release();
+
+    app = await attaching;
+    await app.settled();
+    await settled(shell);
+
+    assert.notOk(page.isConnected);
+    assert.equal(present(shell.querySelector('main')).firstElementChild?.localName, other);
+    assert.sameArray(losses(), []);
   });
 });

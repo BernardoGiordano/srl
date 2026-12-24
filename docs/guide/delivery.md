@@ -249,6 +249,17 @@ document carried, and each host replaces its earlier render once.
 and [ADR-0150](../adr/0150-the-entry-navigation-keeps-the-carried-chain.md)
 the takeover.
 
+A visitor can click and type before that. The library holds a click on a control that
+isn't live yet and repeats it once its part of the page is, after it gives each changed
+field its value back. Links and forms with an `action` work from the document alone.
+
+A build loads each document it wrote once, as a first visit does, and prints a
+`runtime/takeover` warning for each view or click the live page would drop. The usual
+cause is a guard that sends the visitor elsewhere, or a `<main>` or `<x-route-outlet>`
+inside a component that renders later than its host. The page still works. A field beacon
+can read the same losses as `srl:takeover` User Timing marks.
+[ADR-0161](../adr/0161-one-module-takes-a-carried-page-over.md) records the rules.
+
 - The page reads the fallback's `<html lang>` as the visitor's language.
 - Chrome reaches only the artifact and the upstreams `--proxy` names. A route
   whose resolvers read an API fails its navigation without one.

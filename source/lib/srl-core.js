@@ -22,6 +22,7 @@ export * from '@core/elements/settled.js';
 export * from '@core/elements/signal-element.js';
 export { OWNER_ATTRIBUTE } from '@core/elements/style-scope.js';
 import '@core/elements/stylesheet.js';
+export { TAKEOVER_MARK } from '@core/elements/takeover.js';
 export * from '@core/forms/array.js';
 export * from '@core/forms/field.js';
 export * from '@core/forms/group.js';

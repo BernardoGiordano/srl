@@ -1,8 +1,9 @@
 import { SignalElement } from '@core/elements/signal-element.js';
 import { defineComponent } from '@core/elements/component.js';
-import { attachRouter } from '@core/navigation/router.js';
+import { attachRouter, guard } from '@core/navigation/router.js';
 
 import { NamedPage } from './named-page.js';
+import { OncePage } from './once-page.js';
 
 /**
  * What `/api<path>` says, as text.
@@ -16,18 +17,21 @@ const named = (path) => async ({ signal }) => {
   return response.text();
 };
 
+/** Whether the API admits this visit. */
+const admitted = async () => (await (await fetch('/api/admitted')).text()) === 'yes';
+
 /** An application whose every page shows one API read, `/` among them. */
 export class AppRoot extends SignalElement {
   onMount() {
-    void attachRouter(
-      this,
-      ['', 'one', 'two', 'three'].map((path) => ({
+    void attachRouter(this, [
+      { path: 'once', component: OncePage, canActivate: guard(admitted, '/one') },
+      ...['', 'one', 'two', 'three'].map((path) => ({
         path,
         component: NamedPage,
         resolve: { name: named(`/${path}`) },
         head: ({ data }) => ({ title: String(data.name) }),
       })),
-    ).catch((cause) => {
+    ]).catch((cause) => {
       console.error(cause);
     });
   }

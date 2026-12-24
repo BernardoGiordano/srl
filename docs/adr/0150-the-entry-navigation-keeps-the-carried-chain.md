@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-13
-- Affects: `source/lib/core/elements/projection.js`, `source/lib/core/elements/signal-element.js`, `source/lib/core/elements/mount.js`, `source/lib/core/navigation/router.js`
+- Affects: `source/lib/core/elements/takeover.js`, `source/lib/core/elements/signal-element.js`, `source/lib/core/elements/mount.js`, `source/lib/core/navigation/router.js`
 
 ## Context
 
@@ -81,12 +81,12 @@ chain as any old screen.
   again on entry. The snapshot shows in between, and the page then shows current
   data.
 - A carried view is inert until the commit. A link in it still reaches the router,
-  which supersedes the entry. A control a component handles does nothing until then.
+  which supersedes the entry. A click on any other control is held and repeated
+  ([ADR-0161](0161-one-module-takes-a-carried-page-over.md)).
 - A carried host whose ancestor host never takes over keeps its snapshot. That
   happens only when the ancestor's module never loads.
 - After a failed entry navigation, the carried views never render.
 - `<x-outlet>` places its own element over a carried view, so the view never
   renders and goes when the outlet's mount places.
 - Reopen this when a renderer can carry resolved values with their identity, such
-  as a per-request server renderer (path B), or when state typed into a snapshot
-  must survive the takeover.
+  as a per-request server renderer (path B).

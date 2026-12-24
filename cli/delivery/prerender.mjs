@@ -30,6 +30,7 @@ import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { format } from 'node:util';
 
+import { formatLine, warning } from '../diagnostics/index.mjs';
 import { forwarding, upstreamFor } from '../origin/forwarding.mjs';
 import { send, serveOrigin } from '../origin/index.mjs';
 import { LIB } from '../package/interface.mjs';
@@ -82,6 +83,9 @@ const EMPTY_ROOT = '<app-root></app-root>';
 /** The page's flag for a read of the wall clock, under `Symbol.for`. */
 const CLOCK_READ = 'srl.prerender.clock';
 
+/** The mark the library leaves for each thing a takeover lost. Repeated likewise. */
+const TAKEOVER_MARK = 'srl:takeover';
+
 /**
  * The attribute the router's head module marks each element it wrote with. Repeated
  * for the reason `NAVIGATION_MEASURE` is.
@@ -101,23 +105,26 @@ const HEAD_ATTRIBUTES = new Map([
  * is an origin `route` hook for any other request beyond the artifact, consulted
  * before the upstreams and the artifact's files. `recordReads` gives each document
  * its render record, which asks each read once more and watches the page's clock.
- * `concurrency` is how many routes render at once, one unless given.
- * @typedef {{ timeout?: number, upstreams?: ReadonlyArray<Upstream>, route?: PrerenderRoute, recordReads?: boolean, concurrency?: number }} PrerenderOptions
+ * `concurrency` is how many routes render at once, one unless given. `checkTakeover`
+ * loads each finished document once and reports what its takeover lost.
+ * @typedef {{ timeout?: number, upstreams?: ReadonlyArray<Upstream>, route?: PrerenderRoute, recordReads?: boolean, concurrency?: number, checkTakeover?: boolean }} PrerenderOptions
  */
 
 /**
  * One route's render. A route that failed has no `html` or `record`, and `error` says
- * why.
+ * why. `losses` is what the document showed that the live page didn't keep, when the
+ * takeover was checked.
  *
- * @typedef {{ route: string, path: string, html: string, record: DocumentRecord | null, error: null }
- *   | { route: string, path: string, html: null, record: null, error: string }} RouteOutcome
+ * @typedef {{ route: string, path: string, html: string, record: DocumentRecord | null, losses: readonly string[], error: null }
+ *   | { route: string, path: string, html: null, record: null, losses: readonly string[], error: string }} RouteOutcome
  */
 
 /**
  * A document stage that prerenders `routes`. The returned documents are the fallback
  * first, then one per route in the order given. A route that fails fails the build,
  * which names every route that did. Several routes render at once unless `options` says
- * otherwise. ADR-0160.
+ * otherwise. ADR-0160. A document whose takeover loses something ships with a warning.
+ * ADR-0161.
  *
  * @param {readonly string[]} routes
  * @param {PrerenderOptions} [options]
@@ -126,6 +133,7 @@ const HEAD_ATTRIBUTES = new Map([
 export function prerenderStage(routes, options = {}) {
   return async (artifact) => {
     const outcomes = await renderDocuments(routes, artifact, {
+      checkTakeover: true,
       ...options,
       concurrency: options.concurrency ?? Math.min(BUILD_CONCURRENCY, availableParallelism()),
     });
@@ -133,6 +141,9 @@ export function prerenderStage(routes, options = {}) {
     if (rendered.length < outcomes.length) {
       const failures = outcomes.flatMap(({ route, error }) => (error === null ? [] : [`prerender: ${route}: ${error}`]));
       throw new Error(failures.join('\n'));
+    }
+    for (const { route, losses } of rendered) {
+      for (const loss of losses) console.warn(formatLine(warning('runtime/takeover', `${route}: ${loss}`)));
     }
     /** @type {ArtifactDocument[]} */
     const documents = [artifact.fallback];
@@ -167,6 +178,7 @@ export async function renderDocuments(routes, artifact, options = {}) {
     throw new Error(`${fallback.path} must hold one empty ${EMPTY_ROOT}.`);
   }
 
+  const stylesheets = await emittedStylesheets(publicDir, security);
   const renders = await renderRoutes(routes, {
     publicDir,
     shell,
@@ -179,22 +191,20 @@ export async function renderDocuments(routes, artifact, options = {}) {
     lang: documentLanguage(shell),
     recordReads: options.recordReads ?? false,
     concurrency: options.concurrency ?? 1,
+    checkTakeover: options.checkTakeover ?? false,
+    compose: ({ root: render, head, reads }) => {
+      const html = withRouteHead(shell, artifact, { reads, stylesheets, head });
+      // The body's root is the last one, whatever the inlined stylesheet says.
+      const at = html.lastIndexOf(EMPTY_ROOT);
+      return html.slice(0, at) + render + html.slice(at + EMPTY_ROOT.length);
+    },
   });
-  const stylesheets = await emittedStylesheets(publicDir, security);
   return renders.map((render, index) => {
     const route = /** @type {string} */ (routes[index]);
     const path = documentPath(route);
-    if (render.error !== null) return { route, path, html: null, record: null, error: render.error };
-    const html = withRouteHead(shell, artifact, { reads: render.reads, stylesheets, head: render.head });
-    // The body's root is the last one, whatever the inlined stylesheet says.
-    const at = html.lastIndexOf(EMPTY_ROOT);
-    return {
-      route,
-      path,
-      html: html.slice(0, at) + render.root + html.slice(at + EMPTY_ROOT.length),
-      record: render.record,
-      error: null,
-    };
+    return render.error === null
+      ? { route, path, ...render }
+      : { route, path, html: null, record: null, losses: [], error: render.error };
   });
 }
 
@@ -269,7 +279,8 @@ export async function admitRoutes(routes, publicDir, upstreams, documents) {
 
 /**
  * What every route's render shares. `documents` are the routes the artifact already
- * holds a document for, and `lang` is the fallback's `<html lang>`.
+ * holds a document for, and `lang` is the fallback's `<html lang>`. `compose` writes a
+ * route's whole document around what its page rendered.
  *
  * @typedef {{
  *   publicDir: string,
@@ -282,17 +293,18 @@ export async function admitRoutes(routes, publicDir, upstreams, documents) {
  *   upstreams: ReadonlyArray<Upstream>,
  *   lang: string | null,
  *   recordReads: boolean,
+ *   checkTakeover: boolean,
+ *   compose: (page: { root: string, head: HeadTag[], reads: RouteRead[] }) => string,
  * }} RenderSite
  */
 
 /**
- * @typedef {{ root: string, head: HeadTag[], reads: RouteRead[], record: DocumentRecord | null, error: null }
+ * @typedef {{ html: string, record: DocumentRecord | null, losses: readonly string[], error: null }
  *   | { error: string }} RouteRender
  */
 
 /**
- * Open each route in Chrome and return its rendered `<app-root>`, with what the page
- * requested to render it, or why the route failed.
+ * Open each route in Chrome and return its document, or why the route failed.
  *
  * `concurrency` workers take routes from one list, and each renders in a tab it keeps,
  * because opening a tab costs more than rendering most routes. A tab whose route failed
@@ -318,8 +330,8 @@ async function renderRoutes(routes, { concurrency, ...site }) {
       const origin = await routeOrigin(site, settledModule, ask);
       try {
         tab ??= await openTab(browser, site);
-        renders[index] = await renderRoute(tab.page, origin, route, site);
-        await tab.leave(origin);
+        renders[index] = await renderRoute(tab, origin, route, site);
+        await tab.forget(origin);
         rendered += 1;
         if (rendered % ROUTES_PER_TAB === 0) {
           await tab.close();
@@ -351,10 +363,10 @@ async function renderRoutes(routes, { concurrency, ...site }) {
  * The page reads `lang` as the visitor's only language, so the render agrees with the
  * document it is written into rather than with the machine that built it.
  *
- * `leave` empties the page between two routes. It ends the last document, so nothing it
- * still does reaches the next route, then deletes what the document stored. Each route
- * has an origin of its own, but a cookie belongs to a host whatever its port, and a port
- * can come back.
+ * `forget` makes the next load a first visit. It ends the last document, so nothing that
+ * document still does reaches the next one, then deletes what it stored. Each route has an
+ * origin of its own, but a cookie belongs to a host whatever its port, and a port can come
+ * back.
  *
  * @param {import('puppeteer-core').Browser} browser
  * @param {RenderSite} site
@@ -374,9 +386,11 @@ async function openTab(browser, { lang, recordReads }) {
   return {
     page,
     /** @param {RouteOrigin} origin */
-    leave: async (origin) => {
+    forget: async (origin) => {
+      await page.evaluate(() => {
+        sessionStorage.clear();
+      });
       await page.goto('about:blank');
-      await origin.close();
       await session.send('Storage.clearDataForOrigin', { origin: origin.url, storageTypes: 'all' });
     },
     close: () => context.close(),
@@ -390,7 +404,7 @@ async function openTab(browser, { lang, recordReads }) {
  *
  * It answers a route that already has a document with `shell`, the fallback's bytes. A
  * directory on disk would otherwise answer with its own document, and the page would
- * start on an old render.
+ * start on an old render. `answer` gives the route its finished document instead.
  *
  * With `ask`, it asks each read the page sends through an upstream before it forwards
  * the page's own request, so the record's answer is never newer than the page's.
@@ -404,6 +418,8 @@ async function routeOrigin({ publicDir, shell, documents, fallbackFile, csp, res
   const unreachable = [];
   /** @type {Map<string, Promise<RecordedRead>>} */
   const recorded = new Map();
+  /** @type {{ route: string, html: string } | null} */
+  let answered = null;
   /**
    * @param {import('node:http').IncomingMessage} request
    * @param {URL} url
@@ -443,10 +459,10 @@ async function routeOrigin({ publicDir, shell, documents, fallbackFile, csp, res
           send(response, { type: 'text/javascript; charset=utf-8', body: settledModule });
           return true;
         }
-        if (documents.has(url.pathname)) {
+        if (url.pathname === answered?.route || documents.has(url.pathname)) {
           send(response, {
             type: 'text/html; charset=utf-8',
-            body: Buffer.from(shell),
+            body: Buffer.from(url.pathname === answered?.route ? answered.html : shell),
             headers: { 'Content-Security-Policy': csp },
           });
           return true;
@@ -458,7 +474,16 @@ async function routeOrigin({ publicDir, shell, documents, fallbackFile, csp, res
     },
     { host: HOST },
   );
-  return { url: origin.url, unreachable, recorded, close: origin.close };
+  return {
+    url: origin.url,
+    unreachable,
+    recorded,
+    /** @param {string} route @param {string} html */
+    answer: (route, html) => {
+      answered = { route, html };
+    },
+    close: origin.close,
+  };
 }
 
 /**
@@ -466,16 +491,18 @@ async function routeOrigin({ publicDir, shell, documents, fallbackFile, csp, res
  * timeout does. A failure names any upstream that didn't answer, because a page that saw
  * a 502 reports only a failed navigation.
  *
+ * With `checkTakeover`, the page then loads the finished document as a first visit does.
+ *
  * The capture waits for the render itself, so the page loads only to
  * `DOMContentLoaded`. Nothing the capture reads needs the `load` event.
  *
- * @param {import('puppeteer-core').Page} page
+ * @param {Tab} tab
  * @param {RouteOrigin} origin
  * @param {string} route
  * @param {RenderSite} site
  * @returns {Promise<RouteRender>}
  */
-async function renderRoute(page, origin, route, { timeout, recordReads }) {
+async function renderRoute({ page, forget }, origin, route, { timeout, recordReads, checkTakeover, compose }) {
   /** @type {string[]} */
   const logged = [];
   /** @type {RouteRead[]} */
@@ -506,18 +533,32 @@ async function renderRoute(page, origin, route, { timeout, recordReads }) {
     if (read !== null) reads.push(read);
   };
   page.on('pageerror', onError).on('console', onConsole).on('response', onResponse);
-  try {
-    const capture = await Promise.race([
+  const load = () =>
+    Promise.race([
       page
         .goto(`${origin.url}${route}`, { waitUntil: 'domcontentloaded', timeout })
-        .then(() => page.evaluate(captureRoot, NAVIGATION_MEASURE, SETTLED_URL, CLOCK_READ, HEAD_MARK)),
+        .then(() =>
+          page.evaluate(captureRoot, NAVIGATION_MEASURE, SETTLED_URL, CLOCK_READ, HEAD_MARK, TAKEOVER_MARK),
+        ),
       failed,
     ]);
+  try {
+    const capture = await load();
     const { root, head } = admitCapture(route, capture);
     const record = recordReads
       ? { clock: capture.clock, reads: await Promise.all(origin.recorded.values()) }
       : null;
-    return { root, head, reads, record, error: null };
+    const html = compose({ root, head, reads: [...reads] });
+    if (!checkTakeover) return { html, record, losses: [], error: null };
+
+    // The document is good whatever its takeover does, so nothing here fails the route.
+    origin.answer(route, html);
+    await forget(origin);
+    const losses = await load().then(
+      (live) => (live.failed ? ['The navigation that takes the document over failed.', ...live.losses] : live.losses),
+      (cause) => [`The takeover did not finish, because ${cause instanceof Error ? cause.message : String(cause)}.`],
+    );
+    return { html, record, losses, error: null };
   } catch (cause) {
     const notes = [
       ...(logged.length === 0 ? [] : [`The console logged: ${logged.join(' | ')}.`]),
@@ -600,7 +641,7 @@ export function watchClock(key) {
 }
 
 /**
- * @typedef {{ failed: boolean, path: string, root: string | null, head: HeadTag[], scripts: number, clock: boolean }} Capture
+ * @typedef {{ failed: boolean, path: string, root: string | null, head: HeadTag[], scripts: number, clock: boolean, losses: string[] }} Capture
  */
 
 /**
@@ -612,9 +653,10 @@ export function watchClock(key) {
  * @param {string} settledUrl
  * @param {string} clockRead the key `watchClock` flags under
  * @param {string} headMark the attribute the router marks a head element with
+ * @param {string} takeoverMark the mark each loss of a takeover leaves
  * @returns {Promise<Capture>}
  */
-export async function captureRoot(measure, settledUrl, clockRead, headMark) {
+export async function captureRoot(measure, settledUrl, clockRead, headMark, takeoverMark) {
   /** @type {{ failed: boolean }} */
   const detail = await new Promise((resolve) => {
     const observer = new PerformanceObserver((list) => {
@@ -643,6 +685,9 @@ export async function captureRoot(measure, settledUrl, clockRead, headMark) {
     })),
     scripts: root?.querySelectorAll('script').length ?? 0,
     clock: /** @type {Record<symbol, unknown>} */ (globalThis)[Symbol.for(clockRead)] === true,
+    losses: performance
+      .getEntriesByName(takeoverMark, 'mark')
+      .map((mark) => /** @type {{ detail: { message: string } }} */ (/** @type {unknown} */ (mark)).detail.message),
   };
 }
 

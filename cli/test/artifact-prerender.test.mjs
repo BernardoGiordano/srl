@@ -317,16 +317,104 @@ void test('a route starts without what the route before it left in the tab', asy
         prerenderStage(['/one', '/two', '/three'], {
           upstreams: [parseUpstream(`/api/=http://127.0.0.1:${String(port)}`)],
           concurrency: 1,
+          checkTakeover: true,
         }),
       );
     });
     assert.deepEqual(
       seen,
-      ['/api/one', '/api/two', '/api/three'].map((url) => ({ url, cookie: undefined, language: 'en' })),
+      // Each page renders and is then taken over once, and both are first visits.
+      ['/api/one', '/api/one', '/api/two', '/api/two', '/api/three', '/api/three'].map((url) => ({
+        url,
+        cookie: undefined,
+        language: 'en',
+      })),
     );
   } finally {
     server.closeAllConnections();
     server.close();
+  }
+});
+
+void test('a build reports what the takeover of a document loses', async () => {
+  let asked = 0;
+  const api = await namingUpstream({
+    '/api/one': 'First',
+    // The render is admitted and the visit after it isn't, so the two show other pages.
+    get '/api/admitted'() {
+      asked += 1;
+      return asked === 1 ? 'yes' : 'no';
+    },
+  });
+  try {
+    await withFixture('artifact-routes', async (build, outDir) => {
+      const report = await build(fallbackStage);
+      const outcomes = await renderDocuments(
+        ['/one', '/once'],
+        { ...report, root: outDir, fallback: fallbackDocument(report) },
+        { upstreams: [api.upstream], checkTakeover: true },
+      );
+      assert.deepEqual(outcomes.map(({ error }) => error), [null, null], 'a loss fails nothing');
+      assert.deepEqual(outcomes[0]?.losses, []);
+      assert.equal(outcomes[1]?.losses.length, 1);
+      assert.match(
+        String(outcomes[1]?.losses[0]),
+        /^The document showed <once-page>, and the entry navigation drew <named-page> in its place\./u,
+      );
+    });
+  } finally {
+    api.close();
+  }
+});
+
+void test('a click on a prerendered page is answered once the page is live', async () => {
+  const api = await namingUpstream({ '/api/one': 'First' });
+  /** @type {import('puppeteer-core').Browser | undefined} */
+  let browser;
+  try {
+    await withFixture('artifact-routes', async (build, outDir) => {
+      const report = await build(prerenderStage(['/one'], { upstreams: [api.upstream] }));
+      const publicDir = join(outDir, 'public');
+      /** @type {() => void} */
+      let answer = () => undefined;
+      const clicked = new Promise((resolve) => {
+        answer = () => {
+          resolve(undefined);
+        };
+      });
+      const origin = await serveOrigin({
+        mounts: [['/', publicDir]],
+        fallback: join(publicDir, 'index.csr.html'),
+        /** @returns {Record<string, string>} */
+        headers: (_pathname, file) => (file.endsWith('.html') ? { 'Content-Security-Policy': report.security.csp } : {}),
+        route: async (_request, response, url) => {
+          if (url.pathname !== '/api/one') return false;
+          // The data waits for the click, so the page is still carried when it lands.
+          await clicked;
+          response.writeHead(200, { 'Content-Type': 'text/plain' }).end('First, live');
+          return true;
+        },
+      });
+      try {
+        browser = await launchChrome(origin.url);
+        const page = await browser.newPage();
+        await page.goto(`${origin.url}/one`, { waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(() => performance.getEntriesByName('srl:startup:root').length > 0);
+        await page.click('named-page button');
+        assert.equal(await page.$eval('named-page output', (output) => output.textContent), '0');
+
+        answer();
+        await page.waitForFunction(() => document.querySelector('named-page output')?.textContent === '1', {
+          timeout: 10_000,
+        });
+        assert.equal(await page.$eval('named-page h1', (title) => title.textContent), 'First, live');
+      } finally {
+        await browser?.close();
+        await origin.close();
+      }
+    });
+  } finally {
+    api.close();
   }
 });
 
@@ -339,7 +427,14 @@ void test('the capture reads the newest navigation measure', async () => {
       performance.measure('srl:navigation', { start: 0, detail: { failed: true } });
       performance.measure('srl:navigation', { start: 0, detail: { failed: false } });
     });
-    const capture = await page.evaluate(captureRoot, 'srl:navigation', '/unused', 'test.clock', 'data-srl-head');
+    const capture = await page.evaluate(
+      captureRoot,
+      'srl:navigation',
+      '/unused',
+      'test.clock',
+      'data-srl-head',
+      'srl:takeover',
+    );
     assert.equal(capture.failed, false);
   } finally {
     await browser.close();

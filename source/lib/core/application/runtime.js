@@ -16,10 +16,11 @@
  * the original error as `cause`, so a blank page points at the step that failed.
  */
 
-import { useEnvironment } from '@core/foundation/environment.js';
+import { pageEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { configureI18n } from '@core/localization/i18n.js';
 import { loadManifest, useManifest } from '@core/remotes/mfe.js';
 import { defineTag } from '@core/elements/mount.js';
+import { holdInput } from '@core/elements/takeover.js';
 import { readJson } from '@core/foundation/json.js';
 import { pinned } from '@core/foundation/pins.js';
 import {
@@ -92,6 +93,9 @@ export class ApplicationStartupError extends Error {
  * The root module is imported dynamically, because a static import would evaluate
  * before any step runs.
  *
+ * Before the first step, startup begins to hold what a visitor clicks and types in a
+ * prerendered page, which has no handlers until its hosts take over. ADR-0161.
+ *
  * Every step that runs reports its duration on `steps` and as a `srl:startup:<step>`
  * User Timing measure.
  *
@@ -105,6 +109,7 @@ export async function startApplication(spec) {
   const { configure, providers, ready, root } = spec;
 
   if (spec.environment !== undefined) useEnvironment(spec.environment);
+  if (pageEnvironment().documentElement !== null) holdInput();
   if (configure !== undefined) await step('configure', steps, configure);
 
   const manifest = await step('manifest', steps, async () => {

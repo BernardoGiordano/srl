@@ -1,12 +1,8 @@
 import { LitElement } from 'lit';
 import { effect } from '@core/foundation/reactive.js';
 import { beginElementUpdate, noteElementProperties } from '@core/diagnostics/updates.js';
-import {
-  captureContent,
-  holdsDetachedNodes,
-  projectContent,
-  waitsForTakeover,
-} from '@core/elements/projection.js';
+import { captureContent, holdsDetachedNodes, projectContent } from '@core/elements/projection.js';
+import { mayConnect } from '@core/elements/takeover.js';
 import { templateFor } from '@core/template/template.js';
 
 /** @import { ElementUpdateCause } from '@core/diagnostics/types.js' */
@@ -165,7 +161,7 @@ export class SignalElement extends LitElement {
    */
   #connect() {
     if (this.#content === undefined) {
-      this.#waiting = waitsForTakeover(this, () => {
+      this.#waiting = !mayConnect(this, () => {
         if (this.#waiting && this.isConnected) this.#connect();
       });
       if (this.#waiting) return;
