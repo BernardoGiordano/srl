@@ -191,3 +191,43 @@ void test('a route renders again only when the record cannot vouch for its docum
     server.close();
   }
 });
+
+void test('a refresh asks its reads at once, up to a limit', async () => {
+  let open = 0;
+  let most = 0;
+  /** @type {Array<() => void>} */
+  const held = [];
+  const server = createServer((_request, response) => {
+    open += 1;
+    most = Math.max(most, open);
+    const answer = () => {
+      open -= 1;
+      response.writeHead(200).end('{}');
+    };
+    // Nothing answers until eight reads wait together, so asking one by one times out.
+    if (held.push(answer) < 8) return;
+    for (const release of held.splice(0)) release();
+  });
+  await new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      resolve(undefined);
+    });
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+  try {
+    const routes = Array.from({ length: 16 }, (_, at) => `/post-${String(at)}`);
+    const record = Object.fromEntries(
+      routes.map((route) => [route, { clock: false, reads: [read(`/api${route}`, '{}')] }]),
+    );
+    const reasons = await renderReasons(routes, record, {
+      upstreams: [parseUpstream(`/api/=http://127.0.0.1:${String(port)}`)],
+      lang: null,
+      hasDocument: () => Promise.resolve(true),
+    });
+    assert.deepEqual([...reasons], routes.map((route) => [route, null]));
+    assert.equal(most, 8);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});

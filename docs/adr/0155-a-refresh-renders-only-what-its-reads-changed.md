@@ -41,6 +41,8 @@ clock.
   keeps a digest of the answer's status, `Vary` and body. The answer the record holds is
   therefore never newer than the one the page saw.
 - A refresh asks each recorded read with the same function, so the two digests compare.
+  It asks each distinct read once, eight at a time, so a slow answer holds up only the
+  routes that read it.
 - A script in the page flags a call to `Date.now()`, `Date()`, `new Date()` without
   arguments, or `Temporal.Now`. A `Date` made from a value reads no clock.
 

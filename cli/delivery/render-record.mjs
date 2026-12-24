@@ -12,7 +12,8 @@
  * lands in between leaves the record older than the document, and the next refresh
  * renders it again.
  *
- * A refresh asks each recorded read again. A route renders again when the record has
+ * A refresh asks each recorded read again, several at once, so one slow answer holds up
+ * only the routes that wait on it. A route renders again when the record has
  * no render of it, its document is gone, its page read the clock, or any answer
  * differs. A page that gets the same answers makes the same reads, so the recorded
  * reads are enough to compare. An answer that changes which reads follow changes
@@ -26,6 +27,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 
 import { upstreamFor } from '../origin/forwarding.mjs';
+import { limited } from './limit.mjs';
 import { replaceWithin } from './output-tree.mjs';
 
 /** @import { IncomingHttpHeaders } from 'node:http' */
@@ -36,6 +38,9 @@ const VERSION = 1;
 
 /** How long one read may take to answer. */
 const ASK_TIMEOUT_MS = 10_000;
+
+/** How many reads wait for an answer at once. The upstream may be one small process. */
+const ASKS_AT_ONCE = 8;
 
 /**
  * Request headers the record leaves out. The browser sets them on every request, or
@@ -129,7 +134,8 @@ export function answerDigest(status, vary, body) {
  * A function that asks a read through its upstream, as the prerender's forwarding
  * sends the page's request: the same path to the same upstream, with the page's
  * headers and the document's language. It resolves to the answer's digest, or null
- * when nothing answered. Each read is asked once.
+ * when nothing answered. Each read is asked once, and at most `ASKS_AT_ONCE` wait at a
+ * time.
  *
  * @param {ReadonlyArray<Upstream>} upstreams
  * @param {string | null} lang
@@ -138,11 +144,12 @@ export function answerDigest(status, vary, body) {
 export function asker(upstreams, lang) {
   /** @type {Map<string, Promise<string | null>>} */
   const asked = new Map();
+  const limit = limited(ASKS_AT_ONCE);
   return (read) => {
     const key = JSON.stringify([read.href, read.headers]);
     let answer = asked.get(key);
     if (answer === undefined) {
-      answer = askOnce(read, upstreams, lang);
+      answer = limit(() => askOnce(read, upstreams, lang));
       asked.set(key, answer);
     }
     return answer;
@@ -218,15 +225,15 @@ export async function writeRecord(file, build, documents) {
  */
 export async function renderReasons(routes, record, { upstreams, lang, hasDocument }) {
   const ask = asker(upstreams, lang);
-  /** @type {Map<string, string | null>} */
-  const reasons = new Map();
-  for (const route of routes) {
-    reasons.set(route, await reasonFor(route, record[route], { ask, hasDocument }));
-  }
-  return reasons;
+  const reasons = await Promise.all(
+    routes.map((route) => reasonFor(route, record[route], { ask, hasDocument })),
+  );
+  return new Map(routes.map((route, at) => [route, reasons[at] ?? null]));
 }
 
 /**
+ * The first reason in the order the page read, however the answers arrive.
+ *
  * @param {string} route
  * @param {DocumentRecord | undefined} entry
  * @param {{ ask: Ask, hasDocument: (route: string) => Promise<boolean> }} options
@@ -236,11 +243,12 @@ async function reasonFor(route, entry, { ask, hasDocument }) {
   if (entry === undefined) return 'the record has no render of it';
   if (!(await hasDocument(route))) return 'its document is missing';
   if (entry.clock) return 'its page reads the clock';
-  for (const read of entry.reads) {
-    if (read.digest === null) return `${read.href} had no answer to record`;
-    const digest = await ask(read);
-    if (digest === null) return `${read.href} did not answer`;
-    if (digest !== read.digest) return `${read.href} changed`;
+  const unanswered = entry.reads.find((read) => read.digest === null);
+  if (unanswered !== undefined) return `${unanswered.href} had no answer to record`;
+  const digests = await Promise.all(entry.reads.map(ask));
+  for (const [at, read] of entry.reads.entries()) {
+    if (digests[at] === null) return `${read.href} did not answer`;
+    if (digests[at] !== read.digest) return `${read.href} changed`;
   }
   return null;
 }
