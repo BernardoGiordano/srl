@@ -9,13 +9,19 @@
  * The library owns the order, and the application supplies hooks for the decisions only
  * it can make. Hooks receive the admitted manifest.
  *
+ * Every step reads the page through one environment, the browser's unless the spec
+ * names another. ADR-0147.
+ *
  * A failure inside a step is rethrown as `ApplicationStartupError` naming the step, with
  * the original error as `cause`, so a blank page points at the step that failed.
  */
 
+import { pageEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { configureI18n } from '@core/localization/i18n.js';
 import { loadManifest, useManifest } from '@core/remotes/mfe.js';
+import { runInScope, useScopeCarrier } from '@core/foundation/scope.js';
 import { defineTag } from '@core/elements/mount.js';
+import { holdInput } from '@core/elements/takeover.js';
 import { readJson } from '@core/foundation/json.js';
 import { pinned } from '@core/foundation/pins.js';
 import {
@@ -24,7 +30,7 @@ import {
   seedTemplates,
 } from '@core/template/template.js';
 
-/** @import { ApplicationRoot, ApplicationSpec, StartedApplication, StartupStep, StartupStepRun } from '@core/application/types.js' */
+/** @import { ApplicationRoot, ApplicationServer, ApplicationSpec, StartedApplication, StartupStep, StartupStepRun } from '@core/application/types.js' */
 /** @import { AppManifest } from '@core/remotes/types.js' */
 
 /**
@@ -62,7 +68,17 @@ export class ApplicationStartupError extends Error {
 }
 
 /**
+ * Where a renderer outside a browser waits for the application. `cli/server/worker.mjs`
+ * repeats it, because it runs the application's own copy of this module. ADR-0162.
+ */
+const SERVER = Symbol.for('srl.server');
+
+/**
  * Boot an application.
+ *
+ * `spec.environment` is installed before the first step, so every step and everything
+ * that runs after them reads the page through it. Without one, the installed
+ * environment stays, which is the browser's unless a test installed another.
  *
  * Steps run in this order, and each is skipped when the application doesn't use it.
  *
@@ -84,18 +100,44 @@ export class ApplicationStartupError extends Error {
  * The root module is imported dynamically, because a static import would evaluate
  * before any step runs.
  *
+ * On a server the call hands `spec` to the renderer, which runs these steps once per
+ * request, each in an application scope of its own. The call then never returns there,
+ * because what follows it belongs to a tab. ADR-0162.
+ *
+ * Before the first step, startup begins to hold what a visitor clicks and types in a
+ * prerendered page, which has no handlers until its hosts take over. ADR-0161.
+ *
  * Every step that runs reports its duration on `steps` and as a `srl:startup:<step>`
  * User Timing measure.
  *
  * @param {ApplicationSpec} spec
  * @returns {Promise<StartedApplication>}
  */
-export async function startApplication(spec) {
+export function startApplication(spec) {
+  const server = /** @type {Partial<Record<symbol, ApplicationServer>>} */ (globalThis)[SERVER];
+  if (server === undefined) return start(spec);
+
+  server.serve({
+    carry: useScopeCarrier,
+    start: (environment) => runInScope(() => start({ ...spec, environment })),
+  });
+  return new Promise(() => {});
+}
+
+/**
+ * Run the startup steps in the current scope.
+ *
+ * @param {ApplicationSpec} spec
+ * @returns {Promise<StartedApplication>}
+ */
+async function start(spec) {
   /** @type {StartupStepRun[]} */
   const steps = [];
 
   const { configure, providers, ready, root } = spec;
 
+  if (spec.environment !== undefined) useEnvironment(spec.environment);
+  if (pageEnvironment().documentElement !== null) holdInput();
   if (configure !== undefined) await step('configure', steps, configure);
 
   const manifest = await step('manifest', steps, async () => {

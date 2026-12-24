@@ -1,0 +1,257 @@
+/**
+ * Rendering without a browser. ADR-0162.
+ *
+ * Chrome is the reference. The server's DOM is right when a page rendered in Node
+ * serializes to the document Chrome gives, so the first test compares the two. The others
+ * cover what only a server does, and the DOM rules a component could lean on.
+ */
+
+import assert from 'node:assert/strict';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { after, before } from 'node:test';
+
+import { fallbackDocument } from '../delivery/artifact-report.mjs';
+import { buildArtifact, fallbackStage } from '../delivery/build.mjs';
+import { renderDocuments } from '../delivery/prerender.mjs';
+import { REPO } from '../layout.mjs';
+import { parseUpstream } from '../origin/forwarding.mjs';
+import {
+  ServerElement,
+  ServerHTMLElement,
+  ServerNodeIterator,
+  createElement,
+  documentOf,
+  registry,
+} from '../server/dom.mjs';
+import { createRenderer } from '../server/renderer.mjs';
+
+/** @import { ShellArtifactReport } from '../delivery/artifact-report.mjs' */
+
+/** @type {string} */
+let temporary;
+/** @type {ShellArtifactReport} */
+let report;
+/** @type {Array<{ url: string, method: string, cookie: string | undefined, language: string | undefined }>} */
+const seen = [];
+
+/** Answers with the path and who asks, slowly for `/api/one`, so two pages overlap. */
+const api = createServer((request, response) => {
+  const { cookie, 'accept-language': language } = request.headers;
+  seen.push({ url: String(request.url), method: String(request.method), cookie, language });
+  if (request.url === '/api/three') {
+    request.socket.destroy();
+    return;
+  }
+  const answer = () => {
+    response
+      .writeHead(200, { 'Content-Type': 'text/plain', Vary: 'Cookie' })
+      .end(`${String(request.url)} for ${cookie?.match(/visitor=(\w+)/u)?.[1] ?? 'nobody'}`);
+  };
+  setTimeout(answer, request.url === '/api/one' ? 60 : 0);
+});
+/** @type {ReturnType<typeof parseUpstream>} */
+let upstream;
+
+before(async () => {
+  temporary = await mkdtemp(join(tmpdir(), 'server-render-'));
+  // A copy in the repository, because a build refuses modules under a test directory.
+  const dir = await mkdtemp(join(REPO, '.artifact-server-'));
+  try {
+    await cp(join(REPO, 'cli/test/fixtures/artifact-routes'), dir, { recursive: true });
+    report = await buildArtifact({
+      app: { name: 'artifact-routes', dir },
+      outDir: join(temporary, 'artifact'),
+      release: { commit: '0'.repeat(40), sourceDateEpoch: 0 },
+      documents: fallbackStage,
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  await new Promise((resolve) => {
+    api.listen(0, '127.0.0.1', () => { resolve(undefined); });
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (api.address());
+  upstream = parseUpstream(`/api/=http://127.0.0.1:${String(port)}`);
+});
+
+after(async () => {
+  api.closeAllConnections();
+  api.close();
+  await rm(temporary, { recursive: true, force: true });
+});
+
+/** @param {string | null | undefined} html lit names its markers at random in each page */
+const unmarked = (html) => html?.replace(/lit\$\d+\$/gu, 'lit$');
+
+void test('a page rendered in Node is the document Chrome renders', async () => {
+  const artifact = { ...report, root: join(temporary, 'artifact'), fallback: fallbackDocument(report) };
+  /** @param {'chrome' | 'node'} renderer */
+  const render = (renderer) =>
+    renderDocuments(['/', '/one', '/two', '/once', '/three'], artifact, {
+      renderer,
+      upstreams: [upstream],
+      recordReads: true,
+    });
+  const [chrome, node] = await Promise.all([render('chrome'), render('node')]);
+
+  for (const [at, expected] of chrome.entries()) {
+    const actual = node[at];
+    assert.equal(unmarked(actual?.html), unmarked(expected.html), expected.route);
+    assert.deepEqual(actual?.record, expected.record, `${expected.route}'s record`);
+  }
+  assert.match(String(node[1]?.html), /<h1><!--\?lit\$\d+\$-->\/api\/one for nobody<\/h1>/u);
+  assert.match(String(node[3]?.error), /^it redirected to \/one/u);
+  assert.match(String(node[4]?.error), /^its navigation failed\..*No upstream answered: \/api\/three/u);
+});
+
+void test('each request gets its own page, status and redirect', async () => {
+  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream] });
+  /** @param {string} path @param {Record<string, string>} [headers] @param {string} [method] */
+  const ask = async (path, headers = {}, method = 'GET') => {
+    const response = await renderer.respond(new Request(`https://shop.example${path}`, { headers, method }));
+    return { status: response.status, location: response.headers.get('location'), response, html: await response.text() };
+  };
+  const theme = `${encodeURIComponent('ui.component-state:theme:ui.theme')}=${encodeURIComponent('{"schemaVersion":1,"state":"dark"}')}`;
+  try {
+    // They overlap at the slow read, and each reads its own cookie.
+    seen.length = 0;
+    const [ada, bea] = await Promise.all([
+      ask('/one', { cookie: `visitor=ada; ${theme}`, 'accept-language': 'it' }),
+      ask('/one', { cookie: 'visitor=bea' }),
+    ]);
+    assert.match(ada.html, /<h1>[^/]*\/api\/one for ada<\/h1>/u);
+    assert.match(bea.html, /<h1>[^/]*\/api\/one for bea<\/h1>/u);
+    assert.match(ada.html, /<title[^>]*>\/api\/one for ada<\/title>/u);
+    assert.match(ada.html, /<html[^>]* data-theme="dark"/u, 'the theme the cookie holds');
+    assert.match(bea.html, /<html[^>]* data-theme="light"/u);
+    assert.deepEqual(seen.map(({ language }) => language).sort(), ['*', 'it']);
+    assert.equal(ada.response.headers.get('content-security-policy'), report.security.csp);
+    assert.equal(ada.response.headers.get('cache-control'), 'private, no-store');
+
+    assert.equal((await ask('/one?tab=2')).status, 200, 'a query stays');
+    assert.equal((await ask('/gone')).status, 410, 'the status its route names');
+    assert.equal((await ask('/nowhere')).status, 404, 'no route matches');
+    const moved = await ask('/once');
+    assert.deepEqual([moved.status, moved.location], [302, '/one'], 'the guard sends the visitor on');
+
+    const broken = await ask('/three');
+    assert.equal(broken.status, 500);
+    assert.match(broken.html, /<app-root><\/app-root>/u, 'a page that fails is the fallback, which the browser starts');
+    assert.equal((await ask('/one', {}, 'POST')).status, 405);
+    assert.equal((await ask('/one', {}, 'HEAD')).html, '');
+  } finally {
+    await renderer.close();
+  }
+});
+
+void test('a page that never yields costs its thread and nothing else', async () => {
+  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream], timeout: 1_000 });
+  /** @param {string} path */
+  const status = async (path) => (await renderer.respond(new Request(`https://shop.example${path}`))).status;
+  try {
+    assert.equal(await status('/stuck'), 500);
+    assert.equal(await status('/two'), 200, 'a new thread answers the next request');
+  } finally {
+    await renderer.close();
+  }
+});
+
+/** @param {string} html */
+function pageOf(html) {
+  const root = documentOf(`<!doctype html><html><head></head><body>${html}</body></html>`);
+  const body = root.querySelector('body');
+  assert.ok(body !== null);
+  return { root, body };
+}
+
+void test('the DOM reads and writes HTML as a browser does', () => {
+  const { body } = pageOf('<p class="a &amp; b" title="&quot;x&quot;">1 &lt; 2&nbsp;<br>x<svg viewBox="0 0 1 1"><path d="M0"/></svg></p>');
+  assert.equal(
+    body.innerHTML,
+    '<p class="a &amp; b" title="&quot;x&quot;">1 &lt; 2&nbsp;<br>x<svg viewBox="0 0 1 1"><path d="M0"></path></svg></p>',
+  );
+  const template = createElement('template');
+  template.innerHTML = '<tr><td>cell</td></tr>';
+  assert.equal(template.outerHTML, '<template><tr><td>cell</td></tr></template>');
+  assert.equal(template.childNodes.length, 0, 'the children live in its content');
+
+  const box = createElement('div');
+  box.style.cssText = 'COLOR: red; background: url("a;b") ; --Own: 1';
+  box.style.removeProperty('color');
+  Reflect.set(box.style, 'backgroundImage', 'url("x")');
+  assert.equal(box.getAttribute('style'), 'background: url("a;b"); --Own: 1; background-image: url("x");');
+});
+
+void test('the DOM answers the selectors components use, and refuses the others', () => {
+  const { body } = pageOf(
+    '<ul id="list"><li class="on">a</li><li data-key="b c">b</li><li><button disabled>c</button></li></ul><p lang="en-GB"></p>',
+  );
+  /** @param {string} selector */
+  const texts = (selector) => body.querySelectorAll(selector).map((element) => element.textContent);
+  assert.deepEqual(texts('#list > li.on'), ['a']);
+  assert.deepEqual(texts('li + li'), ['b', 'c']);
+  assert.deepEqual(texts('li.on ~ li:not([data-key])'), ['c']);
+  assert.deepEqual(texts('[data-key~="c"], button:disabled'), ['b', 'c']);
+  assert.deepEqual(texts('[data-key="b c" i]'), ['b']);
+  assert.equal(body.querySelectorAll('[lang|=en]').length, 1);
+  assert.equal(body.querySelector('button')?.closest('ul')?.id, 'list');
+  assert.throws(() => body.querySelector('li:nth-child(2)'), /can't answer the selector/u);
+});
+
+void test('custom elements react in the order a browser gives', () => {
+  /** @type {string[]} */
+  const calls = [];
+  const { body } = pageOf('');
+  class Outer extends ServerHTMLElement {
+    static observedAttributes = ['mode'];
+    connectedCallback() {
+      calls.push('outer in');
+      // What was under it leaves while its own reaction still waits.
+      this.replaceChildren();
+    }
+    attributeChangedCallback(/** @type {string} */ name, /** @type {string | null} */ before, /** @type {string | null} */ value) {
+      calls.push(`${name} ${String(before)} ${String(value)}`);
+    }
+  }
+  class Inner extends ServerHTMLElement {
+    connectedCallback() {
+      calls.push('inner in');
+    }
+    disconnectedCallback() {
+      calls.push('inner out');
+    }
+  }
+  body.innerHTML = '<x-outer mode="a"><x-inner></x-inner></x-outer>';
+  const waiting = body.querySelector('x-outer');
+  registry.define('x-inner', Inner);
+  registry.define('x-outer', Outer);
+  registry.upgrade(body);
+  assert.ok(waiting instanceof Outer, 'the element in the page is upgraded, not replaced');
+  assert.deepEqual(calls, ['mode null a', 'outer in'], 'the inner one left before its own upgrade');
+
+  calls.length = 0;
+  const outer = createElement('x-outer');
+  outer.append(createElement('x-inner'));
+  body.append(outer);
+  assert.deepEqual(calls, ['outer in', 'inner in', 'inner out']);
+  assert.ok(new Inner() instanceof ServerElement);
+  assert.equal(new Inner().localName, 'x-inner');
+});
+
+void test('an iterator goes on when the node it stands on leaves', () => {
+  const { body } = pageOf('<b>1</b><script>2</script><font><i>3</i></font><u>4</u>');
+  const walk = new ServerNodeIterator(body, 1);
+  /** @type {string[]} */
+  const visited = [];
+  for (let node = walk.nextNode(); node !== null; node = walk.nextNode()) {
+    if (!(node instanceof ServerElement)) continue;
+    visited.push(node.localName);
+    if (node.localName === 'script') node.remove();
+    if (node.localName === 'font') node.replaceWith(...node.childNodes);
+  }
+  assert.deepEqual(visited, ['body', 'b', 'script', 'font', 'i', 'u']);
+  assert.equal(body.innerHTML, '<b>1</b><i>3</i><u>4</u>');
+});

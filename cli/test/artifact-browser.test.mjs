@@ -46,6 +46,7 @@ void test('built example mounts independent Billing and Analytics artifacts', as
       appDir: app.dir,
       artifactDir: join(String(shell.root), String(shell.public)),
       entry: String(shell.entry),
+      documents: shell.documents,
       csp: security.csp,
       unavailable: null,
       tampered: null,
@@ -265,6 +266,7 @@ void test('split-lazy announces nothing, so a visitor fetches only what they ope
       appDir: app.dir,
       artifactDir: publicDir,
       entry: String(shell.entry),
+      documents: shell.documents,
       csp: /** @type {{ csp: string }} */ (shell.security).csp,
       unavailable: null,
       tampered: null,
@@ -352,6 +354,7 @@ void test('an activation retires the shell’s own old cache and leaves the orig
       appDir: app.dir,
       artifactDir: publicDir,
       entry: String(shell.entry),
+      documents: shell.documents,
       csp: /** @type {{ csp: string }} */ (shell.security).csp,
       unavailable: null,
       tampered: null,
@@ -444,10 +447,22 @@ void test('an activation retires the shell’s own old cache and leaves the orig
       // The install half of the same lifecycle. The offline shell is in the cache
       // the activation kept.
       const precached = await page.evaluate(
-        async (name) => (await (await caches.open(name)).match('/index.html')) !== undefined,
+        async (name) => (await (await caches.open(name)).match('/index.csr.html')) !== undefined,
         current,
       );
       assert.ok(precached, 'the current cache holds no document, so the install did not run');
+
+      // The page that registered the worker loaded before it existed, so the install
+      // keeps it. Navigation preload starts later navigations while the worker wakes.
+      const { kept, preloading } = await page.evaluate(async (name) => {
+        const registration = await navigator.serviceWorker.getRegistration();
+        return {
+          kept: (await (await caches.open(name)).match('/')) !== undefined,
+          preloading: (await registration?.navigationPreload.getState())?.enabled === true,
+        };
+      }, current);
+      assert.ok(kept, 'the install did not keep the page that registered it');
+      assert.ok(preloading, 'the activation did not turn on navigation preload');
     } finally {
       await page.close();
     }

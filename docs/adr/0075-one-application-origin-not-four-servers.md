@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-08-31
-- Affects: `cli/origin/`, `cli/dev/serve.mjs`, `cli/test/support/artifact-origin.mjs`, `tools/benchmark/origin.mjs`, `example/server/static.mjs`, `web-test-runner.config.mjs`
+- Affects: `cli/origin/`, `cli/dev/serve.mjs`, `cli/delivery/prerender.mjs`, `cli/test/support/artifact-origin.mjs`, `tools/benchmark/origin.mjs`, `example/server/static.mjs`, `web-test-runner.config.mjs`
 
 ## Context
 
@@ -25,7 +25,7 @@ The origin enforces three shared rules.
 - A bad percent escape or an embedded NUL gets a 403.
 - A file carries a weak `ETag` built from its size and mtime, and a matching `If-None-Match` gets a 304.
 
-The origin has no `proxy` option. `srl serve --proxy <prefix>=<origin>` is the dev server's own `route`. It forwards the request and passes status and headers back unchanged, rewriting only `Host`. The prefix isn't stripped and matches whole path segments, so `/api` never matches `/apiary`. The proxy runs before the method check and the fallback, so `POST /api/session` reaches the backend and a missing endpoint 404s from the backend. An application whose session is a backend cookie develops on one origin, the same way it deploys.
+The origin has no `proxy` option. `srl serve --proxy <prefix>=<origin>` enters the forwarding rule in `cli/origin/forwarding.mjs` through the dev server's own `route`, and the prerender enters it the same way (ADR-0149). The rule forwards the request and passes status and headers back unchanged, rewriting only `Host`. The prefix isn't stripped and matches whole path segments, so `/api` never matches `/apiary`. The proxy runs before the method check and the fallback, so `POST /api/session` reaches the backend and a missing endpoint 404s from the backend. An application whose session is a backend cookie develops on one origin, the same way it deploys.
 
 ## Consequences
 

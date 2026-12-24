@@ -6,9 +6,14 @@
  * linked palette stylesheet (`@components/theme-default.css` by default), so both work
  * before JavaScript runs and follow `prefers-color-scheme` under `system`. A registered
  * theme supplies its tokens through this module instead.
+ *
+ * The colour scheme and the default target come from the page environment, read when
+ * the theme is first configured or set. ADR-0147.
  */
 
-import { computed, signal } from '@core/foundation/reactive.js';
+import { pageEnvironment } from '@core/foundation/environment.js';
+import { computed, scopedSignal, signal } from '@core/foundation/reactive.js';
+import { scoped } from '@core/foundation/scope.js';
 import { migrateLegacyKey, savePreference } from '@core/preferences/persistence.js';
 
 /** @import { ThemeConfig, ThemeDefinition, ThemePreference } from '@core/appearance/types.js' */
@@ -22,41 +27,58 @@ const STATE_COMPONENT = 'theme';
 const THEME_STATE_VERSION = 1;
 const DEFAULT_STORAGE_KEY = 'ui.theme';
 const BUILTIN_NAMES = /** @type {const} */ (['light', 'dark']);
-const media = window.matchMedia('(prefers-color-scheme: dark)');
 
-/** @type {Map<string, ThemeDefinition>} */
-const definitions = new Map([
-  ['light', { colorScheme: 'light', tokens: {} }],
-  ['dark', { colorScheme: 'dark', tokens: {} }],
-]);
+/**
+ * What one application configured, one per application scope. ADR-0152.
+ *
+ * `target` is the element the theme applies to, or null when there is none, as on a
+ * server. It is undefined until the environment is first read. `unwatch` stops
+ * following the environment's colour scheme, and is undefined until then too.
+ *
+ * @typedef {{
+ *   definitions: Map<string, ThemeDefinition>,
+ *   target: HTMLElement | null | undefined,
+ *   storageKey: string,
+ *   configured: boolean,
+ *   appliedTokens: Set<string>,
+ *   unwatch: (() => void) | undefined,
+ * }} ThemeState
+ */
+
+const themeState = scoped(
+  /** @returns {ThemeState} */
+  () => ({
+    definitions: new Map([
+      ['light', { colorScheme: 'light', tokens: {} }],
+      ['dark', { colorScheme: 'dark', tokens: {} }],
+    ]),
+    target: undefined,
+    storageKey: DEFAULT_STORAGE_KEY,
+    configured: false,
+    appliedTokens: new Set(),
+    unwatch: undefined,
+  }),
+);
 
 /** The selected theme name, including the special `system` preference. */
 /** @type {import('@core/foundation/types.js').Signal<ThemePreference>} */
-export const theme = signal(/** @type {ThemePreference} */ ('system'));
+export const theme = scopedSignal(() => signal(/** @type {ThemePreference} */ ('system')));
 
-const systemDark = signal(media.matches);
+/** Whether the environment prefers dark. Light until the environment is first read. */
+const systemDark = scopedSignal(() => signal(false));
 
 /** The concrete theme whose tokens are applied to the document. */
-export const resolvedTheme = computed(() =>
-  theme.value === 'system' ? (systemDark.value ? 'dark' : 'light') : theme.value,
+export const resolvedTheme = scopedSignal(() =>
+  computed(() =>
+    theme.value === 'system' ? (systemDark.value ? 'dark' : 'light') : theme.value,
+  ),
 );
 
 /** Names an application can show in a theme picker, in registration order. */
 /** @type {import('@core/foundation/types.js').Signal<ReadonlyArray<ThemePreference>>} */
-export const availableThemes = signal(
-  /** @type {ReadonlyArray<ThemePreference>} */ (['system', ...BUILTIN_NAMES]),
+export const availableThemes = scopedSignal(() =>
+  signal(/** @type {ReadonlyArray<ThemePreference>} */ (['system', ...BUILTIN_NAMES])),
 );
-
-let target = document.documentElement;
-let storageKey = DEFAULT_STORAGE_KEY;
-let configured = false;
-/** @type {Set<string>} */
-const appliedTokens = new Set();
-
-media.addEventListener('change', (event) => {
-  systemDark.value = event.matches;
-  if (theme.peek() === 'system') applyTheme();
-});
 
 /**
  * Register custom themes and restore the starting preference.
@@ -64,16 +86,19 @@ media.addEventListener('change', (event) => {
  * @param {ThemeConfig} [next]
  */
 export function configureTheme(next = {}) {
-  const nextTarget = next.target ?? document.documentElement;
-  if (configured && target !== nextTarget) {
+  const state = themeState();
+  const { definitions, target, appliedTokens } = state;
+  const environment = readEnvironment();
+  const nextTarget = next.target ?? environment.documentElement;
+  if (state.configured && target !== undefined && target !== null && target !== nextTarget) {
     for (const token of appliedTokens) target.style.removeProperty(token);
     delete target.dataset.theme;
     delete target.dataset.themePreference;
     target.style.colorScheme = '';
     appliedTokens.clear();
   }
-  target = nextTarget;
-  storageKey = next.storageKey ?? DEFAULT_STORAGE_KEY;
+  state.target = nextTarget;
+  state.storageKey = next.storageKey ?? DEFAULT_STORAGE_KEY;
 
   for (const name of [...definitions.keys()]) {
     if (!BUILTIN_NAMES.includes(/** @type {'light' | 'dark'} */ (name))) definitions.delete(name);
@@ -89,7 +114,7 @@ export function configureTheme(next = {}) {
   const stored = readPreference();
   const starting = stored !== undefined && isKnownTheme(stored) ? stored : fallback;
 
-  configured = true;
+  state.configured = true;
   setTheme(starting, { persist: false });
 }
 
@@ -121,9 +146,10 @@ export function registerTheme(name, definition, publish = true) {
     }
   }
 
-  definitions.set(name, { colorScheme: definition.colorScheme, tokens });
+  const state = themeState();
+  state.definitions.set(name, { colorScheme: definition.colorScheme, tokens });
   if (publish) publishAvailableThemes();
-  if (configured && resolvedTheme.peek() === name) applyTheme();
+  if (state.configured && resolvedTheme.peek() === name) applyTheme();
 }
 
 /**
@@ -139,32 +165,36 @@ export function setTheme(name, options = {}) {
 
   if (options.persist === false) return;
   // A failed save returns `false`, as in private browsing, and the theme still applies.
-  savePreference(STATE_COMPONENT, storageKey, name, {
+  savePreference(STATE_COMPONENT, themeState().storageKey, name, {
     schemaVersion: THEME_STATE_VERSION,
   });
 }
 
 function applyTheme() {
+  // Null means no element, so only undefined reads the environment.
+  const state = themeState();
+  if (state.target === undefined) state.target = readEnvironment().documentElement;
+  const { target: element, definitions, appliedTokens } = state;
   const resolved = resolvedTheme.peek();
   const definition = definitions.get(resolved);
-  if (definition === undefined) return;
+  if (definition === undefined || element === null) return;
 
-  target.dataset.theme = resolved;
-  target.dataset.themePreference = theme.peek();
-  target.style.colorScheme = definition.colorScheme;
+  element.dataset.theme = resolved;
+  element.dataset.themePreference = theme.peek();
+  element.style.colorScheme = definition.colorScheme;
 
-  for (const token of appliedTokens) target.style.removeProperty(token);
+  for (const token of appliedTokens) element.style.removeProperty(token);
   appliedTokens.clear();
 
   const entries = /** @type {Array<[string, string]>} */ (
     Object.entries(definition.tokens ?? {})
   );
   for (const [token, value] of entries) {
-    target.style.setProperty(token, value);
+    element.style.setProperty(token, value);
     appliedTokens.add(token);
   }
 
-  target.dispatchEvent(
+  element.dispatchEvent(
     new CustomEvent('themechange', {
       detail: { theme: theme.peek(), resolvedTheme: resolved },
       bubbles: true,
@@ -173,16 +203,34 @@ function applyTheme() {
   );
 }
 
+/**
+ * Read the colour scheme from the installed environment and follow it from now on.
+ * `configureTheme` reads afresh each time, so a newly installed environment takes over.
+ *
+ * @returns {import('@core/foundation/types.js').PageEnvironment}
+ */
+function readEnvironment() {
+  const state = themeState();
+  const environment = pageEnvironment();
+  state.unwatch?.();
+  systemDark.value = environment.colorScheme === 'dark';
+  state.unwatch = environment.watchColorScheme((scheme) => {
+    systemDark.value = scheme === 'dark';
+    if (theme.peek() === 'system') applyTheme();
+  });
+  return environment;
+}
+
 function publishAvailableThemes() {
   availableThemes.value = /** @type {ReadonlyArray<ThemePreference>} */ ([
     'system',
-    ...definitions.keys(),
+    ...themeState().definitions.keys(),
   ]);
 }
 
 /** @param {string} name @returns {boolean} */
 function isKnownTheme(name) {
-  return name === 'system' || definitions.has(name);
+  return name === 'system' || themeState().definitions.has(name);
 }
 
 /** @param {string} name */
@@ -202,6 +250,7 @@ function assertKnownTheme(name) {
  * @returns {string | undefined}
  */
 function readPreference() {
+  const { storageKey } = themeState();
   return migrateLegacyKey(STATE_COMPONENT, storageKey, storageKey, {
     schemaVersion: THEME_STATE_VERSION,
     accept: (raw) => (isKnownTheme(raw) ? raw : undefined),

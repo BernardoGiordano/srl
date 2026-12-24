@@ -385,6 +385,7 @@ async function readArtifactOrigin(app) {
     report,
     publicDir: join(root, report.public),
     csp: report.security.csp,
+    documents: report.documents,
     assets: report.files
       .filter((file) => file.cache === 'immutable' && file.path.startsWith(`${report.public}/`))
       .map((file) => `/${file.path.slice(report.public.length + 1)}`),

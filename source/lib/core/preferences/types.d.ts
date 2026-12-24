@@ -11,7 +11,7 @@ export interface KeyValueStorage {
 }
 
 export interface PreferencesConfig {
-  /** Defaults to browser localStorage. */
+  /** Defaults to the page environment's `localStorage`. */
   readonly storage?: KeyValueStorage;
   /** Key namespace. Defaults to `ui.component-state`. */
   readonly prefix?: string;

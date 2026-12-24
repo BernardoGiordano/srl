@@ -530,7 +530,7 @@ void test('the artifact origin serves production headers, compression, fallback 
   const immutable = 'public, max-age=31536000, immutable';
   const revalidate = 'private, no-cache';
   await mkdir(join(publicDir, 'assets'));
-  await writeFile(join(publicDir, 'index.html'), '<!doctype html><title>artifact</title>');
+  await writeFile(join(publicDir, 'index.csr.html'), '<!doctype html><title>artifact</title>');
   await writeFile(join(publicDir, 'app.manifest.json'), '{}\n');
   await writeFile(join(publicDir, 'assets', 'app-deadbeef.js'), `export default ${'1'.repeat(2048)};\n`);
 
@@ -540,6 +540,7 @@ void test('the artifact origin serves production headers, compression, fallback 
       artifact: {
         publicDir,
         csp,
+        documents: [{ path: 'public/index.csr.html', route: null, fallback: true }],
         cache: { immutable, revalidate },
         assets: ['/assets/app-deadbeef.js'],
       },

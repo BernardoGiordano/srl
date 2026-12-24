@@ -50,6 +50,64 @@ export interface DeactivateContext {
  */
 export type DeactivateGuard = (context: DeactivateContext) => boolean | Promise<boolean>;
 
+/** What a resolver is told about the level whose data it fetches. */
+export interface ResolveContext {
+  /** The level being resolved. */
+  readonly route: RouteDef;
+  /**
+   * The params this level's path and its ancestors' paths declare. A child's params
+   * aren't here, so a layout's data never depends on which child is open.
+   */
+  readonly params: Readonly<Record<string, string>>;
+  /**
+   * Aborts when a newer navigation starts, a sibling resolver fails or the router
+   * stops. Pass it to `fetch` or a service call.
+   */
+  readonly signal: AbortSignal;
+}
+
+/**
+ * Fetches one value a level renders. Its result is assigned to the level's element
+ * as a property before the element is placed, like `MountRequest.props`. A
+ * rejection fails the navigation, which rolls back and reports through
+ * `navigationError`.
+ */
+export type RouteResolver = (context: ResolveContext) => unknown;
+
+/**
+ * One `<meta>` a route writes into the document's head. Open Graph names its tags with
+ * `property`, and everything else, Twitter's cards included, uses `name`.
+ */
+export type HeadMeta =
+  | { readonly name: string; readonly property?: undefined; readonly content: string }
+  | { readonly property: string; readonly name?: undefined; readonly content: string };
+
+/**
+ * What one level writes into the document's head. Angular's route `title` and
+ * `Meta` service. The chain's heads merge root first, and a deeper level wins a
+ * title or a `<meta>` with the same name or property. A tag no level names shows
+ * what the fallback document says.
+ */
+export interface RouteHead {
+  readonly title?: string;
+  readonly meta?: readonly HeadMeta[];
+}
+
+/** What a head function is told about its level. */
+export interface HeadContext {
+  /** The level whose head this is. */
+  readonly route: RouteDef;
+  /** The params this level's path and its ancestors' paths declare. */
+  readonly params: Readonly<Record<string, string>>;
+  /**
+   * What the level's resolvers returned, keyed as in `resolve`. A retained level's
+   * data is what it holds. Empty for a route without `resolve`.
+   */
+  readonly data: Readonly<Record<string, unknown>>;
+  readonly pathname: string;
+  readonly query: URLSearchParams;
+}
+
 /** One entry in the route table. Angular's `Route`. */
 export interface RouteDef {
   /**
@@ -82,6 +140,30 @@ export interface RouteDef {
    * in place.
    */
   readonly canDeactivate?: DeactivateGuard;
+  /**
+   * Data the level renders, keyed by the element property that receives it. Angular's
+   * `resolve`. Every resolver on the matched chain runs after the guards, in parallel
+   * with the module fetch, and the navigation commits only once all of them settle.
+   *
+   * A retained level resolves again only when its own params change. A query change
+   * resolves nothing, so data that follows the query stays in a `resource`.
+   */
+  readonly resolve?: Readonly<Record<string, RouteResolver>>;
+  /**
+   * The document head this level writes, or a function of its resolved data. Every
+   * level of the matched chain runs it after the resolvers, and a head that throws
+   * fails the navigation. The router writes the merged head when the navigation
+   * commits, and a prerendered document carries it. ADR-0157.
+   *
+   * A value read from a signal is read once per navigation.
+   */
+  readonly head?: RouteHead | ((context: HeadContext) => RouteHead);
+  /**
+   * The HTTP status a server answers this route with, such as 404 on a catch-all. The
+   * deepest level that names one wins, and 200 is the default. A browser and a static
+   * host ignore it. ADR-0162.
+   */
+  readonly status?: number;
   /**
    * Child routes, rendered into this route's `<x-route-outlet>`. A parent never
    * matches alone, so give it a child with `path: ''` to render at its own URL.

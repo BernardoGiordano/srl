@@ -7,17 +7,21 @@
  * is manual. Authored children are captured before the first render and put back at
  * `<x-content>` markers after each render. The authoring syntax matches the native
  * API.
+ *
+ * `@core/elements/takeover.js` says which children are authored, because a host may
+ * upgrade over its own earlier render. ADR-0143.
  */
 
 import { defineElementDefault } from '@core/elements/element-defaults.js';
+import { MARKER_TAG, claimChildren, holdsViews, restoreViews } from '@core/elements/takeover.js';
 
 /** @import { ContentBuckets } from '@core/elements/types.js' */
 
 /** Slot name used for children that carry no `slot` attribute. */
 const DEFAULT_SLOT = '';
 
-const MARKER_TAG = 'x-content';
-const HOST_ATTR = 'data-projects-content';
+/** What `claimChildren` marks every host with. */
+const HOST = '[data-projects-content]';
 
 /**
  * The marker uses `display: contents`, so it disappears from layout. A wrapper
@@ -47,18 +51,21 @@ if (!customElements.get(MARKER_TAG)) {
  * Non-elements go to the default slot. A comment has no `slot` attribute, so a named
  * slot needs a whole element.
  *
- * Every host is marked, with or without children. The mark tells an ancestor's
- * `projectContent` where its markers end. ADR-0141.
- *
  * @param {Element} host
  * @returns {ContentBuckets}
  * @internal
  */
 export function captureContent(host) {
-  host.setAttribute(HOST_ATTR, '');
+  return sortIntoBuckets(claimChildren(host));
+}
 
-  const nodes = Array.from(host.childNodes);
-
+/**
+ * Group nodes by slot name and detach them.
+ *
+ * @param {readonly Node[]} nodes
+ * @returns {ContentBuckets}
+ */
+function sortIntoBuckets(nodes) {
   // A host with only whitespace doesn't project. Treating it as projecting would
   // make its first render synchronous and keep its buckets alive.
   const meaningful = nodes.some(
@@ -104,11 +111,12 @@ export function captureContent(host) {
  * @internal
  */
 export function projectContent(host, buckets) {
+  restoreViews(host);
   if (buckets.size === 0) return;
 
   for (const marker of host.querySelectorAll(MARKER_TAG)) {
     // Skip markers that belong to a nested component.
-    if (marker.closest(`[${HOST_ATTR}]`) !== host) continue;
+    if (marker.closest(HOST) !== host) continue;
 
     const bucket = buckets.get(marker.getAttribute('name') ?? DEFAULT_SLOT);
     if (bucket === undefined || bucket.length === 0) continue;
@@ -133,4 +141,18 @@ function liveNodes(bucket) {
     }
   }
   return Array.from(bucket);
+}
+
+/**
+ * Whether the host holds detached nodes that its first render puts back. Such a host
+ * renders synchronously on connect, because a parent's `firstUpdated` can observe
+ * the gap. ADR-0019.
+ *
+ * @param {Element} host
+ * @param {ContentBuckets} buckets
+ * @returns {boolean}
+ * @internal
+ */
+export function holdsDetachedNodes(host, buckets) {
+  return buckets.size > 0 || holdsViews(host);
 }

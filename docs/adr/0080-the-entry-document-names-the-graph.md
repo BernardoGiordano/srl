@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-08-28
-- Affects: `cli/delivery/entry-hints.mjs`, `cli/delivery/build.mjs`, `cli/test/entry-hints.test.mjs`
+- Affects: `cli/delivery/document-head.mjs`, `cli/delivery/build.mjs`, `cli/test/document-head.test.mjs`
 
 ## Context
 
@@ -56,8 +56,8 @@ honest shape: one prunes a source file, the other projects a graph.
 
 ## Decision
 
-**`cli/delivery/entry-hints.mjs` projects the report onto the document.** It exports two
-pure functions. `entryHints(facts)` takes the `entry`, `chunks` and `security` fields of a
+**`cli/delivery/document-head.mjs` projects the report onto the document.** Two of its
+pure functions do this. `entryHints(facts)` takes the `entry`, `chunks` and `security` fields of a
 report and returns an ordered hint list; `withEntryHints(html, facts)` writes that list
 into the document, immediately before the module script that starts the application.
 
@@ -97,7 +97,9 @@ it runs.
 **Route chunks are deliberately absent.** Which route a visitor lands on is not a build
 fact, and a document that preloaded all of them would trade a round trip for the whole
 application's bytes. The entry's own dynamic imports are the boundary, because they are the
-ones taken unconditionally.
+ones taken unconditionally. This holds for the fallback, which answers every URL. A
+prerendered document answers one route, and
+[ADR-0153](0153-a-prerendered-document-has-its-own-head.md) gives it that route's files.
 
 **Locale bundles are absent, for a different reason.** `configureI18n` loads the locale
 `preferredLocale()` negotiates, from a stored preference and `navigator.languages`. A

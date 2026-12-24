@@ -8,6 +8,8 @@
  *                 the tree can't carry it out.
  *   createWithin  The same write, which also refuses anything already at the path,
  *                 a symbolic link included. `entryWithin` reads what is there first.
+ *   replaceWithin The same write into a tree a server is reading. A reader gets the
+ *                 old file or the new one, never part of either.
  *   admitOutput   A directory is replaced only when a previous build wrote it, which
  *                 its `artifact.json` says, unless the caller forces it. A directory
  *                 that holds the project or the home directory is never replaced.
@@ -18,6 +20,7 @@
  * A scaffold never replaces a file, so it uses `entryWithin` and `createWithin`.
  */
 
+import { randomUUID } from 'node:crypto';
 import {
   copyFile,
   lstat,
@@ -74,6 +77,28 @@ export function within(root, path) {
  */
 export async function writeWithin(root, path, bytes) {
   await writeFile(await prepare(root, path), bytes);
+}
+
+/**
+ * Write `bytes` to `path` inside `root` by renaming a finished file into place.
+ *
+ * The temporary file sits in the same directory under a dot name, which no srl origin
+ * serves, and goes if the write fails.
+ *
+ * @param {string} root
+ * @param {string} path
+ * @param {string | Uint8Array} bytes
+ */
+export async function replaceWithin(root, path, bytes) {
+  const target = await prepare(root, path);
+  const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}`);
+  try {
+    await writeFile(temporary, bytes, { flag: 'wx' });
+    await rename(temporary, target);
+  } catch (cause) {
+    await rm(temporary, { force: true });
+    throw cause;
+  }
 }
 
 /**

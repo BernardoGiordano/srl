@@ -579,6 +579,7 @@ export async function verifyDependencies() {
    * once per application.
    */
   const PREFERENCE_OWNER = join(LIB, 'core', 'preferences', 'persistence.js');
+  const PAGE_ENVIRONMENT = join(LIB, 'core', 'foundation', 'environment.js');
   const AUTH_SOURCE = join(LIB, 'auth') + sep;
   /** @type {Set<string>} */
   const storageReported = new Set();
@@ -1072,9 +1073,13 @@ export async function verifyDependencies() {
      * one failure policy. ADR-0015. This check makes a second module reaching for
      * `localStorage` itself impossible.
      *
-     * Three things are exempt, deliberately and by path.
+     * Four things are exempt, deliberately and by path.
      *
-     *  - The owning module, which is where the one `globalThis.localStorage` lives.
+     *  - The owning module, which reads the store as the page environment's
+     *    `localStorage`.
+     *  - The page environment, whose browser adapter is where the one
+     *    `globalThis.localStorage` lives. ADR-0147. The field shares the global's name,
+     *    so any other module reading it is refused here too.
      *  - `source/lib/auth/`, because tokens are a different seam with a different
      *    threat model. Its stores hold nothing in web storage today, using memory, an
      *    HttpOnly cookie or a non-extractable IndexedDB key, and the day one needs to
@@ -1118,6 +1123,7 @@ export async function verifyDependencies() {
       if (
         record.storage.length === 0 ||
         record.path === PREFERENCE_OWNER ||
+        record.path === PAGE_ENVIRONMENT ||
         isTestSource(record.path)
       ) {
         continue;

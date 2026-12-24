@@ -7,7 +7,7 @@ import test from 'node:test';
 import { PROBE_CONTROL_PIN, PROBE_CONTROL_URL, PROBE_EMPTY_URL, PROBE_PIN, PROBE_SPECIFIER, PROBE_URL } from '@srljs/core/lib/core/foundation/pins.js';
 
 import { buildArtifact, buildRemoteArtifact, composeArtifact, productionHtml } from '../delivery/build.mjs';
-import { entryHints } from '../delivery/entry-hints.mjs';
+import { entryHints } from '../delivery/document-head.mjs';
 import { minifyTemplate } from '../delivery/template-html.mjs';
 import { prepareRemoteRelease } from '../delivery/remote-release.mjs';
 import { REPO, apps, walk } from '../layout.mjs';
@@ -115,6 +115,17 @@ void test('example composes independently verified Remote artifacts', async () =
         .every((module) => !module.startsWith('example/remotes/')),
       'shell artifact bundled a Remote implementation',
     );
+
+    // The application's small startup modules share one chunk. The root module is
+    // outside it, because startup evaluates it last. ADR-0156.
+    const startup = shellChunks.filter((chunk) => chunk.path.startsWith('assets/startup-'));
+    assert.equal(startup.length, 1);
+    const startupModules = startup[0]?.modules ?? [];
+    assert.ok(startupModules.includes('example/src/services/sales-service.js'));
+    assert.ok(startupModules.every((module) => module.startsWith('example/src/')));
+    assert.ok(!startupModules.includes('example/src/app-root.js'));
+    assert.ok(!startupModules.includes('example/src/main.js'));
+
     const shared = /** @type {Record<string, string>} */ (shell.shared);
     assert.deepEqual(Object.keys(shared), [...billingTransport.shared].sort());
     assert.ok(Object.values(shared).every((url) => /^\/assets\/shared\//u.test(url)));
@@ -287,7 +298,7 @@ void test('example composes independently verified Remote artifacts', async () =
       recomposed.remotes.find((remote) => remote.name === 'analytics')?.url,
       analyticsTransport.url,
     );
-    const mutableCompositionPaths = new Set(['public/app.manifest.json', 'public/index.html']);
+    const mutableCompositionPaths = new Set(['public/app.manifest.json', 'public/index.csr.html', 'public/index.html']);
     /** @param {{ files: ArtifactFile[] }} report */
     const implementationFiles = (report) =>
       filesOf(report).filter((file) => !mutableCompositionPaths.has(file.path));

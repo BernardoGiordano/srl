@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer, request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+
+import { forwarding, parseUpstream, upstreamFor } from '../origin/forwarding.mjs';
+import { serveOrigin } from '../origin/index.mjs';
+
+/**
+ * The forwarding rule on its own, behind a bare origin. `serve-proxy.test.mjs` pins
+ * what `srl serve` forwards. This file pins the parsing, the matching and the
+ * read-only mode the prerender uses.
+ */
+
+const BUILD = fileURLToPath(new URL('../delivery/build.mjs', import.meta.url));
+const REPO = fileURLToPath(new URL('../..', import.meta.url));
+
+/** An upstream that records each request and answers with what it saw. */
+async function upstream() {
+  /** @type {Array<{ method: string, url: string }>} */
+  const seen = [];
+  const server = createServer((incoming, response) => {
+    seen.push({ method: incoming.method ?? '', url: incoming.url ?? '' });
+    incoming.resume();
+    incoming.on('end', () => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ method: incoming.method, url: incoming.url }));
+    });
+  });
+  server.on('upgrade', (incoming, socket) => {
+    seen.push({ method: 'UPGRADE', url: incoming.url ?? '' });
+    socket.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n');
+  });
+  await new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => { resolve(undefined); });
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+  return {
+    origin: new URL(`http://127.0.0.1:${String(port)}`),
+    seen,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+/**
+ * An empty origin whose only route is a read-only forwarding of /api.
+ *
+ * @param {URL} origin
+ */
+async function readOnlyOrigin(origin) {
+  const dir = await mkdtemp(join(tmpdir(), 'forwarding-'));
+  const forwards = forwarding([{ prefix: '/api', origin }], { readOnly: true });
+  const running = await serveOrigin({ mounts: [['/', dir]], route: forwards.route });
+  running.server.on('upgrade', forwards.upgrade);
+  return {
+    base: running.url,
+    close: async () => {
+      forwards.close();
+      await running.close();
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+/**
+ * The status an upgrade request gets.
+ *
+ * @param {string} url
+ * @returns {Promise<number | undefined>}
+ */
+function upgradeStatus(url) {
+  return new Promise((done, failed) => {
+    const asked = request(url, { headers: { Connection: 'Upgrade', Upgrade: 'echo' } });
+    asked.on('upgrade', (response, socket) => {
+      socket.destroy();
+      done(response.statusCode);
+    });
+    asked.on('response', (response) => {
+      response.resume();
+      done(response.statusCode);
+    });
+    asked.on('error', failed);
+    asked.end();
+  });
+}
+
+void test('an upstream is <prefix>=<origin>, and the trailing slash is dropped', () => {
+  const parsed = parseUpstream('/api/=http://127.0.0.1:8001');
+  assert.equal(parsed.prefix, '/api');
+  assert.equal(parsed.origin.origin, 'http://127.0.0.1:8001');
+  assert.equal(parseUpstream('/feed.xml=https://example.org').prefix, '/feed.xml');
+
+  assert.throws(() => parseUpstream('/api'), /--proxy \/api is not <prefix>=<origin>/u);
+  assert.throws(() => parseUpstream('api/=http://127.0.0.1:1'), /prefix api\/ does not start with "\/"/u);
+  assert.throws(() => parseUpstream('/api/=notaurl'), /origin notaurl is not a URL/u);
+  assert.throws(() => parseUpstream('/api/=ftp://host/'), /is not http or https/u);
+});
+
+void test('a prefix matches on a segment boundary, and the first match wins', () => {
+  const inner = parseUpstream('/api/admin=http://127.0.0.1:2');
+  const outer = parseUpstream('/api=http://127.0.0.1:1');
+  const upstreams = [inner, outer];
+  assert.equal(upstreamFor('/api', upstreams), outer);
+  assert.equal(upstreamFor('/api/site', upstreams), outer);
+  assert.equal(upstreamFor('/api/admin/users', upstreams), inner);
+  assert.equal(upstreamFor('/apiary', upstreams), null);
+  assert.equal(upstreamFor('/', upstreams), null);
+});
+
+void test('a read-only forwarding passes GET and HEAD and refuses every other method', async () => {
+  const api = await upstream();
+  const origin = await readOnlyOrigin(api.origin);
+  try {
+    const read = await fetch(`${origin.base}/api/posts?tag=x`);
+    assert.equal(read.status, 200);
+    assert.deepEqual(await read.json(), { method: 'GET', url: '/api/posts?tag=x' });
+    assert.equal((await fetch(`${origin.base}/api/posts`, { method: 'HEAD' })).status, 200);
+
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      const write = await fetch(`${origin.base}/api/visits`, { method, body: '{}' });
+      assert.equal(write.status, 405, `${method} is refused`);
+      assert.equal(write.headers.get('allow'), 'GET, HEAD');
+      assert.equal((await write.json()).error, 'read_only');
+    }
+
+    // Outside the prefix, the origin's own rules answer.
+    assert.equal((await fetch(`${origin.base}/apiary`)).status, 404);
+
+    assert.deepEqual(api.seen, [
+      { method: 'GET', url: '/api/posts?tag=x' },
+      { method: 'HEAD', url: '/api/posts' },
+    ]);
+  } finally {
+    await origin.close();
+    api.close();
+  }
+});
+
+void test('a read-only forwarding refuses an upgrade before the upstream sees it', async () => {
+  const api = await upstream();
+  const origin = await readOnlyOrigin(api.origin);
+  try {
+    assert.equal(await upgradeStatus(`${origin.base}/api/socket`), 405);
+    assert.equal(await upgradeStatus(`${origin.base}/socket`), 404);
+    assert.deepEqual(api.seen, []);
+  } finally {
+    await origin.close();
+    api.close();
+  }
+});
+
+void test('a browser that hangs up mid-answer ends the upstream request', async () => {
+  /** @type {(value?: unknown) => void} */
+  let ended = () => undefined;
+  const upstreamClosed = new Promise((resolve) => { ended = resolve; });
+  const api = createServer((_incoming, response) => {
+    response.on('close', ended);
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+    response.write('the first of many chunks');
+  });
+  await new Promise((resolve) => {
+    api.listen(0, '127.0.0.1', () => { resolve(undefined); });
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (api.address());
+  const origin = await readOnlyOrigin(new URL(`http://127.0.0.1:${String(port)}`));
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  try {
+    const hangUp = new AbortController();
+    const answer = await fetch(`${origin.base}/api/media/large.webp`, { signal: hangUp.signal });
+    assert.equal(answer.status, 200);
+    hangUp.abort();
+
+    const outcome = await Promise.race([
+      upstreamClosed.then(() => 'closed'),
+      new Promise((resolve) => { timer = setTimeout(resolve, 2000, 'still open'); }),
+    ]);
+    assert.equal(outcome, 'closed');
+  } finally {
+    clearTimeout(timer);
+    await origin.close();
+    api.closeAllConnections();
+    api.close();
+  }
+});
+
+/**
+ * Run the build's CLI and return its exit code and stderr. Every case here fails
+ * while reading its flags, so nothing is built.
+ *
+ * @param {string[]} args
+ */
+async function build(args) {
+  const child = spawn(process.execPath, [BUILD, '--app', 'example', ...args], {
+    cwd: REPO,
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += String(chunk); });
+  const code = await new Promise((resolve) => child.on('exit', resolve));
+  return { code, stderr };
+}
+
+void test('srl build refuses --proxy without --prerender, and a malformed --proxy', async () => {
+  const alone = await build(['--proxy', '/api/=http://127.0.0.1:8001']);
+  assert.equal(alone.code, 1);
+  assert.match(alone.stderr, /--proxy forwards a prerender's reads, so it needs --prerender/u);
+
+  const malformed = await build(['--prerender', '/login', '--proxy', '/api']);
+  assert.equal(malformed.code, 1);
+  assert.match(malformed.stderr, /--proxy \/api is not <prefix>=<origin>/u);
+});

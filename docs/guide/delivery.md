@@ -137,12 +137,26 @@ order or the startup steps.
       crossorigin integrity="sha384-…">
 ```
 
+The build puts the application's small startup modules in one chunk named
+`startup`. It holds what the entry module imports statically, such as services.
+The library keeps its own chunk, and so does any module over 10 KB of source.
+Changing one service makes a returning visitor download that chunk again.
+[ADR-0156](../adr/0156-small-startup-modules-share-a-chunk.md) has the
+measurements.
+
 The build also generates `public/sw.js` from the artifact report. It
-precaches the entry graph and its templates, each fetched against its
-import-map pin. Hash-named assets use cache-first, and the worker stores a
-response only when its request carried integrity. Fixed URLs use
-network-first with an offline fallback. The worker leaves remote assets to
+precaches the fallback document, the entry graph and its templates, each file
+fetched against its import-map pin. Hash-named assets use cache-first, and the
+worker stores a response only when its request carried integrity. Fixed URLs
+use network-first with an offline fallback. The worker leaves remote assets to
 their own deployer.
+
+Navigations go to the network first, through navigation preload. The worker
+keeps each document a navigation brings, and its install keeps the page that
+registered it. Offline, a page the visitor loaded opens from that copy, and
+any other path gets the fallback.
+[ADR-0154](../adr/0154-the-worker-keeps-the-pages-a-visitor-opens.md) records
+why route documents are not precached.
 
 An application opts into registration after startup.
 
@@ -150,15 +164,19 @@ An application opts into registration after startup.
 import { registerServiceWorker } from '@srljs/core';
 
 await startApplication({ /* … */ });
-await registerServiceWorker();
+void registerServiceWorker();
 ```
+
+Registration waits for the first navigation to settle and the page to load,
+so the install never competes with the first view. An application without a
+router passes `after`, a promise registration waits for instead.
 
 Registering the worker extends the page's trust to `sw.js`. Import-map pins
 cover module and fetch requests, but the browser loads a worker script outside
 the import map, and registration has no integrity option. Hashing `sw.js`
 before registering would not help, because the browser fetches it again to
 install it. A registered worker can answer every request on its scope, so
-deploy and protect `sw.js` exactly as you protect `index.html`. Leave
+deploy and protect `sw.js` exactly as you protect the documents. Leave
 registration off where an attacker could change a static response. Nothing
 in `app.manifest.json` registers a worker or changes its URL. Only the
 application's own call does.
@@ -177,6 +195,234 @@ normal build again when the origin is trusted.
 ```bash
 npx srl build --worker retire
 ```
+
+## Serving the artifact
+
+A server answers from `public/`. Each route's document is where a directory index
+finds it, so `/` is `index.html` and `/about` is `about/index.html`. The fallback is
+`index.csr.html`, an empty page that starts the application on any URL. The host
+rewrites every navigation no file answers to it.
+
+```nginx
+location / {
+    try_files $uri $uri/index.html /index.csr.html;
+}
+```
+
+A build that doesn't prerender `/` writes a copy of the fallback to `index.html`. Don't
+rewrite unknown paths to `index.html`. Once `/` is prerendered, that would show the home
+page at every URL that has no document.
+[ADR-0158](../adr/0158-the-fallback-has-its-own-file.md) records the split.
+
+`verify-http` compares a running host with the artifact. It checks each file's bytes and
+`Cache-Control`, the CSP on every document, that each route answers with its own
+document, and that an unknown path answers with the fallback.
+
+```bash
+npx srl verify-http dist/web https://example.com
+```
+
+A host that runs `srl prerender` after an edit serves documents the artifact never saw.
+Add `--refreshed` there. It admits a route's document that runs the build's scripts and
+pins and holds a render, and lists the routes that differ.
+[ADR-0159](../adr/0159-a-refreshed-document-is-verified-by-what-it-runs.md) records the
+rule.
+
+## Prerendered documents
+
+`--prerender` renders a route in headless Chrome at build time and ships its
+document beside the fallback. Give the flag once per route.
+
+```bash
+npx srl build --prerender / --prerender /about
+```
+
+The build seals the fallback first, because the page can't start without its
+import map. It then serves the artifact, opens each route, waits for the
+`srl:navigation` measure and for the render to settle, and writes
+`public/<route>/index.html`. That document is the fallback with its
+`<app-root>` filled and a head of its own, under the same import map.
+When the application starts on it, the document stays on screen until the
+entry navigation has its data. The router then keeps each routed view the
+document carried, and each host replaces its earlier render once.
+[ADR-0148](../adr/0148-the-build-gets-a-document-stage.md) records the stage,
+and [ADR-0150](../adr/0150-the-entry-navigation-keeps-the-carried-chain.md)
+the takeover.
+
+A visitor can click and type before that. The library holds a click on a control that
+isn't live yet and repeats it once its part of the page is, after it gives each changed
+field its value back. Links and forms with an `action` work from the document alone.
+
+A build loads each document it wrote once, as a first visit does, and prints a
+`runtime/takeover` warning for each view or click the live page would drop. The usual
+cause is a guard that sends the visitor elsewhere, or a `<main>` or `<x-route-outlet>`
+inside a component that renders later than its host. The page still works. A field beacon
+can read the same losses as `srl:takeover` User Timing marks.
+[ADR-0161](../adr/0161-one-module-takes-a-carried-page-over.md) records the rules.
+
+- The page reads the fallback's `<html lang>` as the visitor's language.
+- Chrome reaches only the artifact and the upstreams `--proxy` names. A route
+  whose resolvers read an API fails its navigation without one.
+- The build fails for a path that isn't plain or whose first segment names a
+  file the build emits.
+- It also fails when a route redirects, its navigation fails, the page throws,
+  the render holds a `<script>`, or nothing settles within 30 seconds. The other
+  routes still render, so one build names every route that failed.
+- A static host serves the document by its directory index
+  ([Serving the artifact](#serving-the-artifact)).
+
+`--proxy` takes the same `<prefix>=<origin>` as `srl serve`, repeatable, and
+forwards the page's GET and HEAD requests under the prefix. Any other method
+gets a 405, so a prerender never counts a visit or writes data. The build
+reads what the upstream answers, so an upstream with real data gives a
+document with real data.
+
+```bash
+npx srl build --prerender /projects --proxy /api/=http://127.0.0.1:8001
+```
+
+[ADR-0149](../adr/0149-one-forwarding-rule-for-the-dev-server-and-the-prerender.md)
+records the shared rule.
+
+A build renders four routes at once, or fewer on a machine with fewer cores, and
+`srl prerender` renders one. `--concurrency <n>` changes either. More routes at once
+help when the API is far away, and each one takes more memory.
+[ADR-0160](../adr/0160-routes-render-at-once-in-tabs-they-reuse.md) has the
+measurements.
+
+### The document's head
+
+The head holds the compiled stylesheet in a `<style>`, so the render paints from
+the document alone. It also preloads what the page requested while it rendered,
+at low priority. That covers the route's chunks, their templates and the locale
+bundle, and no route declares any of it.
+
+An API read is preloaded only when its response says `Vary: Cookie`, with
+nothing else in `Vary` but `Origin` or `Accept-Encoding`. A preload sends the
+cookie and no header your code adds, and the browser would still give its answer
+to your request. So send `Vary: Cookie` on reads a cookie session decides, and
+`Vary: Authorization` on reads a token decides.
+[ADR-0153](../adr/0153-a-prerendered-document-has-its-own-head.md) records the
+rule.
+
+The head also carries the title and `<meta>` tags the router wrote for the
+route ([The document head](routing.md#the-document-head)). Each one takes the
+place of the fallback's tag of the same name and keeps the fallback's value in
+`data-srl-head`, so a later navigation can give it back.
+[ADR-0157](../adr/0157-a-route-writes-the-documents-head.md) records the head.
+
+### After an edit
+
+A document is as old as its build. `srl prerender` renders routes of a finished
+build again, so a backend can follow an edit without a deploy.
+
+```bash
+npx srl prerender --artifact dist/web --out /srv/site --route /blog --route /blog/hello \
+  --proxy /api/=http://127.0.0.1:8001
+```
+
+`--out` is the directory a server answers from. It must hold the same build as
+the artifact, or the command refuses, because a document pins its own build's
+files. The artifact is never written. A route the build didn't name is added.
+A route that fails keeps its document, the routes that rendered are written, and
+the command exits 1. Run one refresh at a time. To remove a document, delete its
+`index.html`.
+[ADR-0151](../adr/0151-a-document-is-rendered-again-after-its-build.md) records
+the command.
+
+`--record` names a file that keeps what each page read through an upstream, and
+whether it read the clock. With a record, name every route after any edit. A
+route whose reads answer as before keeps its document, and Chrome starts only
+when some route has to render.
+
+```bash
+npx srl prerender --artifact dist/web --out /srv/site --route /blog --route /cv \
+  --proxy /api/=http://127.0.0.1:8001 --record /srv/render-record.json --json
+```
+
+A route renders when the record has no render of it, its document is missing,
+its page read the clock, or one of its reads answers differently. `--json`
+prints each route with `rendered`, the reason, and an `error` that is null unless
+its render failed. A route that failed keeps its record entry, so the next
+refresh renders it again. The first refresh after a deploy renders every route,
+because the record names the build it describes.
+[ADR-0155](../adr/0155-a-refresh-renders-only-what-its-reads-changed.md)
+records the rule.
+
+### Without Chrome
+
+`--renderer node` renders the routes in Node, for `srl build` and `srl prerender`. It
+runs the same chunks over a DOM of the toolchain's own and writes the same documents. On
+santella.dev's 54 routes it takes 2.5 s and 160 MB, and Chrome 4.9 s and 475 MB.
+
+```bash
+npx srl prerender --artifact dist/web --out /srv/site --route /blog \
+  --proxy /api/=http://127.0.0.1:8001 --renderer node
+```
+
+Nothing is laid out there, so a component that measures itself sees an empty box. A route
+that needs a browser API the DOM lacks fails and names it. A build with Chrome also checks
+each takeover, and a build with Node doesn't.
+
+Chrome is the default. It needs `puppeteer-core` and `chrome-launcher` at the versions
+`@srljs/cli` names as peers. `CHROME_PATH` names the Chrome to drive, and
+without it the build uses the first installation it finds.
+
+## Rendering on a server
+
+A Node server can render each request instead, so a visitor gets their own language, theme
+and data in the first response, with a real status.
+
+```js
+import { createServer } from 'node:http';
+import { createRenderer } from '@srljs/cli/server/renderer.mjs';
+
+const renderer = await createRenderer({
+  artifactRoot: 'dist/web',
+  upstreams: ['/api/=http://127.0.0.1:8001'],
+});
+
+createServer(async (request, response) => {
+  // Serve files and forward /api/ before this, as any host does.
+  const page = await renderer.respond(
+    new Request(`https://${request.headers.host}${request.url}`, {
+      method: request.method,
+      headers: Object.entries(request.headers).flatMap(([name, value]) =>
+        typeof value === 'string' ? [[name, value]] : [],
+      ),
+    }),
+  );
+  response.writeHead(page.status, Object.fromEntries(page.headers));
+  response.end(await page.text());
+}).listen(8080);
+```
+
+- The pages render in a worker thread, in the application's own chunks. `main.js` needs no
+  change.
+- A page reads the upstreams with the visitor's cookie, `Authorization` and language, and
+  can't write to them. It can't reach any other origin.
+- The status is the one the matched route names with `status`, or 200. A URL no route
+  matches is a 404, a guard's redirect is a 302, and a page that fails is a 500 with the
+  fallback.
+- The response is `private, no-store`, because it follows who asks.
+- `renderer.close()` stops the thread.
+
+A server sees cookies and no `localStorage`. Keep the saved theme and language in cookies,
+and its pages start with them.
+
+```js
+import { configurePreferences, createCookieStorage, startApplication } from '@srljs/core';
+
+await startApplication({
+  configure: () => configurePreferences({ storage: createCookieStorage() }),
+  // …
+});
+```
+
+A module-level variable is shared by every visitor. Keep a visitor's state in a service or
+in `scoped()` ([The application scope](startup.md#the-application-scope)).
+[ADR-0162](../adr/0162-a-thread-renders-pages-over-a-dom-of-its-own.md) records the
+renderer.
 
 ## The pin table
 

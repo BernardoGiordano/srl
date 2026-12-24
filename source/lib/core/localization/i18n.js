@@ -2,7 +2,8 @@
  * Runtime internationalization that switches language without a reload.
  *
  * It rests on two signals. `t()` reads the message table, so a template that calls it
- * is subscribed, and a new table re-renders exactly those components.
+ * is subscribed, and a new table re-renders exactly those components. Both belong to
+ * the application scope, so two requests on a server never share a language. ADR-0152.
  *
  * A bundle is a URL pattern containing `{locale}` that resolves to JSON. Registered
  * bundles merge, so a micro-frontend can ship its own translations. Keys are flattened
@@ -13,8 +14,10 @@
  * reactive like `t`.
  */
 
+import { pageEnvironment } from '@core/foundation/environment.js';
 import { pinFor, pinned } from '@core/foundation/pins.js';
-import { batch, computed, signal } from '@core/foundation/reactive.js';
+import { batch, computed, scopedSignal, signal } from '@core/foundation/reactive.js';
+import { scoped } from '@core/foundation/scope.js';
 import { registerTemplateGlobals } from '@core/template/expression.js';
 import { migrateLegacyKey, savePreference } from '@core/preferences/persistence.js';
 
@@ -34,34 +37,36 @@ const RTL = new Set(['ar', 'fa', 'he', 'ur']);
 
 /* ── State ─────────────────────────────────────────────────────────────── */
 
-/** @type {I18nConfig} */
-let config = {
-  defaultLocale: 'en',
-  supportedLocales: ['en'],
-  bundles: [],
-};
-
-/** URL patterns contributing messages, in registration order. */
-/** @type {string[]} */
-const patterns = [];
-
 /**
- * The rules a registered pattern loads under. A shell bundle has none.
+ * The bundles one application registered, one per application scope. ADR-0152.
  *
- * @type {Map<string, BundleRules>}
+ * `patterns` lists the URL patterns contributing messages, in registration order.
+ * `rules` holds what a registered pattern loads under, and a shell bundle has none.
+ * `fetched` holds tables by resolved bundle URL, so each bundle is fetched once.
+ *
+ * @typedef {{
+ *   config: I18nConfig,
+ *   patterns: string[],
+ *   rules: Map<string, BundleRules>,
+ *   fetched: Map<string, Promise<MessageTable>>,
+ * }} Bundles
  */
-const rulesByPattern = new Map();
 
-/** Tables by resolved bundle URL, so each bundle is fetched once. */
-/** @type {Map<string, Promise<MessageTable>>} */
-const fetched = new Map();
+const bundles = scoped(
+  /** @returns {Bundles} */
+  () => ({
+    config: { defaultLocale: 'en', supportedLocales: ['en'], bundles: [] },
+    patterns: [],
+    rules: new Map(),
+    fetched: new Map(),
+  }),
+);
 
 /** The active locale. Read it to react to changes; write through `setLocale`. */
-export const locale = signal('en');
+export const locale = scopedSignal(() => signal('en'));
 
 /** Merged message table for the active locale. Read by `t`. */
-/** @type {import('@core/foundation/types.js').Signal<MessageTable>} */
-const messages = signal(emptyTable());
+const messages = scopedSignal(() => signal(emptyTable()));
 
 /**
  * Read-only view of the message table.
@@ -72,17 +77,21 @@ const messages = signal(emptyTable());
  *
  * @type {import('@core/foundation/types.js').ReadonlySignal<MessageTable>}
  */
-export const messageTable = computed(() => messages.value);
+export const messageTable = scopedSignal(() => computed(() => messages.value));
 
 /** True while `setLocale` is fetching bundles. Bind it to disable a picker. */
-export const isLoadingLocale = signal(false);
+export const isLoadingLocale = scopedSignal(() => signal(false));
 
 /** Text direction for the active locale, for `dir` bindings. */
-export const direction = computed(() => (RTL.has(baseLanguage(locale.value)) ? 'rtl' : 'ltr'));
+export const direction = scopedSignal(() =>
+  computed(() => (RTL.has(baseLanguage(locale.value)) ? 'rtl' : 'ltr')),
+);
 
 /** The locales this application offers, with their names in their own language. */
-export const availableLocales = computed(() =>
-  config.supportedLocales.map((code) => ({ code, label: localeLabel(code) })),
+export const availableLocales = scopedSignal(() =>
+  computed(() =>
+    bundles().config.supportedLocales.map((code) => ({ code, label: localeLabel(code) })),
+  ),
 );
 
 /* ── Configuration ─────────────────────────────────────────────────────── */
@@ -97,7 +106,9 @@ export const availableLocales = computed(() =>
  * @returns {Promise<void>}
  */
 export async function configureI18n(next) {
-  config = next;
+  const state = bundles();
+  const { patterns } = state;
+  state.config = next;
   for (const pattern of next.bundles) {
     if (!patterns.includes(pattern)) patterns.push(pattern);
   }
@@ -117,9 +128,10 @@ export async function configureI18n(next) {
  * @returns {Promise<void>}
  */
 export async function registerMessages(pattern, rules) {
-  if (patterns.includes(pattern)) return;
-  patterns.push(pattern);
-  if (rules !== undefined) rulesByPattern.set(pattern, rules);
+  const state = bundles();
+  if (state.patterns.includes(pattern)) return;
+  state.patterns.push(pattern);
+  if (rules !== undefined) state.rules.set(pattern, rules);
   messages.value = await mergeFor(locale.value);
 }
 
@@ -150,9 +162,12 @@ export async function setLocale(requested) {
       schemaVersion: LOCALE_STATE_VERSION,
     });
 
-    const root = document.documentElement;
-    root.lang = next;
-    root.dir = direction.value;
+    // A server has no element here, and writes both from the signals.
+    const root = pageEnvironment().documentElement;
+    if (root !== null) {
+      root.lang = next;
+      root.dir = direction.value;
+    }
   } finally {
     isLoadingLocale.value = false;
   }
@@ -331,6 +346,7 @@ function pluralRules(tag) {
  * @returns {Promise<MessageTable>}
  */
 async function mergeFor(tag) {
+  const { patterns } = bundles();
   const chain = fallbackChain(tag);
   const tables = await Promise.all(
     chain.flatMap((candidate) => patterns.map((pattern) => load(pattern, candidate))),
@@ -348,10 +364,11 @@ async function mergeFor(tag) {
  * @returns {string[]}
  */
 function fallbackChain(tag) {
+  const { defaultLocale } = bundles().config;
   const chain = [tag];
   const base = baseLanguage(tag);
   if (base !== tag) chain.push(base);
-  if (!chain.includes(config.defaultLocale)) chain.push(config.defaultLocale);
+  if (!chain.includes(defaultLocale)) chain.push(defaultLocale);
   return chain;
 }
 
@@ -369,6 +386,7 @@ function fallbackChain(tag) {
  */
 async function load(pattern, tag) {
   const url = pattern.replace('{locale}', tag);
+  const { config, rules: rulesByPattern, fetched } = bundles();
   const rules = rulesByPattern.get(pattern);
   let pending = fetched.get(url);
   if (pending === undefined) {
@@ -458,8 +476,9 @@ function emptyTable() {
 /* ── Negotiation ───────────────────────────────────────────────────────── */
 
 /**
- * Pick the starting locale, from `?lang=`, then the stored choice, then the browser's
- * languages, then the default.
+ * Pick the starting locale, from `?lang=`, then the stored choice, then the visitor's
+ * languages, then the default. The URL and the languages come from the page
+ * environment.
  *
  * `?lang=` wins, so a link can pin a language for a screenshot without changing the
  * user's saved choice.
@@ -467,7 +486,8 @@ function emptyTable() {
  * @returns {string}
  */
 function preferredLocale() {
-  const requested = new URLSearchParams(location.search).get('lang');
+  const environment = pageEnvironment();
+  const requested = environment.url.searchParams.get('lang');
   if (requested !== null && requested !== '') return requested;
 
   // `accept` checks only an old bare key. A saved preference comes back as stored, and
@@ -481,10 +501,10 @@ function preferredLocale() {
   );
   if (typeof stored === 'string' && isSupported(stored)) return stored;
 
-  for (const candidate of navigator.languages) {
+  for (const candidate of environment.languages) {
     if (isSupported(candidate)) return candidate;
   }
-  return config.defaultLocale;
+  return bundles().config.defaultLocale;
 }
 
 /**
@@ -492,7 +512,7 @@ function preferredLocale() {
  * @returns {string}
  */
 function negotiate(requested) {
-  return match(requested) ?? config.defaultLocale;
+  return match(requested) ?? bundles().config.defaultLocale;
 }
 
 /**
@@ -522,7 +542,7 @@ function isSupported(tag) {
  * @returns {string | undefined}
  */
 function match(requested) {
-  const supported = config.supportedLocales;
+  const supported = bundles().config.supportedLocales;
   if (supported.includes(requested)) return requested;
 
   const base = baseLanguage(requested);

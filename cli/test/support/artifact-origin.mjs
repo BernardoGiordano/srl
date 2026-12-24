@@ -24,12 +24,17 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { Launcher } from 'chrome-launcher';
 import { parse, serialize } from 'parse5';
-import puppeteer from 'puppeteer-core';
 
+import { documentFiles } from '../../delivery/artifact-report.mjs';
+import { launchChrome } from '../../delivery/prerender.mjs';
 import { send, serveOrigin } from '../../origin/index.mjs';
 import { MOUNTS, PROBE_CSP } from '../../package/interface.mjs';
+
+// The prerender stage launches the same Chrome, so suites keep importing it here.
+export { launchChrome };
+
+/** @import { ArtifactDocument } from '../../delivery/artifact-report.mjs' */
 
 /** @param {string} path */
 function artifactCache(path) {
@@ -103,32 +108,6 @@ function testEntryHtml(source, entry) {
 }
 
 /**
- * @param {string} origin
- */
-export async function launchChrome(origin) {
-  const executablePath = process.env.CHROME_PATH ?? Launcher.getInstallations()[0];
-  if (executablePath === undefined || executablePath === '') {
-    throw new Error('No Chrome installation found for production-artifact browser tests.');
-  }
-  const host = new URL(origin).hostname;
-  return puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: [
-      `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE ${host}`,
-      '--proxy-server=http://127.0.0.1:1',
-      `--proxy-bypass-list=${host}`,
-      '--disable-background-timer-throttling',
-      '--disable-backgrounding-occluded-windows',
-      '--disable-renderer-backgrounding',
-      '--disable-extensions',
-      '--no-first-run',
-      '--no-default-browser-check',
-    ],
-  });
-}
-
-/**
  * The two modules the test page loads that the artifact does not contain, which are
  * the starter that replaced the production entry and the application's own HTTP fake
  * behind it.
@@ -156,12 +135,20 @@ function testModules(appDir, start) {
 }
 
 /**
- * @param {{ appDir: string, artifactDir: string, entry: string, csp: string, unavailable: string | null, tampered: string | null, session?: { username?: string, password?: string }, mounts?: Array<{ base: string, dir: string }> }} options
+ * Every document in `documents` is served with `csp` and with its entry swapped for
+ * the test starter. The fallback answers every navigation no file names.
+ *
+ * @param {{ appDir: string, artifactDir: string, entry: string, csp: string, documents: ReadonlyArray<ArtifactDocument>, unavailable: string | null, tampered: string | null, session?: { username?: string, password?: string }, mounts?: Array<{ base: string, dir: string }> }} options
  */
 export async function startArtifactOrigin(options) {
-  const entryDocument = join(options.artifactDir, 'index.html');
-  const { html } = testEntryHtml(await readFile(entryDocument, 'utf8'), options.entry);
-  const entryBody = Buffer.from(html, 'utf8');
+  const { files, fallback } = documentFiles(options.artifactDir, options);
+
+  /** @type {Map<string, Buffer>} The test body of each document, by file. */
+  const documents = new Map();
+  for (const file of files) {
+    const { html } = testEntryHtml(await readFile(file, 'utf8'), options.entry);
+    documents.set(file, Buffer.from(html, 'utf8'));
+  }
   const modules = testModules(options.appDir, testStart(options.entry, options.session));
 
   // Each Remote is published under its own base, so those mounts are declared before
@@ -173,15 +160,17 @@ export async function startArtifactOrigin(options) {
 
   return serveOrigin({
     mounts,
-    fallback: entryDocument,
+    fallback,
 
-    headers: (pathname, file) => ({
-      'Cache-Control': file === entryDocument ? 'private, no-cache' : artifactCache(pathname),
-      ...(file === entryDocument ? { 'Content-Security-Policy': options.csp } : {}),
-    }),
+    /** @returns {Record<string, string>} */
+    headers: (pathname, file) =>
+      documents.has(file)
+        ? { 'Cache-Control': 'private, no-cache', 'Content-Security-Policy': options.csp }
+        : { 'Cache-Control': artifactCache(pathname) },
 
     transform: async (file, { pathname }) => {
-      if (file === entryDocument) return { body: entryBody };
+      const body = documents.get(file);
+      if (body !== undefined) return { body };
       // One byte more than the integrity pin covers, so the browser's own
       // subresource check is what fails rather than an assertion here.
       if (pathname === options.tampered) {

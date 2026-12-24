@@ -2,7 +2,7 @@
  * What the generated worker precaches, what it refuses to touch, and what it deletes.
  *
  * Every case is a literal report rather than a built application, for the reason
- * `entry-hints.test.mjs` states: the rule is a function of one report and nothing
+ * `document-head.test.mjs` states: the rule is a function of one report and nothing
  * else, so asserting it needs no Vite, no browser and no artifact on disk.
  *
  * Deletion is the exception, and `activated()` is why. Which caches survive an
@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createContext, runInContext } from 'node:vm';
 
-import { entryClosure } from '../delivery/artifact-report.mjs';
+import { FALLBACK, entryClosure } from '../delivery/artifact-report.mjs';
 import {
   WORKER,
   precacheList,
@@ -70,6 +70,7 @@ function facts() {
       chunk('assets/signal-EEEEEEEE.js'),
       chunk('assets/orders-FFFFFFFF.js', { dynamicEntry: true }),
     ],
+    documents: [FALLBACK],
     templateGroups: {
       entry: ['/assets/templates/app-root-0123456789abcdef.html'],
       'chunk:assets/orders-FFFFFFFF.js': ['/assets/templates/orders-fedcba9876543210.html'],
@@ -118,7 +119,7 @@ void test('a route chunk is outside the closure, so it is outside the precache',
 
 void test('the precache is the document, the entry closure and the entry template group', () => {
   assert.deepEqual(precacheList(facts()), [
-    '/index.html',
+    '/index.csr.html',
     '/assets/app-11111111.css',
     '/assets/app-root-CCCCCCCC.js',
     '/assets/entry-AAAAAAAA.js',
@@ -133,7 +134,7 @@ void test('source delivery has no groups, so the worker precaches code and the d
   const precache = precacheList({ ...facts(), templateGroups: null });
 
   assert.deepEqual(precache, [
-    '/index.html',
+    '/index.csr.html',
     '/assets/app-11111111.css',
     '/assets/app-root-CCCCCCCC.js',
     '/assets/entry-AAAAAAAA.js',
@@ -261,10 +262,117 @@ void test('the install fetches every precached file against its pin', async () =
   const pins = facts().pins;
   const expected = precacheList(facts()).map((url) => ({
     url,
-    integrity: url === '/index.html' ? '' : (pins[url] ?? 'missing'),
+    integrity: url === '/index.csr.html' ? '' : (pins[url] ?? 'missing'),
   }));
-  assert.deepEqual(worker.fetched, expected, 'the document is the only file fetched without a pin');
+  assert.deepEqual(worker.fetched, expected, 'the fallback is the only file fetched without a pin');
   assert.deepEqual([...worker.stored()].sort(), [...precacheList(facts())].sort());
+});
+
+/** Facts with a second document, prerendered for `/login`. */
+function prerendered() {
+  return {
+    ...facts(),
+    documents: [
+      { path: 'public/login/index.html', route: '/login', fallback: /** @type {const} */ (false) },
+      FALLBACK,
+    ],
+  };
+}
+
+void test('only the fallback is precached, so the install does not grow with the routes', async () => {
+  assert.deepEqual(precacheList(prerendered()), precacheList(facts()));
+
+  const worker = loaded(serviceWorkerSource(prerendered()));
+  await worker.fire('install');
+  const unpinned = worker.fetched.filter((request) => request.integrity === '').map((request) => request.url);
+  assert.deepEqual(unpinned, ['/index.csr.html']);
+});
+
+void test('the fallback is revalidated', async () => {
+  const worker = loaded(serviceWorkerSource(prerendered()));
+  const url = 'https://example.test/index.csr.html';
+
+  await worker.fire('fetch', { request: { method: 'GET', mode: 'cors', url, integrity: '' } });
+  assert.deepEqual([...worker.stored()], ['/index.csr.html'], 'network-first stores the answer');
+});
+
+/**
+ * A navigation request to `path` on the test origin.
+ *
+ * @param {string} path
+ */
+function navigation(path) {
+  return { method: 'GET', mode: 'navigate', url: `https://example.test${path}` };
+}
+
+void test('a navigation keeps its document, and offline the path gets it back', async () => {
+  const worker = loaded(serviceWorkerSource(prerendered()));
+  await worker.fire('install');
+  await worker.fire('fetch', { request: navigation('/login/') });
+  assert.ok(worker.stored().has('/login'), 'a trailing slash names the same page');
+  worker.offline();
+
+  /** @param {string} path */
+  const navigate = async (path) => {
+    const [response] = await worker.fire('fetch', { request: navigation(path) });
+    return /** @type {{ url: string }} */ (response).url;
+  };
+  // The fake network names each response after the URL it was fetched at.
+  assert.equal(await navigate('/login'), '/login/');
+  assert.equal(await navigate('/login/'), '/login/');
+  assert.equal(await navigate('/orders/42'), '/index.csr.html', 'a page never opened gets the fallback');
+  assert.equal(await navigate('/'), '/index.csr.html');
+});
+
+void test('a navigation keeps only a complete HTML document the server lets it store', async () => {
+  /** @type {Record<string, object>} */
+  const answers = {
+    '/data': { headers: { 'Content-Type': 'application/json' } },
+    '/private': { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'private, no-store' } },
+    '/moved': { redirected: true },
+    '/missing': { ok: false, status: 404 },
+    '/elsewhere': { type: 'opaqueredirect', ok: false, status: 0 },
+    '/kept': { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-cache' } },
+  };
+  const worker = loaded(serviceWorkerSource(facts()), [], { answer: (path) => answers[path] ?? {} });
+
+  for (const path of Object.keys(answers)) await worker.fire('fetch', { request: navigation(path) });
+
+  assert.deepEqual([...worker.stored()], ['/kept']);
+});
+
+void test('a navigation takes the answer navigation preload already started', async () => {
+  const worker = loaded(serviceWorkerSource(facts()));
+  const preloaded = worker.response('/login');
+
+  const [response] = await worker.fire('fetch', {
+    request: navigation('/login'),
+    preloadResponse: Promise.resolve(preloaded),
+  });
+
+  assert.equal(response, preloaded);
+  assert.deepEqual(worker.fetched, [], 'the worker fetched the document a second time');
+  assert.ok(worker.stored().has('/login'));
+});
+
+void test('the install keeps the pages open when it runs', async () => {
+  const worker = loaded(serviceWorkerSource(facts()), [], {
+    windows: ['https://example.test/login?next=%2Forders#top', 'https://example.test/broken'],
+    answer: (path) => (path === '/broken' ? { fail: true } : {}),
+  });
+
+  await worker.fire('install');
+
+  const pages = worker.fetched.slice(precacheList(facts()).length).map((request) => request.url);
+  assert.deepEqual(pages, ['/login?next=%2Forders'], 'the page is fetched without its fragment');
+  assert.ok(worker.stored().has('/login'), 'the page that registered the worker is kept under its path');
+  assert.ok(!worker.stored().has('/broken'), 'a page that failed to arrive is stored');
+});
+
+void test('activation turns on navigation preload', async () => {
+  const { preloading } = await activated(serviceWorkerSource(facts()), []);
+
+  assert.ok(preloading, 'a controlled navigation would wait for the worker to start');
 });
 
 void test('a precached file without a pin is refused at build time', () => {
@@ -333,16 +441,28 @@ void test('the retiring worker takes over at once and leaves nothing behind', as
 });
 
 /**
+ * @typedef {object} Answer How the fake network answers one path.
+ * @property {boolean} [fail] Reject, as a fetch with no network does.
+ * @property {boolean} [ok]
+ * @property {number} [status]
+ * @property {string} [type]
+ * @property {boolean} [redirected]
+ * @property {Record<string, string>} [headers] Defaults to an HTML document.
+ */
+
+/**
  * A generated worker loaded into enough of a worker global to fire its events.
  *
- * `fetch` answers every request with a complete same-origin response and records the
- * URL and integrity it was asked for. `caches` keeps one store per name, keyed by
- * path, and `self` records the lifecycle calls in order.
+ * `fetch` answers every request with a complete same-origin HTML response unless
+ * `answer` says otherwise, and records the URL and integrity it was asked for.
+ * `caches` keeps one store per name, keyed by path. `self` records the lifecycle calls
+ * in order, and `clients.matchAll` lists `windows`.
  *
  * @param {string} source
  * @param {readonly string[]} [seeded] cache names the origin already holds
+ * @param {{ windows?: readonly string[], answer?: (path: string) => Answer }} [options]
  */
-function loaded(source, seeded = []) {
+function loaded(source, seeded = [], { windows = [], answer = () => ({}) } = {}) {
   const names = [...seeded];
   /** @type {Map<string, Map<string, unknown>>} */
   const stores = new Map();
@@ -352,10 +472,32 @@ function loaded(source, seeded = []) {
   const calls = [];
   /** @type {Map<string, (event: any) => void>} */
   const handlers = new Map();
+  let online = true;
 
   /** @param {string | { url: string }} request */
   const key = (request) =>
     new URL(typeof request === 'string' ? request : request.url, 'https://example.test').pathname;
+
+  /**
+   * A response for `path`, shaped by `answer`.
+   *
+   * @param {string} path
+   */
+  const response = (path) => {
+    const { headers = { 'Content-Type': 'text/html; charset=utf-8' }, ...rest } = answer(path);
+    const fields = new Map(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
+    const answered = {
+      ok: true,
+      status: 200,
+      type: 'basic',
+      redirected: false,
+      ...rest,
+      url: path,
+      headers: { get: (/** @type {string} */ name) => fields.get(name.toLowerCase()) ?? null },
+      clone: () => answered,
+    };
+    return answered;
+  };
 
   class FakeRequest {
     /** @param {string} url @param {{ integrity?: string }} [init] */
@@ -369,9 +511,9 @@ function loaded(source, seeded = []) {
     URL,
     Request: FakeRequest,
     fetch: (/** @type {{ url: string, integrity?: string }} */ request) => {
+      if (!online || answer(key(request)).fail === true) return Promise.reject(new TypeError('Failed to fetch'));
       fetched.push({ url: request.url, integrity: request.integrity ?? '' });
-      const response = { ok: true, status: 200, type: 'basic', clone: () => response };
-      return Promise.resolve(response);
+      return Promise.resolve(response(key(request)));
     },
     self: {
       addEventListener: (/** @type {string} */ type, /** @type {any} */ handler) =>
@@ -385,12 +527,19 @@ function loaded(source, seeded = []) {
           calls.push('unregister');
           return Promise.resolve(true);
         },
+        navigationPreload: {
+          enable: () => {
+            calls.push('preload');
+            return Promise.resolve();
+          },
+        },
       },
       clients: {
         claim: () => {
           calls.push('claim');
           return Promise.resolve();
         },
+        matchAll: () => Promise.resolve(windows.map((url) => ({ url }))),
       },
       location: { origin: 'https://example.test' },
     },
@@ -426,13 +575,20 @@ function loaded(source, seeded = []) {
     fetched,
     calls,
     names,
+    response,
     /** Every path stored under any cache name. */
     stored: () => new Set([...stores.values()].flatMap((store) => [...store.keys()])),
+    /** Make every later fetch fail, as it does with no network. */
+    offline: () => {
+      online = false;
+    },
     /**
-     * Fire one event and wait for the work it handed to `waitUntil` or `respondWith`.
+     * Fire one event and wait for the work it handed to `waitUntil` or `respondWith`,
+     * including work a handler hands over while earlier work is still pending.
      *
      * @param {string} type
      * @param {object} [event]
+     * @returns {Promise<unknown[]>} what that work resolved to, in the order it was handed over
      */
     fire: async (type, event = {}) => {
       const handler = handlers.get(type);
@@ -444,7 +600,12 @@ function loaded(source, seeded = []) {
         waitUntil: (/** @type {Promise<unknown>} */ work) => void pending.push(work),
         respondWith: (/** @type {Promise<unknown>} */ work) => void pending.push(work),
       });
-      await Promise.all(pending);
+      /** @type {unknown[]} */
+      const results = [];
+      while (results.length < pending.length) {
+        results.push(...(await Promise.all(pending.slice(results.length))));
+      }
+      return results;
     },
   };
 }
@@ -460,13 +621,14 @@ function loaded(source, seeded = []) {
  *
  * @param {string} source
  * @param {readonly string[]} seeded
- * @returns {Promise<{ surviving: string[], deleted: string[], claimed: boolean }>}
+ * @returns {Promise<{ surviving: string[], deleted: string[], claimed: boolean, preloading: boolean }>}
  */
 async function activated(source, seeded) {
   const surviving = [...seeded];
   /** @type {string[]} */
   const deleted = [];
   let claimed = false;
+  let preloading = false;
 
   /** @type {Map<string, (event: { waitUntil: (work: Promise<unknown>) => void }) => void>} */
   const handlers = new Map();
@@ -474,6 +636,14 @@ async function activated(source, seeded) {
     self: {
       addEventListener: (/** @type {string} */ type, /** @type {any} */ handler) =>
         handlers.set(type, handler),
+      registration: {
+        navigationPreload: {
+          enable: () => {
+            preloading = true;
+            return Promise.resolve();
+          },
+        },
+      },
       clients: {
         claim: () => {
           claimed = true;
@@ -503,7 +673,7 @@ async function activated(source, seeded) {
   activate({ waitUntil: (work) => void pending.push(work) });
   await Promise.all(pending);
 
-  return { surviving, deleted, claimed };
+  return { surviving, deleted, claimed, preloading };
 }
 
 /** @param {string} source */

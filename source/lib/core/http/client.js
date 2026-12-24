@@ -1,3 +1,4 @@
+import { pageEnvironment } from '@core/foundation/environment.js';
 import { token } from '@core/foundation/inject.js';
 import { within } from '@core/foundation/paths.js';
 
@@ -110,7 +111,10 @@ function defaultErrorCode(status, body) {
 export class ApiClient {
   #baseUrl;
 
-  /** The base, resolved once. Every request URL must stay on its origin and below its path. */
+  /**
+   * The base, resolved once against the page environment's origin. Every request URL
+   * must stay on its origin and below its path.
+   */
   #base;
 
   #fetch;
@@ -126,7 +130,8 @@ export class ApiClient {
    */
   constructor(baseUrl, options) {
     this.#baseUrl = baseUrl.replace(/\/+$/u, '');
-    this.#base = new URL(this.#baseUrl === '' ? '/' : this.#baseUrl, location.origin);
+    const { origin } = pageEnvironment().url;
+    this.#base = new URL(this.#baseUrl === '' ? '/' : this.#baseUrl, origin);
     // Called without a receiver. `this.#fetch(...)` would pass the client as `this`, and
     // `globalThis.fetch` throws "Illegal invocation" for any receiver but the window.
     const send = options.fetch;
@@ -257,7 +262,7 @@ export class ApiClient {
    * @returns {string}
    */
   #url(path, query) {
-    const url = new URL(`${this.#baseUrl}${path}`, location.origin);
+    const url = new URL(`${this.#baseUrl}${path}`, this.#base.origin);
     if (url.origin !== this.#base.origin || !within(this.#base.pathname, url.pathname)) {
       throw new Error(
         `ApiClient path ${JSON.stringify(path)} resolves to ${url.href}, outside the base ` +

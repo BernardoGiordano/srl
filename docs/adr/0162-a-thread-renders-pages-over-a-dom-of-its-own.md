@@ -1,0 +1,93 @@
+# ADR-0162: A thread renders pages over a DOM of its own
+
+- Status: accepted
+- Date: 2026-12-24
+- Affects: `cli/server/dom.mjs`, `cli/server/page.mjs`, `cli/server/worker.mjs`, `cli/server/renderer.mjs`, `cli/delivery/prerender.mjs`, `source/lib/core/application/runtime.js`, `source/lib/core/navigation/router.js`, `source/lib/core/preferences/persistence.js`
+
+## Context
+
+ADR-0152 put every module's state behind an application scope, and only a browser ever
+filled one. A page needed Chrome to render, so santella.dev started one for each refresh
+(ADR-0151) on a server with 1 GB of memory. A page could not answer one visitor with their
+own language, and an unknown URL answered 200.
+
+Three things kept the library out of Node. `mount.js` read `document` at import, the
+template linker used lit's client directives, and the HTML sanitizer parsed with a
+`<template>`.
+
+Six alternatives lost.
+
+- **A linker that writes strings instead of lit templates.** It would be a second
+  definition of every directive, projection and mount rule, and a component that renders
+  with lit's `html`, or builds its own nodes, would come out empty.
+- **lit's server renderer.** It writes a component into a shadow root, and the library
+  renders into light DOM and projects content itself.
+- **An existing DOM library, such as jsdom or happy-dom.** Each binds its element classes
+  to one window, so a component defined once per process could not serve two pages. Each is
+  also a large dependency for the part of the DOM the library uses.
+- **Globals swapped before each page,** which ADR-0147 refused because two pages would race
+  at the first `await`. Here the globals never change. They ask which page is running.
+- **Render in the server's own process.** The browser's globals would replace the
+  server's, and a component that never yields would stop every request.
+- **Ask each application for a server entry.** `main.js` already says everything startup
+  needs, and a second entry would drift from it.
+
+## Decision
+
+`cli/server/` renders an artifact's pages in a worker thread. It runs the chunks the
+browser runs, lit included, over a DOM of its own.
+
+- `dom.mjs` holds the tree, custom elements with their reactions, templates, events and
+  HTML in and out. parse5 reads the HTML. A selector it doesn't know throws. Nothing is
+  laid out, so every box is empty and no observer fires.
+- `page.mjs` gives each request a page. `document`, `location`, `history`, `fetch`,
+  `performance` and the timers answer for the page whose work is running, which an
+  `AsyncLocalStorage` carries. The library's scope sits on the same page.
+- A page reads its own origin only. A path under an upstream's prefix goes there with the
+  visitor's cookie, authorization and language. A write gets a 405 (ADR-0149).
+- `startApplication` hands its spec to the thread, under `Symbol.for('srl.server')`, and
+  doesn't return there. The thread then runs startup once per page. What follows the call
+  in `main.js` never runs on a server.
+- `srl prerender --renderer node` and `srl build --renderer node` use the thread in place
+  of Chrome. Each route loads the modules anew, as a browser does for each document, and a
+  new thread takes over every 20 routes. Chrome stays the default.
+- `createRenderer({ artifactRoot, upstreams })` answers a `Request` with a `Response`. Its
+  pages share one copy of the modules. A page that takes too long loses its thread, and a
+  page that fails answers 500 with the fallback, which the browser can still start.
+- A route may name a `status`, and the deepest one wins. A URL no route matches is a 404.
+  A navigation that ends on another URL is a 302.
+- A page rendered for one visitor carries `lang`, `dir` and the theme on `<html>` and says
+  `private, no-store`.
+- `createCookieStorage()` keeps the saved theme and language in cookies, so the server
+  renders with them. Other preferences stay in `localStorage`.
+- Chrome prefers a light theme while it prerenders, as Node does. A build no longer
+  follows the theme of the machine it runs on.
+
+Measured with `srl prerender` on santella.dev's 54 routes on an 8-core Mac. Every document
+and render record from Node equals Chrome's, except the random names lit gives its markers.
+Memory is the peak footprint of the command and every process it started.
+
+| Renderer | Time | Memory |
+|---|---|---|
+| Chrome, one route at a time | 4.9 s | 475 MB |
+| Node | 2.5 s | 160 MB |
+
+A second page from `createRenderer` takes about 4 ms on the test fixture, plus the time its
+reads take.
+
+## Consequences
+
+- This is the second adapter ADR-0152 was built for, and it reopens ADR-0151 as that
+  record planned. A server that refreshes documents needs no Chrome.
+- A component that measures itself renders as if it had no size. One that needs an API the
+  DOM lacks fails its page, and Chrome can still prerender that route.
+- An inline style keeps the text the component wrote, where a browser drops a value it
+  can't parse and rewrites some others.
+- `document.cookie` on a server also holds the `HttpOnly` cookies, because the request does.
+- A module-level variable of the application is shared by every visitor `createRenderer`
+  serves, as ADR-0152 says. A chunk that an earlier page loaded and a module kept gets no
+  hint in a later page's head.
+- Node can't check a takeover (ADR-0161), and it takes no `route` hook.
+- A Remote doesn't render on a server. Its route shows what the shell draws around it.
+- Two renders of one page still read its data twice, on the server and at takeover.
+- Reopen this if a page needs streaming, or if lit renders light DOM on a server.

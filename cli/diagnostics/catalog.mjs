@@ -106,6 +106,7 @@ export const CODES = Object.freeze({
   'runtime/uncaught': 'An error with no code of its own reached the page uncaught.',
   'runtime/module-load': 'A module script, or a module it imports, did not load, so nothing after it ran.',
   'runtime/unknown-binding': 'A template reads a name no local, member or template global answers, so it renders as undefined.',
+  'runtime/takeover': 'A prerendered document showed a view, or took a click, that the live page did not keep when the application took over. The page works, but the visitor sees it change.',
 });
 
 /**

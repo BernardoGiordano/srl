@@ -10,9 +10,14 @@
  * Browsers apply the block only to module scripts, and some engines ignore it.
  * `pinsEnforced` proves this one doesn't before a remote's code is imported.
  *
+ * The map, the base and the origin come from the page environment. ADR-0147.
+ *
  * Reading the module has no side effects, so Node tools can import its constants.
  * Every export is internal, because applications don't load bytes through it.
  */
+
+import { pageEnvironment } from './environment.js';
+import { scoped } from './scope.js';
 
 /**
  * The specifier of the deterministic module pinned wrong on purpose.
@@ -45,12 +50,29 @@ export const PROBE_CONTROL_PIN = 'sha384-THhiqtbWX5OeF4HVBm/Zv1KwP1F/7VKSRBsO2ut
  */
 
 /**
- * The parsed import map and its pins by same-origin path, for the map text they came
- * from. A test that swaps the map gets a new table.
- *
- * @type {{ text: string, map: PageImportMap, pins: Map<string, string> } | undefined}
+ * @typedef {{
+ *   text: string,
+ *   base: string,
+ *   origin: string,
+ *   map: PageImportMap,
+ *   pins: Map<string, string>,
+ * }} PinTable
  */
-let cached;
+
+/**
+ * What one page's pins came to, one per application scope.
+ *
+ * `table` is the parsed import map and its pins by same-origin path, for the map text,
+ * base and origin they came from. A test that swaps the map or the environment gets a
+ * new table. `enforcement` is the verdict of `pinsEnforced`.
+ *
+ * @typedef {{ table: PinTable | undefined, enforcement: Promise<void> | undefined }} PagePins
+ */
+
+const page = scoped(
+  /** @returns {PagePins} */
+  () => ({ table: undefined, enforcement: undefined }),
+);
 
 /**
  * The page's import map, or null for a page without one.
@@ -75,8 +97,8 @@ export function pageImportMap() {
 export function pinFor(url) {
   const table = read();
   if (table === undefined) return undefined;
-  const target = new URL(url, document.baseURI);
-  if (target.origin !== location.origin) return undefined;
+  const target = new URL(url, table.base);
+  if (target.origin !== table.origin) return undefined;
   return table.pins.get(target.pathname + target.search);
 }
 
@@ -111,9 +133,6 @@ export function pageIntegrity() {
   return map.integrity;
 }
 
-/** @type {Promise<void> | undefined} */
-let enforcement;
-
 /**
  * Resolve when this engine enforces import-map integrity, and reject when it doesn't.
  *
@@ -128,11 +147,12 @@ let enforcement;
  * @internal
  */
 export function pinsEnforced() {
-  enforcement ??= probe().catch((/** @type {unknown} */ cause) => {
-    if (!(cause instanceof PinsIgnored)) enforcement = undefined;
+  const state = page();
+  state.enforcement ??= probe().catch((/** @type {unknown} */ cause) => {
+    if (!(cause instanceof PinsIgnored)) state.enforcement = undefined;
     throw cause;
   });
-  return enforcement;
+  return state.enforcement;
 }
 
 /** The engine imported the probe, so it ignores the page's pins. */
@@ -206,8 +226,9 @@ async function importProbe(url) {
  * @returns {string | undefined}
  */
 function resolveSpecifier(imports, specifier) {
+  const { base } = pageEnvironment();
   const exact = imports[specifier];
-  if (typeof exact === 'string') return new URL(exact, document.baseURI).href;
+  if (typeof exact === 'string') return new URL(exact, base).href;
 
   let match = '';
   for (const key of Object.keys(imports)) {
@@ -215,15 +236,19 @@ function resolveSpecifier(imports, specifier) {
   }
   const target = imports[match];
   if (match === '' || typeof target !== 'string') return undefined;
-  return new URL(specifier.slice(match.length), new URL(target, document.baseURI)).href;
+  return new URL(specifier.slice(match.length), new URL(target, base)).href;
 }
 
-/** @returns {{ text: string, map: PageImportMap, pins: Map<string, string> } | undefined} */
+/** @returns {PinTable | undefined} */
 function read() {
-  const script = document.querySelector('script[type="importmap"]');
-  if (script === null) return undefined;
-  const text = script.textContent ?? '';
-  if (cached?.text === text) return cached;
+  const environment = pageEnvironment();
+  const text = environment.importMap;
+  if (text === null) return undefined;
+  const { base } = environment;
+  const { origin } = environment.url;
+  const state = page();
+  const known = state.table;
+  if (known?.text === text && known.base === base && known.origin === origin) return known;
 
   /** @type {unknown} */
   let parsed;
@@ -246,14 +271,14 @@ function read() {
   for (const [key, digest] of Object.entries(map.integrity)) {
     if (typeof digest !== 'string') continue;
     try {
-      const target = new URL(key, document.baseURI);
-      if (target.origin === location.origin) pins.set(target.pathname + target.search, digest);
+      const target = new URL(key, base);
+      if (target.origin === origin) pins.set(target.pathname + target.search, digest);
     } catch {
       // A key that isn't a URL pins nothing.
     }
   }
-  cached = { text, map, pins };
-  return cached;
+  state.table = { text, base, origin, map, pins };
+  return state.table;
 }
 
 /**

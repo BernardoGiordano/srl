@@ -4,6 +4,7 @@
  */
 
 import type { ComponentRef } from '@core/elements/types.js';
+import type { PageEnvironment, ScopeCarrier } from '@core/foundation/types.js';
 import type { AppManifest } from '@core/remotes/types.js';
 
 /**
@@ -24,6 +25,11 @@ export interface ApplicationRoot {
 }
 
 export interface ApplicationSpec {
+  /**
+   * What startup reads about the page. Installed before the first step. Defaults to
+   * the environment already installed, which is the browser's. ADR-0147.
+   */
+  readonly environment?: PageEnvironment;
   /** Defaults to `/app.manifest.json`. Ignored when `manifest` is given. */
   readonly manifestUrl?: string;
   /**
@@ -95,4 +101,20 @@ export interface StartedApplication {
    * application has no `ready` step.
    */
   readonly steps: readonly StartupStepRun[];
+}
+
+/**
+ * An application as a renderer outside a browser holds it. ADR-0162.
+ *
+ * `carry` installs what tells one page's state from another's, once. `start` then runs
+ * the startup steps for one page, in a new application scope.
+ */
+export interface ServedApplication {
+  carry(carrier: ScopeCarrier): void;
+  start(environment: PageEnvironment): Promise<StartedApplication>;
+}
+
+/** What a renderer puts under `Symbol.for('srl.server')` before it loads the application. */
+export interface ApplicationServer {
+  serve(application: ServedApplication): void;
 }

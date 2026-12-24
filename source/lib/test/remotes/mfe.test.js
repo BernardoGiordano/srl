@@ -1,17 +1,12 @@
-import { provide, resetInjector } from '@core/foundation/inject.js';
+import { provide } from '@core/foundation/inject.js';
 import { REMOTE_HOST, loadManifest, remoteRoutes, useManifest } from '@core/remotes/mfe.js';
-import { assert, present } from '../harness.js';
+import { assert, freshScope, present } from '../harness.js';
 
 /** @import { AppManifest, HostContext, RemoteHostProvider } from '@core/remotes/types.js' */
 
 describe('remote mount lifecycle', () => {
   beforeEach(() => {
-    resetInjector();
-  });
-
-  afterEach(() => {
-    useManifest(undefined);
-    resetInjector();
+    freshScope();
   });
 
   it('creates and revokes one capability context per mount while caching the module', async () => {
