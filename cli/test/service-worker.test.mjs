@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createContext, runInContext } from 'node:vm';
 
-import { entryClosure } from '../delivery/artifact-report.mjs';
+import { FALLBACK, entryClosure } from '../delivery/artifact-report.mjs';
 import {
   WORKER,
   precacheList,
@@ -70,7 +70,7 @@ function facts() {
       chunk('assets/signal-EEEEEEEE.js'),
       chunk('assets/orders-FFFFFFFF.js', { dynamicEntry: true }),
     ],
-    documents: [{ path: 'public/index.html', route: '/', fallback: true }],
+    documents: [FALLBACK],
     templateGroups: {
       entry: ['/assets/templates/app-root-0123456789abcdef.html'],
       'chunk:assets/orders-FFFFFFFF.js': ['/assets/templates/orders-fedcba9876543210.html'],
@@ -119,7 +119,7 @@ void test('a route chunk is outside the closure, so it is outside the precache',
 
 void test('the precache is the document, the entry closure and the entry template group', () => {
   assert.deepEqual(precacheList(facts()), [
-    '/index.html',
+    '/index.csr.html',
     '/assets/app-11111111.css',
     '/assets/app-root-CCCCCCCC.js',
     '/assets/entry-AAAAAAAA.js',
@@ -134,7 +134,7 @@ void test('source delivery has no groups, so the worker precaches code and the d
   const precache = precacheList({ ...facts(), templateGroups: null });
 
   assert.deepEqual(precache, [
-    '/index.html',
+    '/index.csr.html',
     '/assets/app-11111111.css',
     '/assets/app-root-CCCCCCCC.js',
     '/assets/entry-AAAAAAAA.js',
@@ -262,7 +262,7 @@ void test('the install fetches every precached file against its pin', async () =
   const pins = facts().pins;
   const expected = precacheList(facts()).map((url) => ({
     url,
-    integrity: url === '/index.html' ? '' : (pins[url] ?? 'missing'),
+    integrity: url === '/index.csr.html' ? '' : (pins[url] ?? 'missing'),
   }));
   assert.deepEqual(worker.fetched, expected, 'the fallback is the only file fetched without a pin');
   assert.deepEqual([...worker.stored()].sort(), [...precacheList(facts())].sort());
@@ -273,8 +273,8 @@ function prerendered() {
   return {
     ...facts(),
     documents: [
-      { path: 'public/login/index.html', route: '/login', fallback: false },
-      { path: 'public/index.html', route: '/', fallback: true },
+      { path: 'public/login/index.html', route: '/login', fallback: /** @type {const} */ (false) },
+      FALLBACK,
     ],
   };
 }
@@ -285,15 +285,15 @@ void test('only the fallback is precached, so the install does not grow with the
   const worker = loaded(serviceWorkerSource(prerendered()));
   await worker.fire('install');
   const unpinned = worker.fetched.filter((request) => request.integrity === '').map((request) => request.url);
-  assert.deepEqual(unpinned, ['/index.html']);
+  assert.deepEqual(unpinned, ['/index.csr.html']);
 });
 
 void test('the fallback is revalidated', async () => {
   const worker = loaded(serviceWorkerSource(prerendered()));
-  const url = 'https://example.test/index.html';
+  const url = 'https://example.test/index.csr.html';
 
   await worker.fire('fetch', { request: { method: 'GET', mode: 'cors', url, integrity: '' } });
-  assert.deepEqual([...worker.stored()], ['/index.html'], 'network-first stores the answer');
+  assert.deepEqual([...worker.stored()], ['/index.csr.html'], 'network-first stores the answer');
 });
 
 /**
@@ -320,8 +320,8 @@ void test('a navigation keeps its document, and offline the path gets it back', 
   // The fake network names each response after the URL it was fetched at.
   assert.equal(await navigate('/login'), '/login/');
   assert.equal(await navigate('/login/'), '/login/');
-  assert.equal(await navigate('/orders/42'), '/index.html', 'a page never opened gets the fallback');
-  assert.equal(await navigate('/'), '/index.html');
+  assert.equal(await navigate('/orders/42'), '/index.csr.html', 'a page never opened gets the fallback');
+  assert.equal(await navigate('/'), '/index.csr.html');
 });
 
 void test('a navigation keeps only a complete HTML document the server lets it store', async () => {

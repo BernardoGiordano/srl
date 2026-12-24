@@ -447,7 +447,7 @@ void test('an activation retires the shell’s own old cache and leaves the orig
       // The install half of the same lifecycle. The offline shell is in the cache
       // the activation kept.
       const precached = await page.evaluate(
-        async (name) => (await (await caches.open(name)).match('/index.html')) !== undefined,
+        async (name) => (await (await caches.open(name)).match('/index.csr.html')) !== undefined,
         current,
       );
       assert.ok(precached, 'the current cache holds no document, so the install did not run');

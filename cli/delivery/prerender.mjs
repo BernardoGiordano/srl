@@ -149,7 +149,7 @@ export async function renderDocuments(routes, artifact, options = {}) {
   const renders = await renderRoutes(routes, {
     publicDir,
     shell,
-    documents: new Set(documents.map((document) => document.route)),
+    documents: new Set(documents.flatMap(({ route }) => (route === null ? [] : [route]))),
     fallbackFile: within(root, fallback.path),
     csp: security.csp,
     timeout: options.timeout ?? ROUTE_TIMEOUT_MS,
@@ -211,9 +211,8 @@ async function emittedStylesheets(publicDir, security) {
 /**
  * Refuse a route list the artifact can't serve, before Chrome starts.
  *
- * `/` is the fallback, which stays empty because it answers every URL no document
- * names. A first segment that names a file or directory the build emits would put a
- * document inside it, or collide with the worker written after this stage. A
+ * A first segment that names a file or directory the build emits would put a document
+ * inside it, or collide with the worker and the home page written after this stage. A
  * forwarded path belongs to the upstream, so the page never loads there.
  *
  * @param {readonly string[]} routes
@@ -222,13 +221,10 @@ async function emittedStylesheets(publicDir, security) {
  * @param {readonly ArtifactDocument[]} documents the documents already in `publicDir`
  */
 export async function admitRoutes(routes, publicDir, upstreams, documents) {
-  const taken = new Set([...(await readdir(publicDir)), WORKER]);
-  for (const { route } of documents) taken.delete(route.split('/')[1] ?? '');
+  const taken = new Set([...(await readdir(publicDir)), WORKER, 'index.html']);
+  for (const { route } of documents) taken.delete(route?.split('/')[1] ?? '');
   const seen = new Set();
   for (const route of routes) {
-    if (route === '/') {
-      throw new Error('prerender: / is the fallback document, which stays empty.');
-    }
     if (!isDocumentRoute(route)) {
       throw new Error(
         `prerender: ${route} is not a plain path. Each segment is lowercase letters, digits, ` +

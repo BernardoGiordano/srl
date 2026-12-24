@@ -183,10 +183,10 @@ void test('a report the module cannot name is refused, and says which field', ()
 void test('a report names its documents, and a document sits where its route is served', () => {
   const report = parseReport(serialize(prerenderedReport()), 'prerendered');
   assert.ok(!isRemoteReport(report));
-  assert.equal(fallbackDocument(report).route, '/');
+  assert.equal(fallbackDocument(report).path, `${PUBLIC}/index.csr.html`);
   assert.deepEqual(
     report.documents.map((document) => publicUrl(document.path)),
-    ['/index.html', '/login/index.html'],
+    ['/index.csr.html', '/index.html', '/login/index.html'],
   );
   assert.equal(documentPath('/login'), `${PUBLIC}/login/index.html`);
 });
@@ -194,14 +194,16 @@ void test('a report names its documents, and a document sits where its route is 
 void test('a document list the hosts could not serve is refused', () => {
   /** @type {Array<[string, (documents: Array<Record<string, unknown>>) => void, RegExp]>} */
   const cases = [
-    ['no fallback', (documents) => (documents[0] = { ...documents[0], fallback: false }), /exactly one document is the fallback; saw 0/u],
-    ['two fallbacks', (documents) => (documents[1] = { ...documents[1], fallback: true }), /exactly one document is the fallback; saw 2/u],
-    ['a path its route does not name', (documents) => (documents[1] = { ...documents[1], route: '/signin' }), /the document for \/signin must be public\/signin\/index\.html/u],
-    ['a duplicate route', (documents) => documents.push({ ...documents[1] }), /two documents answer \/login/u],
-    ['a route with a trailing slash', (documents) => (documents[1] = { ...documents[1], route: '/login/' }), /is not a plain path/u],
-    ['a route that climbs', (documents) => (documents[1] = { ...documents[1], route: '/..' }), /is not a plain path/u],
-    ['a route under /assets/', (documents) => (documents[1] = { path: `${PUBLIC}/assets/index.html`, route: '/assets', fallback: false }), /outside \/assets\//u],
-    ['a document the inventory lacks', (documents) => (documents[1] = { path: `${PUBLIC}/about/index.html`, route: '/about', fallback: false }), /is not a revalidated file in the inventory/u],
+    ['no fallback', (documents) => documents.shift(), /exactly one document is the fallback; saw 0/u],
+    ['two fallbacks', (documents) => documents.push({ ...documents[0] }), /exactly one document is the fallback; saw 2/u],
+    ['a fallback that answers a route', (documents) => (documents[1] = { ...documents[1], fallback: true }), /the fallback must be public\/index\.csr\.html, with no route/u],
+    ['a home page nobody answers', (documents) => documents.splice(1, 1), /no document answers \/\./u],
+    ['a path its route does not name', (documents) => (documents[2] = { ...documents[2], route: '/signin' }), /the document for \/signin must be public\/signin\/index\.html/u],
+    ['a duplicate route', (documents) => documents.push({ ...documents[2] }), /two documents answer \/login/u],
+    ['a route with a trailing slash', (documents) => (documents[2] = { ...documents[2], route: '/login/' }), /is not a plain path/u],
+    ['a route that climbs', (documents) => (documents[2] = { ...documents[2], route: '/..' }), /is not a plain path/u],
+    ['a route under /assets/', (documents) => (documents[2] = { ...documents[2], route: '/assets' }), /outside \/assets\//u],
+    ['a document the inventory lacks', (documents) => (documents[2] = { path: `${PUBLIC}/about/index.html`, route: '/about', fallback: false }), /is not a revalidated file in the inventory/u],
   ];
   for (const [name, mutate, message] of cases) {
     const report = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prerenderedReport()));

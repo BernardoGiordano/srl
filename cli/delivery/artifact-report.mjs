@@ -36,6 +36,14 @@ export const REPORT = 'artifact.json';
  */
 export const PUBLIC = 'public';
 
+/**
+ * The fallback of every shell artifact. A host rewrites a navigation no file answers to
+ * `/index.csr.html`. ADR-0158.
+ *
+ * @type {FallbackDocument}
+ */
+export const FALLBACK = Object.freeze({ path: `${PUBLIC}/index.csr.html`, route: null, fallback: true });
+
 /** How long a served file may be cached, by class. `metadata` is never served. */
 const CACHE_CLASSES = new Set(['immutable', 'revalidate', 'metadata']);
 
@@ -85,13 +93,18 @@ const INLINE_HASH = /^sha256-[A-Za-z0-9+/]+={0,2}$/u;
  * templates, locale files, the stylesheet and the probe alike. ADR-0129.
  * @typedef {{ importMap: { source: string, sha256: string }, pins: Array<{ path: string, integrity: string }>, csp: string }} ArtifactSecurity
  *
- * One HTML document the artifact serves. `path` is its inventory path and `route`
- * the URL it answers. A document sits where a plain static host's directory index
- * finds it, so `/` is `public/index.html` and `/login` is `public/login/index.html`.
- * The `fallback` document also answers every navigation no file names, which is the
- * history fallback. Every document carries the import map `security` describes, so
- * one CSP admits them all. ADR-0144.
- * @typedef {{ path: string, route: string, fallback: boolean }} ArtifactDocument
+ * A document that answers one URL. `path` is its inventory path and `route` the URL. A
+ * document sits where a plain static host's directory index finds it, so `/` is
+ * `public/index.html` and `/login` is `public/login/index.html`.
+ * @typedef {{ path: string, route: string, fallback: false }} RouteDocument
+ *
+ * The document that answers every navigation no file names, which is the history
+ * fallback. It has a file of its own and no route. ADR-0158.
+ * @typedef {{ path: string, route: null, fallback: true }} FallbackDocument
+ *
+ * One HTML document the artifact serves. Every document carries the import map
+ * `security` describes, so one CSP admits them all. ADR-0144.
+ * @typedef {RouteDocument | FallbackDocument} ArtifactDocument
  *
  * What a Remote publishes about itself, which is the transport half of a manifest
  * entry and the same declaration the runtime admits rather than a second copy of it.
@@ -222,10 +235,10 @@ export function isRemoteReport(report) {
  * The document that answers a navigation no file names.
  *
  * @param {{ documents: ReadonlyArray<ArtifactDocument> }} report
- * @returns {ArtifactDocument}
+ * @returns {FallbackDocument}
  */
 export function fallbackDocument(report) {
-  const document = report.documents.find((entry) => entry.fallback);
+  const document = report.documents.find((entry) => entry.fallback === true);
   if (document === undefined) throw new Error('artifact-report: the report names no fallback document.');
   return document;
 }
@@ -362,9 +375,10 @@ function admitShell(report, where) {
 }
 
 /**
- * Each document's path follows from its route, so a static host serves it with no
- * configuration beyond its directory index, and exactly one answers the history
- * fallback.
+ * Each route's document sits where its route says, so a static host serves it with no
+ * configuration beyond its directory index. `/` always has one, because a host answers
+ * it from `index.html` whatever its rewrite rule names. Exactly one document is the
+ * fallback, and it has no route.
  *
  * @param {unknown} value @param {unknown} files @param {string} where
  */
@@ -376,22 +390,30 @@ function admitDocuments(value, files, where) {
   let fallbacks = 0;
   for (const document of list(value, where, 'documents')) {
     const entry = record(document, where, 'document');
+    const path = text(entry.path, where, 'document path');
+    if (typeof entry.fallback !== 'boolean') refuse(where, `document ${path} must say whether it is the fallback.`);
+    if (inventory.get(path) !== 'revalidate') {
+      refuse(where, `document ${path} is not a revalidated file in the inventory.`);
+    }
+    if (entry.fallback) {
+      if (path !== FALLBACK.path || entry.route !== null) {
+        refuse(where, `the fallback must be ${FALLBACK.path}, with no route.`);
+      }
+      fallbacks += 1;
+      continue;
+    }
     const route = text(entry.route, where, 'document route');
     if (!isDocumentRoute(route)) {
       refuse(where, `document route ${route} is not a plain path outside /assets/.`);
     }
     if (routes.has(route)) refuse(where, `two documents answer ${route}.`);
     routes.add(route);
-    if (entry.path !== documentPath(route)) {
+    if (path !== documentPath(route)) {
       refuse(where, `the document for ${route} must be ${documentPath(route)}.`);
     }
-    if (inventory.get(entry.path) !== 'revalidate') {
-      refuse(where, `document ${entry.path} is not a revalidated file in the inventory.`);
-    }
-    if (typeof entry.fallback !== 'boolean') refuse(where, `document ${route} must say whether it is the fallback.`);
-    if (entry.fallback) fallbacks += 1;
   }
   if (fallbacks !== 1) refuse(where, `exactly one document is the fallback; saw ${String(fallbacks)}.`);
+  if (!routes.has('/')) refuse(where, 'no document answers /.');
 }
 
 /** @param {Record<string, unknown>} report @param {string} where */

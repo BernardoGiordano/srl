@@ -11,6 +11,9 @@ import { REPORT, isRemoteReport, readReport } from './artifact-report.mjs';
 /** Paths no artifact may serve. */
 const HIDDEN = [REPORT, 'release.json', 'THIRD_PARTY_LICENSES.md', 'assets/not-a-module.js'];
 
+/** A path no document may answer, so a host answers it with the fallback. */
+const UNKNOWN_ROUTE = '/__srl-verify/no-document';
+
 /** Paths a shell must also hide, because its source trees sit beside `public/`. */
 const SHELL_HIDDEN = ['src/not-a-module.js', 'lib/not-a-module.js', 'components/not-a-module.js'];
 
@@ -54,15 +57,17 @@ export async function verifyHttpArtifact(options) {
   }
 
   // A document is reached at its route, not its file name, so the host's directory
-  // index has to answer each route with the document built for it. ADR-0144.
+  // index has to answer each route with the document built for it, and its rewrite rule
+  // any other navigation with the fallback. ADR-0144, ADR-0158.
   const files = new Map(report.files.map((file) => [file.path, file]));
   for (const document of served.documents) {
     const file = /** @type {ArtifactFile} */ (files.get(document.path));
-    const url = new URL(document.route, origin);
-    const response = await fetchServed(request, url, file, `route ${document.route}`, {
-      Accept: 'text/html',
+    const route = document.route ?? UNKNOWN_ROUTE;
+    const response = await fetchServed(request, new URL(route, origin), file, `route ${route}`, {
+      headers: { Accept: 'text/html' },
+      missing: document.fallback,
     });
-    verifyCsp(response, served.csp, document.route);
+    verifyCsp(response, served.csp, route);
   }
 
   for (const relativePath of served.hidden) {
@@ -109,20 +114,22 @@ function servedBy(report) {
 /**
  * Fetch one served file and prove the response is OK and carries the file's bytes.
  *
+ * `missing` also admits a 404, which some hosts send with the fallback.
+ *
  * @param {typeof globalThis.fetch} request
  * @param {URL} url
  * @param {ArtifactFile} file
  * @param {string} what how a refusal names the request, such as `/app.js` or `route /login`
- * @param {Record<string, string>} [headers]
+ * @param {{ headers?: Record<string, string>, missing?: boolean }} [options]
  * @returns {Promise<Response>}
  */
-async function fetchServed(request, url, file, what, headers = {}) {
+async function fetchServed(request, url, file, what, { headers = {}, missing = false } = {}) {
   const response = await request(url, {
     cache: 'no-store',
     redirect: 'error',
     headers: { ...headers, 'Accept-Encoding': 'identity' },
   });
-  if (!response.ok) {
+  if (!response.ok && !(missing && response.status === 404)) {
     throw new Error(`http-verify: ${what} answered ${String(response.status)}.`);
   }
   await verifyBody(response, file, url.pathname);

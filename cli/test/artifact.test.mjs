@@ -298,7 +298,7 @@ void test('example composes independently verified Remote artifacts', async () =
       recomposed.remotes.find((remote) => remote.name === 'analytics')?.url,
       analyticsTransport.url,
     );
-    const mutableCompositionPaths = new Set(['public/app.manifest.json', 'public/index.html']);
+    const mutableCompositionPaths = new Set(['public/app.manifest.json', 'public/index.csr.html', 'public/index.html']);
     /** @param {{ files: ArtifactFile[] }} report */
     const implementationFiles = (report) =>
       filesOf(report).filter((file) => !mutableCompositionPaths.has(file.path));

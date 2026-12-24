@@ -60,8 +60,8 @@ The shell build seals the fallback, then runs one document stage, then checks.
 - Every route is read before any document is written, so the fallback answers each
   navigation. A route's document is the fallback with the live `<app-root>` in place of
   the empty one and a head of its own (ADR-0153).
-- A route fails the build when it is `/`, isn't a plain path, or starts with a name the
-  build emits. It also fails when it redirects, fails its navigation, throws, renders a
+- A route fails the build when it isn't a plain path or starts with a name the build
+  emits. It also fails when it redirects, fails its navigation, throws, renders a
   `<script>`, or doesn't settle within 30 seconds. The other routes still render, and
   the build names every route that failed (ADR-0151).
 - `options.upstreams` forwards a page's reads, and `srl build --proxy` sets it
@@ -70,8 +70,6 @@ The shell build seals the fallback, then runs one document stage, then checks.
 - `launchChrome` lives in `prerender.mjs`, and test support re-exports it.
   `puppeteer-core` and `chrome-launcher` are optional peers of `@srljs/cli`, loaded only
   when a build prerenders.
-
-This replaces the `SHELL_DOCUMENTS` bullet of ADR-0144. The rest of that record holds.
 
 ## Consequences
 
@@ -86,7 +84,8 @@ This replaces the `SHELL_DOCUMENTS` bullet of ADR-0144. The rest of that record 
 - A build that prerenders needs Chrome where it runs.
 - An application without a router never records the measure, so a prerender of it
   times out.
-- `/` stays the empty fallback and can't be prerendered.
+- `/` is a route like any other, because the fallback has its own file
+  ([ADR-0158](0158-the-fallback-has-its-own-file.md)).
 - `--prerender` can't be combined with `--compose-from` or `--remote`. A composition
   keeps the documents its source report names and rewrites the map in each.
 - A renamed measure must change `prerender.mjs` too, or every prerender times out.

@@ -137,8 +137,10 @@ Delivery
         [--templates split|split-lazy|bundle] [--worker cache|retire]
         [--prerender <route> ...] [--proxy <prefix>=<origin> ...]
                             the production artifact: minified, hash-named
-                            chunks, a production index.html pinning a sha384
+                            chunks, a production document pinning a sha384
                             for each, and artifact.json describing all of it.
+                            index.csr.html answers every URL that has no
+                            document of its own.
                             Templates are minified and emitted one immutable
                             file each. split (the default) starts each chunk's
                             templates beside its code; split-lazy announces

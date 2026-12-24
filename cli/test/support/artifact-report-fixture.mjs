@@ -6,7 +6,7 @@
  * Without it each suite would run Vite over a real application to get one.
  */
 
-import { PUBLIC } from '../../delivery/artifact-report.mjs';
+import { FALLBACK, PUBLIC } from '../../delivery/artifact-report.mjs';
 
 /** @import { ArtifactFile, ShellArtifactReport } from '../../delivery/artifact-report.mjs' */
 
@@ -67,23 +67,21 @@ export function shellReport() {
       bytes: 12,
       files: ['assets/templates/app-root-0123456789abcdef.html'],
     },
-    documents: [{ path: `${PUBLIC}/index.html`, route: '/', fallback: true }],
-    files: [
-      {
-        path: `${PUBLIC}/index.html`,
-        cache: 'revalidate',
-        bytes: 10,
-        gzip: 8,
-        brotli: 7,
-        sha256: 'b'.repeat(64),
-      },
-    ],
-    totals: { files: 1, bytes: 10, gzip: 8, brotli: 7 },
+    documents: [FALLBACK, { path: `${PUBLIC}/index.html`, route: '/', fallback: false }],
+    files: [FALLBACK.path, `${PUBLIC}/index.html`].map((path) => ({
+      path,
+      cache: 'revalidate',
+      bytes: 10,
+      gzip: 8,
+      brotli: 7,
+      sha256: 'b'.repeat(64),
+    })),
+    totals: { files: 2, bytes: 20, gzip: 16, brotli: 14 },
   });
 }
 
 /**
- * The same report with a second document, prerendered for `/login`.
+ * The same report with a document prerendered for `/login`.
  *
  * @returns {ShellArtifactReport}
  */
@@ -101,6 +99,6 @@ export function prerenderedReport() {
     ...report,
     documents: [...report.documents, { path: login.path, route: '/login', fallback: false }],
     files: [...report.files, login],
-    totals: { files: 2, bytes: 20, gzip: 16, brotli: 14 },
+    totals: { files: 3, bytes: 30, gzip: 24, brotli: 21 },
   };
 }

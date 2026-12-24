@@ -12,7 +12,7 @@
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { access, readFile, rm } from 'node:fs/promises';
+import { access, readFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
@@ -31,6 +31,7 @@ import { parseUpstream } from '../origin/forwarding.mjs';
 import { ENTRY_SPECIFIERS, extractImportMap, PACKAGE, PROBE_CSP, urlToFile } from '../package/interface.mjs';
 import { readProject } from '../project-model/index.mjs';
 import {
+  FALLBACK,
   PUBLIC,
   REPORT,
   documentPath,
@@ -70,25 +71,21 @@ const CACHE = {
 };
 const HASHED_JAVASCRIPT = /-[A-Za-z0-9_-]{8}\.js$/u;
 
-/**
- * The document Vite writes, `index.html`, which is also the history fallback.
- * ADR-0144.
- *
- * @type {ArtifactDocument}
- */
-const FALLBACK = Object.freeze({ path: documentPath('/'), route: '/', fallback: true });
+/** Where Vite writes the entry document. The build moves it to the fallback's file. */
+const ENTRY_HTML = documentPath('/');
 
 /**
  * The shell build's documents come from one stage. It runs once the fallback is
  * servable, which is after the import map and the entry hints are written, because
  * the page can't start without them. The stage may write more documents into the
- * artifact, and returns every document it ships with the fallback first. The checks,
- * the worker, the inventory and the report all read that list. ADR-0148.
+ * artifact, and returns every document it ships with the fallback first. The build adds
+ * a copy of the fallback for `/` when the stage wrote none. The checks, the worker, the
+ * inventory and the report all read that list. ADR-0148, ADR-0158.
  *
  * `entry`, `chunks` and `security` are the report's, for a stage that writes a head of
  * its own. ADR-0153.
  *
- * @typedef {{ root: string, fallback: ArtifactDocument } & HeadFacts} ServableArtifact
+ * @typedef {{ root: string, fallback: FallbackDocument } & HeadFacts} ServableArtifact
  * @typedef {(artifact: ServableArtifact) => Promise<readonly ArtifactDocument[]>} DocumentStage
  */
 
@@ -130,7 +127,7 @@ export const fallbackStage = ({ fallback }) => Promise.resolve([fallback]);
 const TEMPLATE_DELIVERY = new Set(['split', 'split-lazy', 'bundle']);
 
 /** @import { AppManifest } from '@srljs/core/lib/core/remotes/types.js' */
-/** @import { ArtifactChunk, ArtifactDocument, ArtifactFile, ArtifactTemplates, CacheClass, RemoteArtifactReport, RemoteTransport, ShellArtifactReport } from './artifact-report.mjs' */
+/** @import { ArtifactChunk, ArtifactDocument, ArtifactFile, ArtifactTemplates, CacheClass, FallbackDocument, RemoteArtifactReport, RemoteTransport, ShellArtifactReport } from './artifact-report.mjs' */
 /** @import { HeadFacts } from './document-head.mjs' */
 /** @import { RemoteReleaseReport } from './remote-release.mjs' */
 
@@ -298,6 +295,7 @@ export async function buildArtifact({
       },
     );
     await emitReleaseIdentity(publicDir, normalizedRelease, app);
+    await rename(within(stage, ENTRY_HTML), within(stage, FALLBACK.path));
     const servable = { root: stage, documents: [FALLBACK] };
     const { security, integrity } = await emitSecurity(
       app,
@@ -2773,7 +2771,11 @@ function portableModule(app, module) {
 }
 
 /**
- * Run the document stage and admit what it returns. ADR-0148.
+ * Run the document stage and admit what it returns, with a document for `/`. ADR-0148.
+ *
+ * A host answers `/` from `index.html` through its directory index, before any rewrite
+ * rule runs. A stage that rendered no home page therefore leaves `/` to a copy of the
+ * fallback. ADR-0158.
  *
  * @param {BuildApplication} app
  * @param {DocumentStage} stage
@@ -2798,7 +2800,10 @@ async function runDocumentStage(app, stage, artifact) {
   ) {
     throw artifactError(app, 'documents', 'the document stage must return the fallback first, and only once.');
   }
-  return documents;
+  if (rest.some((document) => document.route === '/')) return documents;
+  const home = { path: documentPath('/'), route: '/', fallback: /** @type {const} */ (false) };
+  await copyWithin(artifact.root, home.path, within(artifact.root, artifact.fallback.path));
+  return [first, home, ...rest];
 }
 
 /**

@@ -39,13 +39,13 @@ A shell report carries `documents`, a list of `{ path, route, fallback }`.
   refuses any other pairing, a route under `/assets/`, a route with an empty, dot or
   trailing segment, and a document the inventory doesn't list as `revalidate`.
 - Exactly one document is the `fallback`. It answers every navigation no file names,
-  which is the history fallback.
+  which is the history fallback. It is `public/index.csr.html`, with a null `route`
+  ([ADR-0158](0158-the-fallback-has-its-own-file.md)).
 - Every document carries the same import map, and `security` stays one block. The
   CSP admits the map by one hash (ADR-0041, ADR-0129), so documents with different
   maps would need different policies on one origin.
-- The build declares its documents in `SHELL_DOCUMENTS`. Today that is the one
-  `index.html` Vite writes. Security, entry hints, verification, the inventory and
-  the report all read the list.
+- One document stage declares the build's documents (ADR-0148). Security, entry hints,
+  verification, the inventory and the report all read the list.
 - Composition rewrites the import map in every document the source report names.
 - The service worker precaches the fallback without a pin and keeps each other
   document once a visitor loads it
@@ -53,7 +53,8 @@ A shell report carries `documents`, a list of `{ path, route, fallback }`.
   navigation gets the page kept for its path, ignoring a trailing slash, or the
   fallback.
 - `verify-http` checks the CSP on every document, then fetches each route and
-  checks that the host answers it with that document's bytes.
+  checks that the host answers it with that document's bytes. It does the same for a
+  path no document names, which must get the fallback.
 - The test origin and the benchmark origin take the list and send the CSP on every
   document.
 - `artifact-report-fixture.mjs` holds one shell report and a variant with a second

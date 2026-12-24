@@ -47,28 +47,28 @@ function hintsOf(html) {
 function aboutStage(render) {
   return async ({ root, fallback }) => {
     const shell = await readFile(within(root, fallback.path), 'utf8');
-    const about = { path: 'public/about/index.html', route: '/about', fallback: false };
+    const about = { path: 'public/about/index.html', route: '/about', fallback: /** @type {const} */ (false) };
     await writeWithin(root, about.path, shell.replace('<app-root></app-root>', render));
     return [fallback, about];
   };
 }
 
 /**
- * Build the plain fixture from a copy, because a build refuses modules under a test
- * directory.
+ * Build a fixture from a copy, because a build refuses modules under a test directory.
  *
+ * @param {string} name
  * @param {(build: (documents: DocumentStage) => ReturnType<typeof buildArtifact>, outDir: string) => Promise<void>} body
  */
-async function withPlainFixture(body) {
+async function withFixture(name, body) {
   const dir = await mkdtemp(join(REPO, '.artifact-prerender-'));
   const temporary = await mkdtemp(join(tmpdir(), 'artifact-prerender-'));
   try {
-    await cp(join(REPO, 'cli/test/fixtures/artifact-plain'), dir, { recursive: true });
+    await cp(join(REPO, 'cli/test/fixtures', name), dir, { recursive: true });
     let builds = 0;
     await body((documents) => {
       builds += 1;
       return buildArtifact({
-        app: { name: 'artifact-plain', dir },
+        app: { name, dir },
         outDir: join(temporary, `output-${String(builds)}`),
         release: RELEASE,
         documents,
@@ -80,26 +80,35 @@ async function withPlainFixture(body) {
   }
 }
 
+/** @param {Parameters<typeof withFixture>[1]} body */
+const withPlainFixture = (body) => withFixture('artifact-plain', body);
+
 void test("a document stage's documents are sealed with the fallback", async () => {
   await withPlainFixture(async (build, outDir) => {
     const report = await build(aboutStage('<app-root data-projects-content=""><p>about</p></app-root>'));
 
     assert.deepEqual(report.documents, [
-      { path: 'public/index.html', route: '/', fallback: true },
+      { path: 'public/index.csr.html', route: null, fallback: true },
+      { path: 'public/index.html', route: '/', fallback: false },
       { path: 'public/about/index.html', route: '/about', fallback: false },
     ]);
     assert.equal(
       report.files.find((file) => file.path === 'public/about/index.html')?.cache,
       'revalidate',
     );
-    const fallback = await readFile(join(outDir, 'public', 'index.html'), 'utf8');
+    const fallback = await readFile(join(outDir, 'public', 'index.csr.html'), 'utf8');
+    assert.equal(
+      await readFile(join(outDir, 'public', 'index.html'), 'utf8'),
+      fallback,
+      '/ starts as a copy of the fallback until a stage renders it',
+    );
     const about = await readFile(join(outDir, 'public', 'about', 'index.html'), 'utf8');
     assert.equal(headOf(about), headOf(fallback), 'a stage document keeps the fallback head');
     assert.equal(importMapOf(about), report.security.importMap.source);
     assert.match(about, /<app-root data-projects-content=""><p>about<\/p><\/app-root>/u);
     // The worker precaches the fallback and keeps /about only once a visitor loads it.
     const worker = await readFile(join(outDir, 'public', 'sw.js'), 'utf8');
-    assert.match(worker, /const FALLBACK = "\/index\.html";/u);
+    assert.match(worker, /const FALLBACK = "\/index\.csr\.html";/u);
     assert.doesNotMatch(worker, /\/about/u);
   });
 });
@@ -112,7 +121,7 @@ void test('a document stage the seal cannot admit fails the build', async () => 
 
     /** @type {DocumentStage} */
     const unmapped = async ({ root, fallback }) => {
-      const about = { path: 'public/about/index.html', route: '/about', fallback: false };
+      const about = { path: 'public/about/index.html', route: '/about', fallback: /** @type {const} */ (false) };
       await writeWithin(
         root,
         about.path,
@@ -122,7 +131,7 @@ void test('a document stage the seal cannot admit fails the build', async () => 
     };
     await assert.rejects(build(unmapped), /public\/about\/index\.html does not carry the import map/u);
 
-    await assert.rejects(build(prerenderStage(['/'])), /\/ is the fallback document/u);
+    await assert.rejects(build(prerenderStage(['/index.html'])), /would sit inside \/index\.html/u);
     await assert.rejects(build(prerenderStage(['/About'])), /\/About is not a plain path/u);
     await assert.rejects(
       build(prerenderStage(['/app.manifest.json'])),
@@ -146,6 +155,72 @@ void test('a build renders every route and names each one that failed', async ()
     );
     await assert.rejects(readdir(join(outDir, 'public', 'a')), { code: 'ENOENT' });
   });
+});
+
+/**
+ * An API whose every path answers with the text `names` gives it, or a 404.
+ *
+ * @param {Record<string, string>} names
+ */
+async function namingUpstream(names) {
+  const server = createServer((request, response) => {
+    const name = names[request.url ?? ''];
+    response.writeHead(name === undefined ? 404 : 200, { 'Content-Type': 'text/plain' }).end(name);
+  });
+  await new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => { resolve(undefined); });
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+  return {
+    upstream: parseUpstream(`/api/=http://127.0.0.1:${String(port)}`),
+    names,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+void test('/ is prerendered like any route, at build time or after it', async () => {
+  const api = await namingUpstream({ '/api/': 'Home', '/api/one': 'First' });
+  try {
+    await withFixture('artifact-routes', async (build, outDir) => {
+      const publicDir = join(outDir, 'public');
+      const report = await build(prerenderStage(['/', '/one'], { upstreams: [api.upstream] }));
+      assert.deepEqual(
+        report.documents.map(({ path, route }) => [path, route]),
+        [
+          ['public/index.csr.html', null],
+          ['public/index.html', '/'],
+          ['public/one/index.html', '/one'],
+        ],
+      );
+      const home = await readFile(join(publicDir, 'index.html'), 'utf8');
+      assert.match(home, /<h1><!--\?lit\$\d+\$-->Home<\/h1>/u);
+      assert.match(home, /<title data-srl-head="routes">Home<\/title>/u);
+      const fallback = await readFile(join(publicDir, 'index.csr.html'), 'utf8');
+      assert.match(fallback, /<app-root><\/app-root>/u);
+
+      // The page starts on the fallback, not on the home page the served tree holds.
+      const served = `${outDir}-served`;
+      await cp(publicDir, served, { recursive: true });
+      api.names['/api/'] = 'Home, edited';
+      const refreshed = await refreshDocuments({
+        artifactRoot: outDir,
+        servedDir: served,
+        routes: ['/'],
+        upstreams: [api.upstream],
+      });
+      assert.deepEqual(refreshed.map(({ file, error }) => ({ file, error })), [
+        { file: join(served, 'index.html'), error: null },
+      ]);
+      const edited = await readFile(join(served, 'index.html'), 'utf8');
+      assert.match(edited, /Home, edited<\/h1>/u);
+      assert.equal(edited.split('<named-page').length, 2);
+    });
+  } finally {
+    api.close();
+  }
 });
 
 void test('the capture reads the newest navigation measure', async () => {
@@ -178,11 +253,11 @@ void test('a refresh writes only beside the files of its own build', async () =>
     await assert.rejects(refresh(served, ['/assets/x']), /\/assets\/x is not a plain path/u);
     await assert.rejects(refresh(served, ['/sw.js/x']), /would sit inside \/sw\.js/u);
 
-    const fallback = await readFile(join(served, 'index.html'), 'utf8');
-    await writeFile(join(served, 'index.html'), `${fallback}<!-- the next build -->`);
+    const fallback = await readFile(join(served, 'index.csr.html'), 'utf8');
+    await writeFile(join(served, 'index.csr.html'), `${fallback}<!-- the next build -->`);
     await assert.rejects(refresh(served), /serves another build than/u);
 
-    await writeFile(join(served, 'index.html'), fallback);
+    await writeFile(join(served, 'index.csr.html'), fallback);
     await assert.rejects(
       refreshDocuments({
         artifactRoot: outDir,
@@ -194,7 +269,7 @@ void test('a refresh writes only beside the files of its own build', async () =>
       /a record cannot vouch for reads a route hook answers/u,
     );
 
-    await writeFile(join(publicDir, 'index.html'), `${fallback}<!-- edited -->`);
+    await writeFile(join(publicDir, 'index.csr.html'), `${fallback}<!-- edited -->`);
     await assert.rejects(refresh(served), /differs from the hash its report records/u);
   });
 });
@@ -302,10 +377,10 @@ void test("the example's /login prerenders through its upstream, and the applica
 
     assert.deepEqual(
       shell.documents.map((document) => document.route),
-      ['/', '/login'],
+      [null, '/', '/login'],
     );
     const publicDir = join(String(shell.root), 'public');
-    const fallback = await readFile(join(publicDir, 'index.html'), 'utf8');
+    const fallback = await readFile(join(publicDir, 'index.csr.html'), 'utf8');
     const login = await readFile(join(publicDir, 'login', 'index.html'), 'utf8');
     // The document's head is its own. It holds the stylesheet and names what the page
     // read, and its import map is the fallback's. ADR-0153.
@@ -427,10 +502,10 @@ void test("the example's /login prerenders through its upstream, and the applica
 
     /** @type {string[]} */
     const requested = [];
-    const documents = new Set([join(publicDir, 'index.html'), join(publicDir, 'login', 'index.html')]);
+    const documents = new Set([join(publicDir, 'index.csr.html'), join(publicDir, 'login', 'index.html')]);
     origin = await serveOrigin({
       mounts: [['/', publicDir]],
-      fallback: join(publicDir, 'index.html'),
+      fallback: join(publicDir, 'index.csr.html'),
       headers: (_pathname, file) => ({
         'Cache-Control': 'no-store',
         ...(documents.has(file) ? { 'Content-Security-Policy': shell.security.csp } : {}),

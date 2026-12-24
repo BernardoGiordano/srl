@@ -176,7 +176,7 @@ cover module and fetch requests, but the browser loads a worker script outside
 the import map, and registration has no integrity option. Hashing `sw.js`
 before registering would not help, because the browser fetches it again to
 install it. A registered worker can answer every request on its scope, so
-deploy and protect `sw.js` exactly as you protect `index.html`. Leave
+deploy and protect `sw.js` exactly as you protect the documents. Leave
 registration off where an attacker could change a static response. Nothing
 in `app.manifest.json` registers a worker or changes its URL. Only the
 application's own call does.
@@ -196,13 +196,39 @@ normal build again when the origin is trusted.
 npx srl build --worker retire
 ```
 
+## Serving the artifact
+
+A server answers from `public/`. Each route's document is where a directory index
+finds it, so `/` is `index.html` and `/about` is `about/index.html`. The fallback is
+`index.csr.html`, an empty page that starts the application on any URL. The host
+rewrites every navigation no file answers to it.
+
+```nginx
+location / {
+    try_files $uri $uri/index.html /index.csr.html;
+}
+```
+
+A build that doesn't prerender `/` writes a copy of the fallback to `index.html`. Don't
+rewrite unknown paths to `index.html`. Once `/` is prerendered, that would show the home
+page at every URL that has no document.
+[ADR-0158](../adr/0158-the-fallback-has-its-own-file.md) records the split.
+
+`verify-http` compares a running host with the artifact. It checks each file's bytes and
+`Cache-Control`, the CSP on every document, that each route answers with its own
+document, and that an unknown path answers with the fallback.
+
+```bash
+npx srl verify-http dist/web https://example.com
+```
+
 ## Prerendered documents
 
 `--prerender` renders a route in headless Chrome at build time and ships its
 document beside the fallback. Give the flag once per route.
 
 ```bash
-npx srl build --prerender /login --prerender /about
+npx srl build --prerender / --prerender /about
 ```
 
 The build seals the fallback first, because the page can't start without its
@@ -220,13 +246,13 @@ the takeover.
 - The page reads the fallback's `<html lang>` as the visitor's language.
 - Chrome reaches only the artifact and the upstreams `--proxy` names. A route
   whose resolvers read an API fails its navigation without one.
-- The build fails for `/`, which stays the empty fallback, and for a path that
-  isn't plain or whose first segment names a file the build emits.
+- The build fails for a path that isn't plain or whose first segment names a
+  file the build emits.
 - It also fails when a route redirects, its navigation fails, the page throws,
   the render holds a `<script>`, or nothing settles within 30 seconds. The other
   routes still render, so one build names every route that failed.
-- A static host serves the document by its directory index. `verify-http`
-  checks that each route answers with its document's bytes.
+- A static host serves the document by its directory index
+  ([Serving the artifact](#serving-the-artifact)).
 
 `--proxy` takes the same `<prefix>=<origin>` as `srl serve`, repeatable, and
 forwards the page's GET and HEAD requests under the prefix. Any other method
