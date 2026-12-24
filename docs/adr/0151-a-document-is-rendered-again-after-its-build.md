@@ -73,7 +73,7 @@ answers from.
   answered offline by the fallback.
 - A deploy that lands between the second check and the last rename leaves a document of
   the old build. The window is a few milliseconds, and the next refresh closes it.
-- `verify-http` compares a host with the report, so it fails against a refreshed
-  document.
+- `verify-http` compares a host with the report, so a host that refreshes needs
+  `--refreshed` ([ADR-0159](0159-a-refreshed-document-is-verified-by-what-it-runs.md)).
 - Reopen this when a renderer runs in Node without a browser (ADR-0152), because an
   edit could then render its document in the process that stored it.

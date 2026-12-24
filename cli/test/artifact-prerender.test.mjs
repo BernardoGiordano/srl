@@ -9,6 +9,7 @@ import { buildArtifact, buildRemoteArtifact } from '../delivery/build.mjs';
 import { within, writeWithin } from '../delivery/output-tree.mjs';
 import { captureRoot, launchChrome, prerenderStage, watchClock } from '../delivery/prerender.mjs';
 import { refreshDocuments } from '../delivery/refresh-documents.mjs';
+import { verifyHttpArtifact } from '../delivery/verify-http.mjs';
 import { REPO, apps } from '../layout.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
 import { serveOrigin } from '../origin/index.mjs';
@@ -217,6 +218,24 @@ void test('/ is prerendered like any route, at build time or after it', async ()
       const edited = await readFile(join(served, 'index.html'), 'utf8');
       assert.match(edited, /Home, edited<\/h1>/u);
       assert.equal(edited.split('<named-page').length, 2);
+
+      // The served tree still passes as this build once the check expects refreshes.
+      const immutable = new Set(report.files.filter((file) => file.cache === 'immutable').map((file) => file.path));
+      const origin = await serveOrigin({
+        mounts: [['/', served]],
+        fallback: join(served, 'index.csr.html'),
+        headers: (_pathname, file) => ({
+          'Cache-Control': String(report.cache[immutable.has(`public${file.slice(served.length)}`) ? 'immutable' : 'revalidate']),
+          ...(file.endsWith('.html') ? { 'Content-Security-Policy': report.security.csp } : {}),
+        }),
+      });
+      try {
+        const verify = { artifactRoot: outDir, origin: origin.url };
+        await assert.rejects(verifyHttpArtifact(verify), /served bytes differ for \/index\.html/u);
+        assert.deepEqual((await verifyHttpArtifact({ ...verify, refreshed: true })).refreshed, ['/']);
+      } finally {
+        await origin.close();
+      }
     });
   } finally {
     api.close();

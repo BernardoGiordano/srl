@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -19,8 +19,11 @@ import { prerenderedReport } from './support/artifact-report-fixture.mjs';
 
 /** @import { ShellArtifactReport } from '../delivery/artifact-report.mjs' */
 
+const SCRIPTS =
+  '<script type="importmap">{"imports":{}}</script><script type="module" src="/assets/entry-abcd1234.js"></script>';
+
 const BODIES = {
-  'public/index.csr.html': '<!doctype html><app-root></app-root>\n',
+  'public/index.csr.html': `<!doctype html>${SCRIPTS}<app-root></app-root>\n`,
   'public/index.html': '<!doctype html><app-root><home-page></home-page></app-root>\n',
   'public/login/index.html': '<!doctype html><app-root><login-page></login-page></app-root>\n',
 };
@@ -79,18 +82,22 @@ function fetchFrom(host) {
 
 /**
  * @param {(host: ReturnType<typeof correctHost>, artifact: ShellArtifactReport) => void} change
+ * @param {{ refreshed?: boolean }} [options]
  */
-async function verify(change = () => {}) {
+async function verify(change = () => {}, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'srl-verify-http-'));
   try {
     const artifact = report();
     await writeReport(root, artifact);
+    await mkdir(join(root, 'public'));
+    await writeFile(join(root, 'public/index.csr.html'), BODIES['public/index.csr.html']);
     const host = correctHost(artifact);
     change(host, artifact);
     return await verifyHttpArtifact({
       artifactRoot: root,
       origin: 'https://example.test/',
       fetch: fetchFrom(host),
+      ...options,
     });
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -142,6 +149,40 @@ void test('a navigation no document names gets the fallback, whatever its status
       const home = host.get('/');
       if (home !== undefined) host.set('*', home);
     }),
+    /served bytes differ for \/__srl-verify\/no-document/u,
+  );
+});
+
+void test('a document rendered after the build passes only when it runs what the build runs', async () => {
+  /** @param {string} body what the host answers /login with, at its route and its file */
+  const login = (body) => (/** @type {ReturnType<typeof correctHost>} */ host) => {
+    for (const path of ['/login', '/login/index.html']) {
+      const answer = host.get(path);
+      if (answer !== undefined) host.set(path, { ...answer, body });
+    }
+  };
+  const pin = `sha384-${'A'.repeat(64)}`;
+  const preload = `<link rel="modulepreload" href="/assets/entry-abcd1234.js" integrity="${pin}">`;
+  const edited = `<!doctype html><title>Edited</title>${preload}${SCRIPTS}<app-root><login-page>new</login-page></app-root>`;
+
+  await assert.rejects(verify(login(edited)), /served bytes differ for \/login/u);
+  const result = await verify(login(edited), { refreshed: true });
+  assert.deepEqual(result.refreshed, ['/login']);
+
+  /** @type {Array<[string, string, RegExp]>} */
+  const cases = [
+    ['another build', edited.replace('{"imports":{}}', '{"imports":{"a":"/a.js"}}'), /its scripts are not the build's/u],
+    ['an added script', edited.replace('new<', 'new<script src="/media/x.js"></script><'), /its scripts are not the build's/u],
+    ['another pin', edited.replace(pin, `sha384-${'B'.repeat(64)}`), /preloads \/assets\/entry-abcd1234\.js without the build's pin/u],
+    ['the fallback', BODIES['public/index.csr.html'], /it holds no render/u],
+  ];
+  for (const [name, body, message] of cases) {
+    await assert.rejects(verify(login(body), { refreshed: true }), message, name);
+  }
+
+  // The fallback and every other file keep the bytes the report records.
+  await assert.rejects(
+    verify((host) => host.set('*', { ...(host.get('*') ?? { headers: {} }), body: edited }), { refreshed: true }),
     /served bytes differ for \/__srl-verify\/no-document/u,
   );
 });

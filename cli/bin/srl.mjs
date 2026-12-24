@@ -175,7 +175,10 @@ Release
   release --artifact <dir> --out <dir> --remote-root <path>
   remote-release <prepare | activate | retention> ...
   verify-release <release-dir> <asset-dir>
-  verify-http <origin> <artifact.json>
+  verify-http <artifact-dir> <origin> [--refreshed]
+                            compare a running host with the artifact.
+                            --refreshed admits a document srl prerender
+                            wrote after the build
   activate <release-root> <release-id>
   retention <release-root> [--apply]
 

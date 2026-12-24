@@ -222,6 +222,12 @@ document, and that an unknown path answers with the fallback.
 npx srl verify-http dist/web https://example.com
 ```
 
+A host that runs `srl prerender` after an edit serves documents the artifact never saw.
+Add `--refreshed` there. It admits a route's document that runs the build's scripts and
+pins and holds a render, and lists the routes that differ.
+[ADR-0159](../adr/0159-a-refreshed-document-is-verified-by-what-it-runs.md) records the
+rule.
+
 ## Prerendered documents
 
 `--prerender` renders a route in headless Chrome at build time and ships its
