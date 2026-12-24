@@ -41,7 +41,7 @@ Its source is in [`example/`](example/).
 Create a project with Node.js 22 or later.
 
 ```bash
-npx @srljs/cli@1.3.0-ssr.5 new my-app
+npx @srljs/cli@1.3.0-ssr.6 new my-app
 cd my-app
 npm install
 npm run dev

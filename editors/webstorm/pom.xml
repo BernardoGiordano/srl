@@ -6,7 +6,7 @@
 
   <groupId>dev.santella.srl</groupId>
   <artifactId>srl-webstorm</artifactId>
-  <version>1.3.0-ssr.5</version>
+  <version>1.3.0-ssr.6</version>
   <packaging>jar</packaging>
 
   <name>srl WebStorm plugin</name>
