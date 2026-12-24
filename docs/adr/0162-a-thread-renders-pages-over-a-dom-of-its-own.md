@@ -7,9 +7,9 @@
 ## Context
 
 ADR-0152 put every module's state behind an application scope, and only a browser ever
-filled one. A page needed Chrome to render. On santella.dev that was about 1 GB of memory
-on a server that has 1 GB, for each refresh (ADR-0151). A page could not answer one
-visitor with their own language, and an unknown URL answered 200.
+filled one. A page needed Chrome to render, so santella.dev started one for each refresh
+(ADR-0151) on a server with 1 GB of memory. A page could not answer one visitor with their
+own language, and an unknown URL answered 200.
 
 Three things kept the library out of Node. `mount.js` read `document` at import, the
 template linker used lit's client directives, and the HTML sanitizer parsed with a
@@ -63,13 +63,14 @@ browser runs, lit included, over a DOM of its own.
 - Chrome prefers a light theme while it prerenders, as Node does. A build no longer
   follows the theme of the machine it runs on.
 
-Measured on santella.dev's 54 routes on an 8-core Mac. Every document and render record
-from Node equals Chrome's, except the random names lit gives its markers.
+Measured with `srl prerender` on santella.dev's 54 routes on an 8-core Mac. Every document
+and render record from Node equals Chrome's, except the random names lit gives its markers.
+Memory is the peak footprint of the command and every process it started.
 
 | Renderer | Time | Memory |
 |---|---|---|
-| Chrome, one route at a time | 4.7 s | 1.0 GB |
-| Node | 2.2 s | 0.17 GB |
+| Chrome, one route at a time | 4.9 s | 475 MB |
+| Node | 2.5 s | 160 MB |
 
 A second page from `createRenderer` takes about 4 ms on the test fixture, plus the time its
 reads take.

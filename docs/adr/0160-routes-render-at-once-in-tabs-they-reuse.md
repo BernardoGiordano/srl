@@ -11,8 +11,9 @@ All of them loaded from one origin, which filed every read, failure and record e
 under the route rendering now. Two routes at once would have mixed them.
 
 Measured on santella.dev's 54 routes, on an 8-core Mac. The far API adds 80 ms to every
-answer, as a deploy that reads production does. Memory is the peak of every Chrome
-process together.
+answer, as a deploy that reads production does. Memory adds up the resident size of every
+Chrome process at its peak, which counts what they share more than once. It compares the
+rows, and a footprint is about half of it (ADR-0162).
 
 | Tabs | At once | Local API | Far API | Memory |
 |---|---|---|---|---|

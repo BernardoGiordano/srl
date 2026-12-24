@@ -286,7 +286,7 @@ records the shared rule.
 
 A build renders four routes at once, or fewer on a machine with fewer cores, and
 `srl prerender` renders one. `--concurrency <n>` changes either. More routes at once
-help when the API is far away, and each one takes about 350 MB.
+help when the API is far away, and each one takes more memory.
 [ADR-0160](../adr/0160-routes-render-at-once-in-tabs-they-reuse.md) has the
 measurements.
 
@@ -353,7 +353,7 @@ records the rule.
 
 `--renderer node` renders the routes in Node, for `srl build` and `srl prerender`. It
 runs the same chunks over a DOM of the toolchain's own and writes the same documents. On
-santella.dev's 54 routes it takes 2.2 s and 170 MB, and Chrome 4.7 s and 1 GB.
+santella.dev's 54 routes it takes 2.5 s and 160 MB, and Chrome 4.9 s and 475 MB.
 
 ```bash
 npx srl prerender --artifact dist/web --out /srv/site --route /blog \
