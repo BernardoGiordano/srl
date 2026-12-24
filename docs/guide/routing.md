@@ -25,7 +25,7 @@ Routes follow these rules.
   can reject `attachRouter()`.
 - When the newest navigation settles, the router records a
   `NAVIGATION_MEASURE` (`srl:navigation`) User Timing measure from its start.
-  Its `detail` is `{ url, failed }`, and `url` is the URL on screen. A
+  Its `detail` is `{ url, failed, status }`, and `url` is the URL on screen. A
   superseded navigation records none, so the measure also means nothing is in
   flight. The prerender waits for it.
 - A failed navigation restores the previous URL and view when the old view is
@@ -106,6 +106,18 @@ function of its level's data.
 - Build an absolute URL, such as `og:url` or `og:image`, from your public
   origin. The prerender serves the page from a local origin.
 - `head` on a redirect fails when attaching.
+
+## The HTTP status
+
+A page [rendered on a server](delivery.md#rendering-on-a-server) answers with the status its
+route names.
+
+```js
+{ path: '*', component: NotFoundPage, status: 404 }
+```
+
+The deepest level that names one wins, and 200 is the default. A URL that no route matches
+is a 404. A browser and a static host ignore `status`.
 
 ## Child layout routes
 

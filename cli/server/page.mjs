@@ -1,0 +1,771 @@
+/**
+ * One page a server renders, and the browser globals its code reads. ADR-0162.
+ *
+ * The library and the application name `document`, `location` or `fetch` as they do in a
+ * tab. On a server many pages render in one process, so each of those globals answers for
+ * the page whose work is running, which an `AsyncLocalStorage` carries through every
+ * `await`. The library's own state follows the same page through its application scope.
+ * ADR-0152.
+ *
+ * Code that runs outside a page, such as a module evaluating for the first time, reads a
+ * resting page that holds the fallback and shows nothing.
+ */
+
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { readFile } from 'node:fs/promises';
+
+import { upstreamFor } from '../origin/forwarding.mjs';
+import { contentType } from '../package/interface.mjs';
+import { recordedHeaders } from '../delivery/render-record.mjs';
+import { within } from '../delivery/output-tree.mjs';
+import {
+  ServerComment,
+  ServerDocumentNode,
+  ServerElement,
+  ServerEventTarget,
+  ServerFragment,
+  ServerHTMLElement,
+  ServerNode,
+  ServerNodeIterator,
+  ServerSVGElement,
+  ServerText,
+  ServerTreeWalker,
+  copy,
+  createElement,
+  documentOf,
+  elementClasses,
+  errors,
+  namespaceOf,
+  registry,
+} from './dom.mjs';
+
+/** @import { Upstream } from '../origin/forwarding.mjs' */
+/** @import { RouteRead } from '../delivery/document-head.mjs' */
+/** @import { Ask, RecordedRead } from '../delivery/render-record.mjs' */
+
+/** The origin the built modules are named under, whichever page asks for them. */
+export const MODULE_ORIGIN = 'http://srl.localhost';
+
+/**
+ * What every page of one artifact shares.
+ *
+ * @typedef {{ publicDir: string, shell: string, upstreams: readonly Upstream[], ask: Ask | null }} Site
+ */
+
+/** @typedef {{ url: string, headers: Readonly<Record<string, string>> }} PageRequest */
+
+/** @type {AsyncLocalStorage<Page>} */
+const running = new AsyncLocalStorage();
+
+/** Node's own, before the page's replace them. */
+const native = {
+  fetch: globalThis.fetch,
+  performance: globalThis.performance,
+  setTimeout: globalThis.setTimeout,
+  setInterval: globalThis.setInterval,
+  clearTimeout: globalThis.clearTimeout,
+  clearInterval: globalThis.clearInterval,
+};
+
+/** @type {Set<Page>} */
+const open = new Set();
+
+/** A key-value store with the interface of `localStorage`. */
+class PageStorage {
+  /** @type {Map<string, string>} */
+  #values = new Map();
+
+  get length() {
+    return this.#values.size;
+  }
+
+  /** @param {number} index */
+  key(index) {
+    return [...this.#values.keys()][index] ?? null;
+  }
+
+  /** @param {string} key */
+  getItem(key) {
+    return this.#values.get(String(key)) ?? null;
+  }
+
+  /** @param {string} key @param {unknown} value */
+  setItem(key, value) {
+    this.#values.set(String(key), String(value));
+  }
+
+  /** @param {string} key */
+  removeItem(key) {
+    this.#values.delete(String(key));
+  }
+
+  clear() {
+    this.#values.clear();
+  }
+}
+
+export class Page {
+  /** The address, which a navigation of the page's router moves. */
+  url;
+
+  /** @readonly */
+  headers;
+
+  root;
+  window = new ServerEventTarget();
+
+  /** The library's state for this page. @type {Map<object, object> | undefined} */
+  scope;
+
+  /** Whether startup is done, so its elements may upgrade. */
+  started = false;
+
+  documentEvents = new ServerEventTarget();
+  localStorage = new PageStorage();
+  sessionStorage = new PageStorage();
+
+  /** @type {unknown} */
+  activeElement = null;
+
+  /** What the page asked for, for its document's head. @type {RouteRead[]} */
+  reads = [];
+
+  /** The reads that went to an upstream, for the render record. @type {Map<string, Promise<RecordedRead>>} */
+  recorded = new Map();
+
+  /** The upstreams that didn't answer. @type {string[]} */
+  unreachable = [];
+
+  /** What the page logged as errors. @type {string[]} */
+  logged = [];
+
+  /** The chunks a dynamic import named. @type {Set<string>} */
+  imported = new Set();
+
+  /** Whether the page read the wall clock. */
+  clock = false;
+
+  site;
+
+  /** @type {Set<NodeJS.Timeout>} */
+  #timers = new Set();
+
+  /** @type {Array<{ name: string, entryType: string, startTime: number, duration: number, detail: unknown }>} */
+  #entries = [];
+
+  /** @type {Set<(entry: { name: string, detail: unknown }) => void>} */
+  #watching = new Set();
+
+  /** @type {(error: Error) => void} */
+  #fail = () => {};
+
+  /** Rejects with the first error the page didn't catch. @type {Promise<never>} */
+  failed = new Promise((_resolve, reject) => {
+    this.#fail = reject;
+  });
+
+  /**
+   * @param {PageRequest} request
+   * @param {Site} site
+   */
+  constructor(request, site) {
+    this.url = new URL(request.url);
+    this.headers = request.headers;
+    this.site = site;
+    this.root = documentOf(site.shell);
+    this.root.beyond = [this.documentEvents, this.window];
+    this.failed.catch(() => undefined);
+    open.add(this);
+  }
+
+  /**
+   * Run `body` as this page. Everything it starts keeps reading this page.
+   *
+   * @template T
+   * @param {() => T} body
+   * @returns {T}
+   */
+  run(body) {
+    return running.run(this, body);
+  }
+
+  /** @param {unknown} error */
+  fail(error) {
+    this.#fail(error instanceof Error ? error : new Error(String(error)));
+  }
+
+  /** @param {string} selector @returns {ServerElement} */
+  part(selector) {
+    const found = this.root.querySelector(selector);
+    if (found === null) throw new Error(`The page has no <${selector}>.`);
+    return found;
+  }
+
+  /** End the page. Its timers stop, and nothing it still awaits reaches another page. */
+  close() {
+    open.delete(this);
+    for (const timer of this.#timers) native.clearTimeout(timer);
+    this.#timers.clear();
+  }
+
+  /** @param {{ name: string, entryType: string, startTime: number, duration: number, detail: unknown }} entry */
+  addEntry(entry) {
+    this.#entries.push(entry);
+    for (const watch of this.#watching) watch(entry);
+  }
+
+  /** @param {string} name */
+  entries(name) {
+    return this.#entries.filter((entry) => entry.name === name);
+  }
+
+  /** @returns {typeof this.entries extends (name: string) => infer T ? T : never} */
+  allEntries() {
+    return [...this.#entries];
+  }
+
+  /**
+   * Resolves with the detail of the newest entry of that name, once one exists.
+   *
+   * @param {string} name
+   * @returns {Promise<unknown>}
+   */
+  entry(name) {
+    const found = this.entries(name).at(-1);
+    if (found !== undefined) return Promise.resolve(found.detail);
+    return new Promise((resolve) => {
+      /** @param {{ name: string, detail: unknown }} entry */
+      const watch = (entry) => {
+        if (entry.name !== name) return;
+        this.#watching.delete(watch);
+        resolve(entry.detail);
+      };
+      this.#watching.add(watch);
+    });
+  }
+
+  /**
+   * @param {typeof setTimeout | typeof setInterval} start
+   * @param {(...args: unknown[]) => void} callback
+   * @param {number | undefined} delay
+   * @param {readonly unknown[]} args
+   */
+  timer(start, callback, delay, args) {
+    const timer = start(() => {
+      if (start === native.setTimeout) this.#timers.delete(timer);
+      try {
+        callback(...args);
+      } catch (error) {
+        this.fail(error);
+      }
+    }, delay);
+    this.#timers.add(timer);
+    return timer;
+  }
+}
+
+/** The page whose work is running, or the resting one. @returns {Page} */
+export function currentPage() {
+  return running.getStore() ?? resting;
+}
+
+/** @type {Page} */
+let resting;
+
+/* ── Requests ──────────────────────────────────────────────────────────── */
+
+/**
+ * A page's `fetch`. A path under an upstream's prefix goes there, and any other path is
+ * a file of the build. ADR-0149.
+ *
+ * A render only reads, so a write gets a 405 and no upstream sees it. Nothing beyond the
+ * page's own origin answers, because a server must not fetch what a page happens to name.
+ *
+ * @param {string | URL | Request} input
+ * @param {RequestInit} [init]
+ * @returns {Promise<Response>}
+ */
+async function pageFetch(input, init) {
+  const page = currentPage();
+  const url = new URL(input instanceof Request ? input.url : String(input), page.url);
+  if (url.origin !== page.url.origin && url.origin !== MODULE_ORIGIN) {
+    throw new TypeError(`A page rendered on a server reads only its own origin, and asked for ${url.origin}.`);
+  }
+  const request = new Request(url, input instanceof Request ? new Request(input, init) : withoutPin(init));
+  const href = `${url.pathname}${url.search}`;
+  const upstream = upstreamFor(url.pathname, page.site.upstreams);
+  if (upstream === null) return fileResponse(page, url.pathname);
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+  }
+
+  const headers = new Headers(request.headers);
+  if (!headers.has('accept')) headers.set('accept', '*/*');
+  for (const [name, value] of Object.entries(page.headers)) if (!headers.has(name)) headers.set(name, value);
+  await recordRead(page, href, headers);
+  try {
+    // Read to its end outside the page, because Node's networking reads the clock and
+    // starts timers that aren't the page's.
+    const answer = await running.exit(async () => {
+      const response = await native.fetch(new URL(href, upstream.origin), {
+        method: request.method,
+        headers,
+        signal: request.signal,
+      });
+      return { response, body: await response.arrayBuffer() };
+    });
+    const { status, statusText, headers: sent } = answer.response;
+    if (request.method === 'GET') page.reads.push({ href, as: 'fetch', vary: sent.get('vary') });
+    return new Response(answer.body.byteLength === 0 ? null : answer.body, { status, statusText, headers: sent });
+  } catch (error) {
+    if (request.signal.aborted) throw error;
+    page.unreachable.push(`${href} (${error instanceof Error ? error.message : String(error)})`);
+    return new Response('The upstream did not answer', { status: 502 });
+  }
+}
+
+/** The build proved every file when it wrote it. @param {RequestInit} [init] */
+function withoutPin(init = {}) {
+  const { integrity: _pin, ...rest } = init;
+  return rest;
+}
+
+/** @param {Page} page @param {string} pathname */
+async function fileResponse(page, pathname) {
+  try {
+    const file = within(page.site.publicDir, decodeURIComponent(pathname).slice(1));
+    const body = await readFile(file);
+    page.reads.push({ href: pathname, as: 'fetch', vary: null });
+    return new Response(body, { headers: { 'Content-Type': contentType(file) } });
+  } catch {
+    return new Response('Not found', { status: 404 });
+  }
+}
+
+/**
+ * Ask the read once more for the record, before the page's own request, so the answer
+ * the record holds is never newer than the page's. ADR-0155.
+ *
+ * @param {Page} page
+ * @param {string} href
+ * @param {Headers} sent
+ */
+async function recordRead(page, href, sent) {
+  const { ask } = page.site;
+  if (ask === null) return;
+  const headers = recordedHeaders(Object.fromEntries(sent));
+  const key = JSON.stringify([href, headers]);
+  let read = page.recorded.get(key);
+  if (read === undefined) {
+    read = running.exit(() => ask({ href, headers }).then((digest) => ({ href, headers, digest })));
+    page.recorded.set(key, read);
+  }
+  await read;
+}
+
+/* ── Globals ───────────────────────────────────────────────────────────── */
+
+/** `document`, answering for the running page. */
+class PageDocument extends ServerDocumentNode {
+  /** @type {unknown[]} */
+  adoptedStyleSheets = [];
+  readyState = 'complete';
+  visibilityState = 'visible';
+  hidden = false;
+  currentScript = null;
+  referrer = '';
+
+  /** @override */
+  get firstChild() {
+    return currentPage().root.firstChild;
+  }
+
+  /** @override */
+  get lastChild() {
+    return currentPage().root.lastChild;
+  }
+
+  /** @override */
+  get childNodes() {
+    return currentPage().root.childNodes;
+  }
+
+  /** @override @param {ServerNode | null} other @returns {boolean} */
+  contains(other) {
+    return other === this || currentPage().root.contains(other);
+  }
+
+  get documentElement() {
+    return currentPage().part('html');
+  }
+
+  get head() {
+    return currentPage().part('head');
+  }
+
+  get body() {
+    return currentPage().part('body');
+  }
+
+  get title() {
+    return (this.head.querySelector('title')?.textContent ?? '').replace(/\s+/gu, ' ').trim();
+  }
+
+  set title(text) {
+    let title = this.head.querySelector('title');
+    if (title === null) {
+      title = createElement('title');
+      this.head.append(title);
+    }
+    title.textContent = text;
+  }
+
+  get baseURI() {
+    return currentPage().url.href;
+  }
+
+  get URL() {
+    return currentPage().url.href;
+  }
+
+  /** The visitor's cookies, so a preference kept in one shows in the first render. */
+  get cookie() {
+    return currentPage().headers.cookie ?? '';
+  }
+
+  set cookie(_cookie) {
+    // The browser writes it again when the page is live.
+  }
+
+  get activeElement() {
+    return currentPage().activeElement ?? this.body;
+  }
+
+  set activeElement(element) {
+    currentPage().activeElement = element;
+  }
+
+  get defaultView() {
+    return globalThis;
+  }
+
+  hasFocus() {
+    return false;
+  }
+
+  /** @param {string} name */
+  createElement(name) {
+    return createElement(String(name).toLowerCase());
+  }
+
+  /** @param {string | null} namespace @param {string} name */
+  createElementNS(namespace, name) {
+    return createElement(name, namespaceOf(namespace));
+  }
+
+  /** @param {unknown} data */
+  createTextNode(data) {
+    return new ServerText(data);
+  }
+
+  /** @param {unknown} data */
+  createComment(data) {
+    return new ServerComment(data);
+  }
+
+  createDocumentFragment() {
+    return new ServerFragment();
+  }
+
+  /** @param {ServerNode} node @param {boolean} [deep] */
+  importNode(node, deep = false) {
+    return copy(node, deep, true);
+  }
+
+  /** @param {ServerNode} node */
+  adoptNode(node) {
+    node.remove();
+    return node;
+  }
+
+  /** @param {ServerNode} root @param {number} [whatToShow] */
+  createTreeWalker(root, whatToShow) {
+    return new ServerTreeWalker(root, whatToShow);
+  }
+
+  /** @param {ServerNode} root @param {number} [whatToShow] */
+  createNodeIterator(root, whatToShow) {
+    return new ServerNodeIterator(root, whatToShow);
+  }
+
+  /** @override @param {string} type @param {never} listener @param {never} [options] */
+  addEventListener(type, listener, options) {
+    currentPage().documentEvents.addEventListener(type, listener, options);
+  }
+
+  /** @override @param {string} type @param {never} listener @param {never} [options] */
+  removeEventListener(type, listener, options) {
+    currentPage().documentEvents.removeEventListener(type, listener, options);
+  }
+
+  /** @override @param {Event} event */
+  dispatchEvent(event) {
+    return currentPage().documentEvents.dispatchEvent(event);
+  }
+}
+
+/** `location`, over the running page's address. */
+const pageLocation = {
+  assign: leavePage,
+  replace: leavePage,
+  reload: () => {},
+  toString: () => currentPage().url.href,
+};
+for (const name of /** @type {const} */ (['hash', 'host', 'hostname', 'origin', 'pathname', 'port', 'protocol', 'search'])) {
+  Object.defineProperty(pageLocation, name, { get: () => currentPage().url[name], enumerable: true });
+}
+Object.defineProperty(pageLocation, 'href', {
+  get: () => currentPage().url.href,
+  set: leavePage,
+  enumerable: true,
+});
+
+/** A page can't load another one here, so the render ends. @param {string | URL} href */
+function leavePage(href) {
+  const page = currentPage();
+  page.fail(new Error(`the page left for ${new URL(href, page.url).href}`));
+}
+
+/** @param {unknown} _state @param {string} _title @param {string | URL | null} [href] */
+function move(_state, _title, href) {
+  const page = currentPage();
+  if (href !== undefined && href !== null) page.url = new URL(href, page.url);
+}
+
+/** `history`, which only moves the address. */
+const pageHistory = {
+  state: null,
+  length: 1,
+  scrollRestoration: 'auto',
+  pushState: move,
+  replaceState: move,
+  back: () => {},
+  forward: () => {},
+  go: () => {},
+};
+
+/** `performance`, whose marks and measures belong to a page and end with it. */
+const pagePerformance = {
+  timeOrigin: native.performance.timeOrigin,
+  now: () => native.performance.now(),
+  /** @param {string} name @param {{ detail?: unknown, startTime?: number }} [options] */
+  mark: (name, options = {}) => {
+    const entry = {
+      name,
+      entryType: 'mark',
+      startTime: options.startTime ?? native.performance.now(),
+      duration: 0,
+      detail: options.detail ?? null,
+    };
+    currentPage().addEntry(entry);
+    return entry;
+  },
+  /** @param {string} name @param {{ start?: number, end?: number, detail?: unknown }} [options] */
+  measure: (name, options = {}) => {
+    const { start = 0, end = native.performance.now(), detail = null } = typeof options === 'object' ? options : {};
+    const entry = { name, entryType: 'measure', startTime: start, duration: end - start, detail };
+    currentPage().addEntry(entry);
+    return entry;
+  },
+  /** @param {string} name @param {string} [type] */
+  getEntriesByName: (name, type) =>
+    currentPage()
+      .entries(name)
+      .filter((entry) => type === undefined || entry.entryType === type),
+  /** @param {string} type */
+  getEntriesByType: (type) => currentPage().allEntries().filter((entry) => entry.entryType === type),
+  getEntries: () => currentPage().allEntries(),
+  clearMarks: () => {},
+  clearMeasures: () => {},
+};
+
+/** An observer that never sees anything, because nothing is laid out. */
+class QuietObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords() {
+    return [];
+  }
+}
+
+/** A connection that never opens. A render reads once, and a stream never ends. */
+class QuietConnection extends ServerEventTarget {
+  readyState = 0;
+  close() {}
+  send() {}
+}
+
+/** @param {string} query */
+function pageMedia(query) {
+  const wants = /prefers-color-scheme:\s*(dark|light)/u.exec(query)?.[1];
+  const hint = currentPage().headers['sec-ch-prefers-color-scheme']?.replaceAll('"', '').trim() ?? 'light';
+  return Object.assign(new ServerEventTarget(), { matches: wants === hint, media: query });
+}
+
+/** @param {string} name @param {'localStorage' | 'sessionStorage'} property */
+function pageProperty(name, property) {
+  Object.defineProperty(globalThis, name, { get: () => currentPage()[property], configurable: true });
+}
+
+/**
+ * Give this process the browser's globals. Call it once, before any of the application's
+ * modules loads.
+ *
+ * @param {Site} site
+ */
+export function installGlobals(site) {
+  resting = new Page({ url: `${MODULE_ORIGIN}/`, headers: {} }, site);
+  open.delete(resting);
+
+  errors.report = (error) => {
+    currentPage().fail(error);
+  };
+  registry.upgradePages = (_name, upgradeIn) => {
+    for (const page of open) {
+      if (!page.started && page !== running.getStore()) continue;
+      page.run(() => {
+        upgradeIn(page.root);
+      });
+    }
+  };
+
+  /** @param {typeof setTimeout | typeof setInterval} start */
+  const timers =
+    (start) =>
+    (/** @type {(...args: unknown[]) => void} */ callback, /** @type {number} */ delay, /** @type {unknown[]} */ ...args) => {
+      const page = running.getStore();
+      return page === undefined ? start(callback, delay, ...args) : page.timer(start, callback, delay, args);
+    };
+  const setPageTimeout = timers(native.setTimeout);
+
+  /** @type {Record<string, unknown>} */
+  const globals = {
+    window: globalThis,
+    self: globalThis,
+    document: new PageDocument(),
+    location: pageLocation,
+    history: pageHistory,
+    performance: pagePerformance,
+    customElements: registry,
+    fetch: pageFetch,
+    navigator: {
+      get language() {
+        return languagesOf(currentPage())[0] ?? 'en';
+      },
+      get languages() {
+        return languagesOf(currentPage());
+      },
+      onLine: true,
+      userAgent: 'srl server render',
+    },
+    isSecureContext: false,
+    devicePixelRatio: 1,
+    innerWidth: 0,
+    innerHeight: 0,
+    scrollX: 0,
+    scrollY: 0,
+    addEventListener: (/** @type {string} */ type, /** @type {never} */ listener, /** @type {never} */ options) => {
+      currentPage().window.addEventListener(type, listener, options);
+    },
+    removeEventListener: (/** @type {string} */ type, /** @type {never} */ listener, /** @type {never} */ options) => {
+      currentPage().window.removeEventListener(type, listener, options);
+    },
+    dispatchEvent: (/** @type {Event} */ event) => currentPage().window.dispatchEvent(event),
+    scrollTo: () => {},
+    scrollBy: () => {},
+    matchMedia: pageMedia,
+    getComputedStyle: (/** @type {ServerElement} */ element) => element.style,
+    requestAnimationFrame: (/** @type {(now: number) => void} */ callback) =>
+      setPageTimeout(() => {
+        callback(native.performance.now());
+      }, 16),
+    cancelAnimationFrame: native.clearTimeout,
+    requestIdleCallback: (/** @type {() => void} */ callback) => setPageTimeout(callback, 1),
+    cancelIdleCallback: native.clearTimeout,
+    setTimeout: setPageTimeout,
+    setInterval: timers(native.setInterval),
+    reportError: (/** @type {unknown} */ error) => {
+      currentPage().fail(error);
+    },
+    EventTarget: ServerEventTarget,
+    Node: ServerNode,
+    Element: ServerElement,
+    HTMLElement: ServerHTMLElement,
+    HTMLUnknownElement: ServerHTMLElement,
+    SVGElement: ServerSVGElement,
+    Document: PageDocument,
+    DocumentFragment: ServerFragment,
+    Text: ServerText,
+    Comment: ServerComment,
+    NodeFilter: { SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_TEXT: 4, SHOW_COMMENT: 128 },
+    CSSStyleSheet: class {
+      replaceSync() {}
+      replace() {
+        return Promise.resolve(this);
+      }
+    },
+    ResizeObserver: QuietObserver,
+    IntersectionObserver: QuietObserver,
+    MutationObserver: QuietObserver,
+    EventSource: QuietConnection,
+    WebSocket: QuietConnection,
+    BroadcastChannel: class extends QuietConnection {
+      postMessage() {}
+    },
+    ...elementClasses,
+  };
+  for (const name of ['UIEvent', 'MouseEvent', 'KeyboardEvent', 'PointerEvent', 'FocusEvent', 'InputEvent', 'SubmitEvent', 'PopStateEvent', 'ErrorEvent', 'ToggleEvent']) {
+    globals[name] = globalThis[/** @type {'Event'} */ (name)] ?? { [name]: class extends Event {} }[name];
+  }
+  for (const [name, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, enumerable: false });
+  }
+  pageProperty('localStorage', 'localStorage');
+  pageProperty('sessionStorage', 'sessionStorage');
+
+  const log = console.error;
+  console.error = (...values) => {
+    const page = running.getStore();
+    if (page === undefined) log(...values);
+    else page.logged.push(values.map((value) => (value instanceof Error ? value.message : String(value))).join(' '));
+  };
+
+  process.on('uncaughtException', failPage);
+  process.on('unhandledRejection', failPage);
+}
+
+/**
+ * An error nothing caught fails the page it came from. Without one, every open page
+ * fails, because any of them may be broken.
+ *
+ * @param {unknown} error
+ */
+function failPage(error) {
+  const page = running.getStore();
+  for (const one of page === undefined ? open : [page]) one.fail(error);
+}
+
+/** The languages the visitor accepts, most preferred first. @param {Page} page */
+export function languagesOf(page) {
+  return (page.headers['accept-language'] ?? '')
+    .split(',')
+    .map((range) => {
+      const [tag = '', ...parameters] = range.split(';').map((part) => part.trim());
+      const q = parameters.find((parameter) => parameter.startsWith('q='));
+      return { tag, weight: q === undefined ? 1 : Number(q.slice(2)) };
+    })
+    .filter(({ tag, weight }) => tag !== '' && tag !== '*' && weight > 0)
+    .sort((a, b) => b.weight - a.weight)
+    .map(({ tag }) => tag);
+}

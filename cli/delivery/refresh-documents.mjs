@@ -42,7 +42,13 @@ import {
   readReport,
 } from './artifact-report.mjs';
 import { replaceWithin, within } from './output-tree.mjs';
-import { admitRoutes, documentLanguage, parseConcurrency, renderDocuments } from './prerender.mjs';
+import {
+  admitRoutes,
+  documentLanguage,
+  parseConcurrency,
+  parseRenderer,
+  renderDocuments,
+} from './prerender.mjs';
 import { readRecord, renderReasons, writeRecord } from './render-record.mjs';
 
 /** @import { PrerenderOptions } from './prerender.mjs' */
@@ -146,7 +152,7 @@ export async function refreshDocuments({ artifactRoot, servedDir, routes, record
 
 const USAGE =
   'usage: srl prerender --artifact <dir> --out <served directory> --route <route>... ' +
-  '[--proxy <prefix>=<origin>]... [--record <file>] [--concurrency <n>] [--json]';
+  '[--proxy <prefix>=<origin>]... [--record <file>] [--renderer chrome|node] [--concurrency <n>] [--json]';
 
 /* Guarded CLI adapter. */
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
@@ -159,6 +165,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
         proxy: { type: 'string', multiple: true, default: [] },
         record: { type: 'string' },
         concurrency: { type: 'string' },
+        renderer: { type: 'string' },
         json: { type: 'boolean', default: false },
       },
     });
@@ -166,6 +173,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
       throw new Error(USAGE);
     }
     const concurrency = parseConcurrency(values.concurrency);
+    const renderer = parseRenderer(values.renderer);
     const refreshed = await refreshDocuments({
       artifactRoot: values.artifact,
       servedDir: values.out,
@@ -173,6 +181,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
       upstreams: values.proxy.map(parseUpstream),
       ...(values.record === undefined ? {} : { record: resolve(values.record) }),
       ...(concurrency === undefined ? {} : { concurrency }),
+      ...(renderer === undefined ? {} : { renderer }),
     });
     if (values.json) {
       console.log(JSON.stringify(refreshed));

@@ -79,7 +79,8 @@ checks, and `cli/checks/index.mjs` runs them together as `srl check`.
 benchmark origin, and tests.
 
 `cli/dev/` serves source and delivers edits to open pages. `cli/delivery/`
-builds, verifies, stages, and activates artifacts. `cli/language-server/`
+builds, verifies, stages, and activates artifacts. `cli/server/` renders an
+artifact's pages without a browser. `cli/language-server/`
 answers editor requests through the project model. `cli/scaffold/` writes a
 new project, application, or component.
 

@@ -145,11 +145,13 @@ export function asker(upstreams, lang) {
   /** @type {Map<string, Promise<string | null>>} */
   const asked = new Map();
   const limit = limited(ASKS_AT_ONCE);
+  // Taken now, because a thread that renders pages replaces the global with the page's.
+  const request = globalThis.fetch;
   return (read) => {
     const key = JSON.stringify([read.href, read.headers]);
     let answer = asked.get(key);
     if (answer === undefined) {
-      answer = limit(() => askOnce(read, upstreams, lang));
+      answer = limit(() => askOnce(read, upstreams, lang, request));
       asked.set(key, answer);
     }
     return answer;
@@ -160,13 +162,14 @@ export function asker(upstreams, lang) {
  * @param {Pick<RecordedRead, 'href' | 'headers'>} read
  * @param {ReadonlyArray<Upstream>} upstreams
  * @param {string | null} lang
+ * @param {typeof globalThis.fetch} request
  * @returns {Promise<string | null>}
  */
-async function askOnce(read, upstreams, lang) {
+async function askOnce(read, upstreams, lang, request) {
   const upstream = upstreamFor(new URL(read.href, 'http://origin.invalid').pathname, upstreams);
   if (upstream === null) return null;
   try {
-    const response = await fetch(new URL(read.href, upstream.origin), {
+    const response = await request(new URL(read.href, upstream.origin), {
       headers: { ...(lang === null ? {} : { 'accept-language': lang }), ...read.headers },
       redirect: 'manual',
       signal: AbortSignal.timeout(ASK_TIMEOUT_MS),

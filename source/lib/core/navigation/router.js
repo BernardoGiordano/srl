@@ -80,9 +80,10 @@ export const navigationError = scopedSignal(() => signal(/** @type {Error | null
  *
  * Only the newest navigation leaves one, so the measure also says the router has
  * nothing in flight. It runs from the navigation's start to its outcome. Its
- * `detail` is `{ url, failed }`, where `url` is the URL on screen, so a failed
- * navigation names the screen that stayed. A prerenderer or a field beacon reads it
- * without holding a promise from the page. ADR-0148.
+ * `detail` is `{ url, failed, status }`. `url` is the URL on screen, so a failed
+ * navigation names the screen that stayed, and `status` is what a server answers that
+ * screen with. A prerenderer or a field beacon reads it without holding a promise from
+ * the page. ADR-0148, ADR-0162.
  */
 export const NAVIGATION_MEASURE = 'srl:navigation';
 
@@ -372,6 +373,9 @@ class AppRouter {
 
   #head = new PageHead();
 
+  /** The HTTP status of the mounted chain. A URL no route matches is a 404. */
+  #status = 200;
+
   /**
    * Aborts the resolvers of the navigation in flight. A newer navigation, a failed
    * sibling resolver and `stop` all abort it.
@@ -516,7 +520,7 @@ class AppRouter {
       if (started === undefined) return;
       performance.measure(NAVIGATION_MEASURE, {
         start: started,
-        detail: { url: pageEnvironment().url.href, failed: error !== null },
+        detail: { url: pageEnvironment().url.href, failed: error !== null, status: this.#status },
       });
     };
     const outcome = work.then(
@@ -615,6 +619,7 @@ class AppRouter {
           if (!attempt.live) return;
           publish(url, {});
           this.#committed = url.href;
+          this.#status = 404;
           this.#head.commit(routeHead([], { pathname: url.pathname, query: url.searchParams }), {
             announce: staged.committed !== '',
           });
@@ -660,6 +665,7 @@ class AppRouter {
         await this.#render(fetched.slice(retained), retained, attempt, staged);
         if (!attempt.live) return;
 
+        this.#status = match.chain.findLast((route) => route.status !== undefined)?.status ?? 200;
         this.#head.commit(head, { announce: staged.committed !== '' });
         if (isPush && url.hash === '') window.scrollTo({ top: 0 });
         return;

@@ -39,6 +39,29 @@ describe('application startup', () => {
     useManifest(undefined);
   });
 
+  it('hands its spec to a server instead of starting', async () => {
+    const server = Symbol.for('srl.server');
+    /** @type {import('@core/application/types.js').ServedApplication[]} */
+    const served = [];
+    let configured = 0;
+    Object.defineProperty(globalThis, server, {
+      value: { serve: (/** @type {typeof served[number]} */ application) => served.push(application) },
+      configurable: true,
+    });
+    try {
+      let returned = false;
+      void startApplication({ manifestUrl: MANIFEST, configure: () => { configured += 1; } }).then(() => {
+        returned = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve));
+      assert.equal(served.length, 1);
+      assert.equal(configured, 0, 'no step ran');
+      assert.notOk(returned, 'what follows the call belongs to a tab');
+    } finally {
+      Reflect.deleteProperty(globalThis, server);
+    }
+  });
+
   it('runs only the steps the application declares', async () => {
     const started = await startApplication({ manifestUrl: MANIFEST });
 

@@ -41,7 +41,7 @@ export * from '@core/http/client.js';
 export * from '@core/localization/i18n.js';
 import '@core/navigation/head.js';
 export * from '@core/navigation/router.js';
-export { configurePreferences, loadPreference, savePreference, removePreference, createMemoryStorage } from '@core/preferences/persistence.js';
+export { configurePreferences, loadPreference, savePreference, removePreference, createMemoryStorage, createCookieStorage } from '@core/preferences/persistence.js';
 export { admitManifest } from '@core/remotes/manifest-policy.js';
 export * from '@core/remotes/mfe.js';
 import '@core/template/compiler.js';

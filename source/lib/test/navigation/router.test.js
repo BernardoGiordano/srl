@@ -428,6 +428,31 @@ describe('router attachment', () => {
     );
   });
 
+  it('says in its measure what a server answers the screen with', async () => {
+    performance.clearMeasures(NAVIGATION_MEASURE);
+    await startAt(
+      [
+        {
+          path: '/old',
+          status: 410,
+          component: 'test-home-view',
+          children: [{ path: 'page', component: 'test-user-view' }],
+        },
+        { path: '/', component: 'test-home-view' },
+        { path: '/missing/*', component: 'test-home-view', status: 404 },
+      ],
+      '/',
+    );
+    await navigate('/missing/page');
+    await navigate('/nothing-matches');
+    await navigate('/');
+
+    const statuses = performance
+      .getEntriesByName(NAVIGATION_MEASURE, 'measure')
+      .map((entry) => /** @type {{ detail: { status: number } }} */ (/** @type {unknown} */ (entry)).detail.status);
+    assert.sameArray(statuses, [200, 404, 404, 200]);
+  });
+
   it('releases the chain and detaches on stop', async () => {
     const outlet = await startAt([{ path: '/', component: 'test-home-view' }], '/');
     const attachment = present(app);

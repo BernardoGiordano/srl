@@ -85,9 +85,15 @@ const RELEASE = '/build.json';
 /**
  * What a prerendered document's head is written from besides the report. `stylesheets`
  * holds the text of each stylesheet the build emitted, by the URL the fallback links it
- * at. `head` holds the elements the router wrote for the route.
+ * at. `head` holds the elements the router wrote for the route. `attributes` go on
+ * `<html>`, for a document rendered for one visitor.
  *
- * @typedef {{ reads: readonly RouteRead[], stylesheets: ReadonlyMap<string, string>, head?: readonly HeadTag[] }} RouteHead
+ * @typedef {{
+ *   reads: readonly RouteRead[],
+ *   stylesheets: ReadonlyMap<string, string>,
+ *   head?: readonly HeadTag[],
+ *   attributes?: ReadonlyArray<{ name: string, value: string }>,
+ * }} RouteHead
  */
 
 /**
@@ -250,11 +256,11 @@ export function withEntryHints(html, facts) {
  * @param {RouteHead} route
  * @returns {string}
  */
-export function withRouteHead(html, facts, { reads, stylesheets, head = [] }) {
+export function withRouteHead(html, facts, { reads, stylesheets, head = [], attributes = [] }) {
   const replaced = new Set(entryHints(facts).map(({ rel, href }) => `${rel} ${href}`));
   const hints = routeHints(facts, reads).map((hint) => linkFor(hint, 'low'));
   const written = head.map(({ name, attrs, text }) => element(name, attrs, text ?? undefined));
-  return rewriteHead(html, hints, (nodes) =>
+  const write = (/** @type {HeadNode[]} */ nodes) =>
     withWrittenTags(
       nodes.flatMap((node) => {
         if (node.tagName !== 'link') return [node];
@@ -265,8 +271,8 @@ export function withRouteHead(html, facts, { reads, stylesheets, head = [] }) {
         return replaced.has(`${rel} ${href}`) ? [] : [node];
       }),
       written,
-    ),
-  );
+    );
+  return rewriteHead(html, hints, write, attributes);
 }
 
 /**
@@ -354,10 +360,16 @@ function pinsOf(facts) {
  * @param {string} html
  * @param {readonly HeadNode[]} hints
  * @param {(nodes: HeadNode[]) => HeadNode[]} rewrite
+ * @param {ReadonlyArray<{ name: string, value: string }>} [attributes] written on `<html>`
  * @returns {string}
  */
-function rewriteHead(html, hints, rewrite) {
+function rewriteHead(html, hints, rewrite, attributes = []) {
   const document = /** @type {HeadNode} */ (/** @type {unknown} */ (parse(html)));
+  const root = document.childNodes?.find((node) => node.tagName === 'html');
+  if (root !== undefined) {
+    const kept = (root.attrs ?? []).filter(({ name }) => !attributes.some((one) => one.name === name));
+    root.attrs = [...kept, ...attributes];
+  }
   const head = findHead(document);
   if (head?.childNodes === undefined) {
     throw new Error('document-head: production HTML has no head element.');

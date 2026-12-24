@@ -57,8 +57,9 @@ answers from.
 
 ## Consequences
 
-- The machine that refreshes needs Node, Chrome, `@srljs/cli` with its two prerender
-  peers, and the whole artifact with its report.
+- The machine that refreshes needs Node, `@srljs/cli` and the whole artifact with its
+  report. It also needs Chrome and the two prerender peers, unless it renders with
+  `--renderer node` ([ADR-0162](0162-a-thread-renders-pages-over-a-dom-of-its-own.md)).
 - The caller decides which routes an edit touched. The toolchain knows no routes
   (ADR-0038). With a render record, the caller names every route and the command finds
   the ones whose reads changed
@@ -75,5 +76,3 @@ answers from.
   the old build. The window is a few milliseconds, and the next refresh closes it.
 - `verify-http` compares a host with the report, so a host that refreshes needs
   `--refreshed` ([ADR-0159](0159-a-refreshed-document-is-verified-by-what-it-runs.md)).
-- Reopen this when a renderer runs in Node without a browser (ADR-0152), because an
-  edit could then render its document in the process that stored it.

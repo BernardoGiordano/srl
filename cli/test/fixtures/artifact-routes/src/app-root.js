@@ -20,11 +20,18 @@ const named = (path) => async ({ signal }) => {
 /** Whether the API admits this visit. */
 const admitted = async () => (await (await fetch('/api/admitted')).text()) === 'yes';
 
+/** Never yields. */
+const spin = () => {
+  for (;;);
+};
+
 /** An application whose every page shows one API read, `/` among them. */
 export class AppRoot extends SignalElement {
   onMount() {
     void attachRouter(this, [
       { path: 'once', component: OncePage, canActivate: guard(admitted, '/one') },
+      { path: 'gone', component: OncePage, status: 410 },
+      { path: 'stuck', component: OncePage, resolve: { name: spin } },
       ...['', 'one', 'two', 'three'].map((path) => ({
         path,
         component: NamedPage,

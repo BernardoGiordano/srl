@@ -349,9 +349,80 @@ because the record names the build it describes.
 [ADR-0155](../adr/0155-a-refresh-renders-only-what-its-reads-changed.md)
 records the rule.
 
-Prerendering needs `puppeteer-core` and `chrome-launcher` at the versions
+### Without Chrome
+
+`--renderer node` renders the routes in Node, for `srl build` and `srl prerender`. It
+runs the same chunks over a DOM of the toolchain's own and writes the same documents. On
+santella.dev's 54 routes it takes 2.2 s and 170 MB, and Chrome 4.7 s and 1 GB.
+
+```bash
+npx srl prerender --artifact dist/web --out /srv/site --route /blog \
+  --proxy /api/=http://127.0.0.1:8001 --renderer node
+```
+
+Nothing is laid out there, so a component that measures itself sees an empty box. A route
+that needs a browser API the DOM lacks fails and names it. A build with Chrome also checks
+each takeover, and a build with Node doesn't.
+
+Chrome is the default. It needs `puppeteer-core` and `chrome-launcher` at the versions
 `@srljs/cli` names as peers. `CHROME_PATH` names the Chrome to drive, and
 without it the build uses the first installation it finds.
+
+## Rendering on a server
+
+A Node server can render each request instead, so a visitor gets their own language, theme
+and data in the first response, with a real status.
+
+```js
+import { createServer } from 'node:http';
+import { createRenderer } from '@srljs/cli/server/renderer.mjs';
+
+const renderer = await createRenderer({
+  artifactRoot: 'dist/web',
+  upstreams: ['/api/=http://127.0.0.1:8001'],
+});
+
+createServer(async (request, response) => {
+  // Serve files and forward /api/ before this, as any host does.
+  const page = await renderer.respond(
+    new Request(`https://${request.headers.host}${request.url}`, {
+      method: request.method,
+      headers: Object.entries(request.headers).flatMap(([name, value]) =>
+        typeof value === 'string' ? [[name, value]] : [],
+      ),
+    }),
+  );
+  response.writeHead(page.status, Object.fromEntries(page.headers));
+  response.end(await page.text());
+}).listen(8080);
+```
+
+- The pages render in a worker thread, in the application's own chunks. `main.js` needs no
+  change.
+- A page reads the upstreams with the visitor's cookie, `Authorization` and language, and
+  can't write to them. It can't reach any other origin.
+- The status is the one the matched route names with `status`, or 200. A URL no route
+  matches is a 404, a guard's redirect is a 302, and a page that fails is a 500 with the
+  fallback.
+- The response is `private, no-store`, because it follows who asks.
+- `renderer.close()` stops the thread.
+
+A server sees cookies and no `localStorage`. Keep the saved theme and language in cookies,
+and its pages start with them.
+
+```js
+import { configurePreferences, createCookieStorage, startApplication } from '@srljs/core';
+
+await startApplication({
+  configure: () => configurePreferences({ storage: createCookieStorage() }),
+  // …
+});
+```
+
+A module-level variable is shared by every visitor. Keep a visitor's state in a service or
+in `scoped()` ([The application scope](startup.md#the-application-scope)).
+[ADR-0162](../adr/0162-a-thread-renders-pages-over-a-dom-of-its-own.md) records the
+renderer.
 
 ## The pin table
 

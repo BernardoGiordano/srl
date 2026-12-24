@@ -19,6 +19,7 @@
 import { pageEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { configureI18n } from '@core/localization/i18n.js';
 import { loadManifest, useManifest } from '@core/remotes/mfe.js';
+import { runInScope, useScopeCarrier } from '@core/foundation/scope.js';
 import { defineTag } from '@core/elements/mount.js';
 import { holdInput } from '@core/elements/takeover.js';
 import { readJson } from '@core/foundation/json.js';
@@ -29,7 +30,7 @@ import {
   seedTemplates,
 } from '@core/template/template.js';
 
-/** @import { ApplicationRoot, ApplicationSpec, StartedApplication, StartupStep, StartupStepRun } from '@core/application/types.js' */
+/** @import { ApplicationRoot, ApplicationServer, ApplicationSpec, StartedApplication, StartupStep, StartupStepRun } from '@core/application/types.js' */
 /** @import { AppManifest } from '@core/remotes/types.js' */
 
 /**
@@ -67,6 +68,12 @@ export class ApplicationStartupError extends Error {
 }
 
 /**
+ * Where a renderer outside a browser waits for the application. `cli/server/worker.mjs`
+ * repeats it, because it runs the application's own copy of this module. ADR-0162.
+ */
+const SERVER = Symbol.for('srl.server');
+
+/**
  * Boot an application.
  *
  * `spec.environment` is installed before the first step, so every step and everything
@@ -93,6 +100,10 @@ export class ApplicationStartupError extends Error {
  * The root module is imported dynamically, because a static import would evaluate
  * before any step runs.
  *
+ * On a server the call hands `spec` to the renderer, which runs these steps once per
+ * request, each in an application scope of its own. The call then never returns there,
+ * because what follows it belongs to a tab. ADR-0162.
+ *
  * Before the first step, startup begins to hold what a visitor clicks and types in a
  * prerendered page, which has no handlers until its hosts take over. ADR-0161.
  *
@@ -102,7 +113,24 @@ export class ApplicationStartupError extends Error {
  * @param {ApplicationSpec} spec
  * @returns {Promise<StartedApplication>}
  */
-export async function startApplication(spec) {
+export function startApplication(spec) {
+  const server = /** @type {Partial<Record<symbol, ApplicationServer>>} */ (globalThis)[SERVER];
+  if (server === undefined) return start(spec);
+
+  server.serve({
+    carry: useScopeCarrier,
+    start: (environment) => runInScope(() => start({ ...spec, environment })),
+  });
+  return new Promise(() => {});
+}
+
+/**
+ * Run the startup steps in the current scope.
+ *
+ * @param {ApplicationSpec} spec
+ * @returns {Promise<StartedApplication>}
+ */
+async function start(spec) {
   /** @type {StartupStepRun[]} */
   const steps = [];
 

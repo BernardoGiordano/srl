@@ -54,6 +54,7 @@
     "message-catalog",
     "language-server",
     "delivery",
+    "server",
     "checks",
     "dev",
     "testing",

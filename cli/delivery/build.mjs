@@ -45,7 +45,7 @@ import {
   writeReport,
 } from './artifact-report.mjs';
 import { styleText, withEntryHints } from './document-head.mjs';
-import { parseConcurrency, prerenderStage } from './prerender.mjs';
+import { parseConcurrency, parseRenderer, prerenderStage } from './prerender.mjs';
 import {
   admitOutput,
   copyWithin,
@@ -3200,6 +3200,8 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     const concurrencyIndex = process.argv.indexOf('--concurrency');
     const concurrency =
       concurrencyIndex === -1 ? undefined : parseConcurrency(process.argv[concurrencyIndex + 1] ?? '');
+    const rendererIndex = process.argv.indexOf('--renderer');
+    const renderer = rendererIndex === -1 ? undefined : parseRenderer(process.argv[rendererIndex + 1] ?? '');
     const remoteReports = [];
     for (const [index, argument] of process.argv.entries()) {
       if (argument !== '--remote-report') continue;
@@ -3249,6 +3251,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
                 : prerenderStage(/** @type {string[]} */ (prerender), {
                     upstreams,
                     ...(concurrency === undefined ? {} : { concurrency }),
+                    ...(renderer === undefined ? {} : { renderer }),
                   }),
           })
         : await buildRemoteArtifact({

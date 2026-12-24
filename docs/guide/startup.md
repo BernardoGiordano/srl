@@ -75,8 +75,8 @@ useEnvironment(
 useEnvironment(); // the browser's again
 ```
 
-`requestEnvironment` is the input side of a server renderer, which the library
-does not ship yet. ADR-0147.
+`requestEnvironment` describes a request to code that runs in Node without a page.
+[Rendering on a server](delivery.md#rendering-on-a-server) builds a whole page. ADR-0147.
 
 ## The application scope
 
@@ -84,8 +84,11 @@ The injector, the manifest, the locale and its messages, the theme, the router,
 the preferences configuration and the page environment live in one application
 scope. A browser has one per tab, and an application there never names it.
 
-A server has one per request. It installs an `AsyncLocalStorage` once and runs
-each request in a scope of its own.
+A server has one per request, and [the renderer](delivery.md#rendering-on-a-server)
+gives each page its own. Your code only has to keep a visitor's state inside it.
+
+Code that uses the library's modules in Node without the renderer installs an
+`AsyncLocalStorage` once and runs each request in a scope of its own.
 
 ```js
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -113,9 +116,12 @@ import { scopedSignal, signal } from '@srljs/core';
 export const draft = scopedSignal(() => signal(''));
 ```
 
-`@srljs/core` does not load in Node yet, because defining an element needs a
-document. [ADR-0152](../adr/0152-one-scope-holds-an-applications-module-state.md)
-lists what a renderer still lacks.
+On a server `startApplication` never returns, because the renderer starts the
+application once per page. Put what a tab does afterwards, such as
+`registerServiceWorker()`, after the call. Put what every page needs in a hook.
+[ADR-0152](../adr/0152-one-scope-holds-an-applications-module-state.md) records the
+scope and [ADR-0162](../adr/0162-a-thread-renders-pages-over-a-dom-of-its-own.md) the
+renderer.
 
 ## The manifest
 

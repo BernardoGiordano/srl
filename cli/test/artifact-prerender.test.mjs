@@ -300,11 +300,11 @@ void test('routes render at once, and each keeps its own reads and failures', as
 });
 
 void test('a route starts without what the route before it left in the tab', async () => {
-  /** @type {Array<{ url: string, cookie: string | undefined, language: string | undefined }>} */
+  /** @type {Array<{ url: string, visited: boolean, language: string | undefined }>} */
   const seen = [];
   const server = createServer((request, response) => {
-    const { cookie, 'accept-language': language } = request.headers;
-    seen.push({ url: String(request.url), cookie, language });
+    const { cookie = '', 'accept-language': language } = request.headers;
+    seen.push({ url: String(request.url), visited: cookie.includes('visitor='), language });
     response.writeHead(200, { 'Content-Type': 'text/plain', 'Set-Cookie': 'visitor=1; Path=/' }).end(request.url);
   });
   await new Promise((resolve) => {
@@ -326,7 +326,7 @@ void test('a route starts without what the route before it left in the tab', asy
       // Each page renders and is then taken over once, and both are first visits.
       ['/api/one', '/api/one', '/api/two', '/api/two', '/api/three', '/api/three'].map((url) => ({
         url,
-        cookie: undefined,
+        visited: false,
         language: 'en',
       })),
     );

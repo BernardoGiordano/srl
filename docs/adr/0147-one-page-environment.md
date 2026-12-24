@@ -71,8 +71,9 @@ and `location.assign` happen only in a browser.
 - Importing `theme.js` or `router.js` no longer reads the page.
 - The installed environment is part of the application scope, so each request on a
   server has its own (ADR-0152).
-- A relative `fetch`, such as the default `/app.manifest.json`, still needs a
-  browser.
-- A store that reads a cookie would let a server honour a saved theme or locale.
-  `requestEnvironment` takes one as `localStorage`.
+- A relative `fetch`, such as the default `/app.manifest.json`, needs a browser or the
+  page a server renderer gives it
+  ([ADR-0162](0162-a-thread-renders-pages-over-a-dom-of-its-own.md)).
+- A store that reads a cookie lets a server honour a saved theme or locale, and
+  `createCookieStorage()` is one.
 - Reopen this when startup needs a fact about the page that neither adapter can give.

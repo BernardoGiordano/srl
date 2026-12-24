@@ -201,6 +201,53 @@ export function createMemoryStorage() {
   };
 }
 
+/** What the library itself saves and a first render needs. */
+const FIRST_RENDER = ['theme', 'locale'];
+
+/** How long a preference's cookie lives. Browsers cap it near this. */
+const COOKIE_SECONDS = 34_560_000;
+
+/**
+ * A storage adapter that keeps the preferences a first render needs in cookies.
+ *
+ * A server sees the visitor's cookies and no `localStorage`, so a page it renders starts
+ * in the saved theme and language. The same call serves both sides. ADR-0162.
+ *
+ * Every request carries the cookies, so only the preferences of `owners` go there. The
+ * others go to `rest`, the page environment's store unless given.
+ *
+ * @param {{ owners?: readonly string[], rest?: KeyValueStorage }} [options]
+ * @returns {KeyValueStorage}
+ */
+export function createCookieStorage({ owners = FIRST_RENDER, rest } = {}) {
+  const others = () => rest ?? pageEnvironment().localStorage;
+  /** @param {string} key */
+  const inCookie = (key) => owners.includes(decodeURIComponent(key.split(':').at(-2) ?? ''));
+  /** @param {string} key @param {string} value @param {number} seconds */
+  const write = (key, value, seconds) => {
+    const secure = pageEnvironment().url.protocol === 'https:' ? '; Secure' : '';
+    document.cookie =
+      `${encodeURIComponent(key)}=${encodeURIComponent(value)}; Path=/; Max-Age=${String(seconds)}; ` +
+      `SameSite=Lax${secure}`;
+  };
+  return {
+    getItem: (key) => {
+      if (!inCookie(key)) return others()?.getItem(key) ?? null;
+      const name = `${encodeURIComponent(key)}=`;
+      const found = document.cookie.split('; ').find((cookie) => cookie.startsWith(name));
+      return found === undefined ? null : decodeURIComponent(found.slice(name.length));
+    },
+    setItem: (key, value) => {
+      if (inCookie(key)) write(key, value, COOKIE_SECONDS);
+      else others()?.setItem(key, value);
+    },
+    removeItem: (key) => {
+      if (inCookie(key)) write(key, '', 0);
+      else others()?.removeItem(key);
+    },
+  };
+}
+
 /**
  * @param {string} owner
  * @param {string} id

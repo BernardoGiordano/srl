@@ -159,6 +159,12 @@ export interface RouteDef {
    */
   readonly head?: RouteHead | ((context: HeadContext) => RouteHead);
   /**
+   * The HTTP status a server answers this route with, such as 404 on a catch-all. The
+   * deepest level that names one wins, and 200 is the default. A browser and a static
+   * host ignore it. ADR-0162.
+   */
+  readonly status?: number;
+  /**
    * Child routes, rendered into this route's `<x-route-outlet>`. A parent never
    * matches alone, so give it a child with `path: ''` to render at its own URL.
    */

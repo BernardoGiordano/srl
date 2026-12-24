@@ -42,7 +42,7 @@ import { WORKER } from './service-worker.mjs';
 
 /** @import { ArtifactDocument, ArtifactSecurity } from './artifact-report.mjs' */
 /** @import { DocumentStage, ServableArtifact } from './build.mjs' */
-/** @import { HeadTag, RouteRead } from './document-head.mjs' */
+/** @import { HeadFacts, HeadTag, RouteHead, RouteRead } from './document-head.mjs' */
 /** @import { Ask, DocumentRecord, RecordedRead } from './render-record.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 
@@ -106,8 +106,10 @@ const HEAD_ATTRIBUTES = new Map([
  * before the upstreams and the artifact's files. `recordReads` gives each document
  * its render record, which asks each read once more and watches the page's clock.
  * `concurrency` is how many routes render at once, one unless given. `checkTakeover`
- * loads each finished document once and reports what its takeover lost.
- * @typedef {{ timeout?: number, upstreams?: ReadonlyArray<Upstream>, route?: PrerenderRoute, recordReads?: boolean, concurrency?: number, checkTakeover?: boolean }} PrerenderOptions
+ * loads each finished document once and reports what its takeover lost. `renderer` is what
+ * runs the pages, Chrome unless given. Node takes no `route` hook, renders one route at a
+ * time, and can't check a takeover. ADR-0162.
+ * @typedef {{ renderer?: 'chrome' | 'node', timeout?: number, upstreams?: ReadonlyArray<Upstream>, route?: PrerenderRoute, recordReads?: boolean, concurrency?: number, checkTakeover?: boolean }} PrerenderOptions
  */
 
 /**
@@ -178,8 +180,13 @@ export async function renderDocuments(routes, artifact, options = {}) {
     throw new Error(`${fallback.path} must hold one empty ${EMPTY_ROOT}.`);
   }
 
+  const renderer = options.renderer ?? 'chrome';
+  if (renderer === 'node' && options.route !== undefined) {
+    throw new Error('prerender: a page rendered in Node reads its upstreams, and no route hook.');
+  }
   const stylesheets = await emittedStylesheets(publicDir, security);
-  const renders = await renderRoutes(routes, {
+  const render = renderer === 'node' ? renderInNode(artifact) : renderRoutes;
+  const renders = await render(routes, {
     publicDir,
     shell,
     documents: new Set(documents.flatMap(({ route }) => (route === null ? [] : [route]))),
@@ -192,12 +199,7 @@ export async function renderDocuments(routes, artifact, options = {}) {
     recordReads: options.recordReads ?? false,
     concurrency: options.concurrency ?? 1,
     checkTakeover: options.checkTakeover ?? false,
-    compose: ({ root: render, head, reads }) => {
-      const html = withRouteHead(shell, artifact, { reads, stylesheets, head });
-      // The body's root is the last one, whatever the inlined stylesheet says.
-      const at = html.lastIndexOf(EMPTY_ROOT);
-      return html.slice(0, at) + render + html.slice(at + EMPTY_ROOT.length);
-    },
+    compose: (page) => composeDocument(shell, artifact, { ...page, stylesheets }),
   });
   return renders.map((render, index) => {
     const route = /** @type {string} */ (routes[index]);
@@ -206,6 +208,22 @@ export async function renderDocuments(routes, artifact, options = {}) {
       ? { route, path, ...render }
       : { route, path, html: null, record: null, losses: [], error: render.error };
   });
+}
+
+/**
+ * A route's whole document, which is the fallback with the route's head and its render in
+ * place of the empty root.
+ *
+ * @param {string} shell
+ * @param {HeadFacts} artifact
+ * @param {{ root: string } & RouteHead} page
+ * @returns {string}
+ */
+export function composeDocument(shell, artifact, { root, ...head }) {
+  const html = withRouteHead(shell, artifact, head);
+  // The body's root is the last one, whatever the inlined stylesheet says.
+  const at = html.lastIndexOf(EMPTY_ROOT);
+  return html.slice(0, at) + root + html.slice(at + EMPTY_ROOT.length);
 }
 
 /**
@@ -226,7 +244,7 @@ export function documentLanguage(html) {
  * @param {ArtifactSecurity} security
  * @returns {Promise<Map<string, string>>}
  */
-async function emittedStylesheets(publicDir, security) {
+export async function emittedStylesheets(publicDir, security) {
   const emitted = security.pins.filter(({ path }) => /^\/assets\/[^?]+\.css$/u.test(path));
   return new Map(
     await Promise.all(
@@ -354,6 +372,41 @@ async function renderRoutes(routes, { concurrency, ...site }) {
   }
 }
 
+/**
+ * The renderer that needs no browser. It runs the artifact's chunks in a thread, and each
+ * route loads them anew. ADR-0162.
+ *
+ * @param {ServableArtifact} artifact
+ * @returns {(routes: readonly string[], site: RenderSite) => Promise<RouteRender[]>}
+ */
+function renderInNode({ entry, chunks }) {
+  return async (routes, { publicDir, shell, lang, upstreams, recordReads, timeout, compose }) => {
+    // Loaded here, because the server's modules import this one.
+    const { renderThread } = await import('../server/renderer.mjs');
+    const thread = renderThread({ publicDir, shell, entry, chunks, upstreams, isolated: true, recordReads, timeout });
+    /** @type {RouteRender[]} */
+    const renders = [];
+    try {
+      for (const route of routes) {
+        try {
+          const { url, root, head, reads, record } = await thread.render({
+            url: `http://${HOST}${route}`,
+            headers: lang === null ? {} : { 'accept-language': lang },
+          });
+          const { pathname } = new URL(url);
+          if (pathname !== route) throw new Error(`${redirected(pathname)}.`);
+          renders.push({ html: compose({ root, head, reads }), record, losses: [], error: null });
+        } catch (error) {
+          renders.push({ error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    } finally {
+      await thread.close();
+    }
+    return renders;
+  };
+}
+
 /** @typedef {Awaited<ReturnType<typeof openTab>>} Tab */
 /** @typedef {Awaited<ReturnType<typeof routeOrigin>>} RouteOrigin */
 
@@ -361,7 +414,8 @@ async function renderRoutes(routes, { concurrency, ...site }) {
  * A page in a browser context of its own, ready to load one route after another.
  *
  * The page reads `lang` as the visitor's only language, so the render agrees with the
- * document it is written into rather than with the machine that built it.
+ * document it is written into rather than with the machine that built it. For the same
+ * reason it prefers a light theme, whatever that machine shows.
  *
  * `forget` makes the next load a first visit. It ends the last document, so nothing that
  * document still does reaches the next one, then deletes what it stored. Each route has an
@@ -375,6 +429,7 @@ async function openTab(browser, { lang, recordReads }) {
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
   const session = await page.createCDPSession();
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
   if (recordReads) await page.evaluateOnNewDocument(watchClock, CLOCK_READ);
   if (lang !== null) {
     await session.send('Network.setUserAgentOverride', {
@@ -560,15 +615,27 @@ async function renderRoute({ page, forget }, origin, route, { timeout, recordRea
     );
     return { html, record, losses, error: null };
   } catch (cause) {
-    const notes = [
-      ...(logged.length === 0 ? [] : [`The console logged: ${logged.join(' | ')}.`]),
-      ...(origin.unreachable.length === 0 ? [] : [`No upstream answered: ${origin.unreachable.join(' | ')}.`]),
-    ];
-    throw new Error([`${cause instanceof Error ? cause.message : String(cause)}.`, ...notes].join(' '), { cause });
+    throw withNotes(cause, { logged, unreachable: origin.unreachable });
   } finally {
     clearTimeout(timer);
     page.off('pageerror', onError).off('console', onConsole).off('response', onResponse);
   }
+}
+
+/**
+ * Why a route failed, with what its page logged and the upstreams that didn't answer.
+ *
+ * @param {unknown} cause
+ * @param {{ logged: readonly string[], unreachable: readonly string[] }} notes
+ * @returns {Error}
+ */
+export function withNotes(cause, { logged, unreachable }) {
+  const said = [
+    `${cause instanceof Error ? cause.message : String(cause)}.`,
+    ...(logged.length === 0 ? [] : [`The console logged: ${logged.join(' | ')}.`]),
+    ...(unreachable.length === 0 ? [] : [`No upstream answered: ${unreachable.join(' | ')}.`]),
+  ];
+  return new Error(said.join(' '), { cause });
 }
 
 /**
@@ -595,7 +662,7 @@ function readOf(response, origin) {
 }
 
 /**
- * Runs in the page before any of its scripts. Flags the page under `Symbol.for(key)`
+ * Runs in the page before any of its scripts. Sets `Symbol.for(key)` on the page to true
  * once it reads the wall clock: `Date.now()`, a `Date` made with no arguments,
  * `Date()` called as a function, or `Temporal.Now`. A `Date` made from a value reads
  * no clock.
@@ -603,21 +670,25 @@ function readOf(response, origin) {
  * @param {string} key
  */
 export function watchClock(key) {
-  let read = false;
-  Object.defineProperty(globalThis, Symbol.for(key), { get: () => read });
+  const flag = Symbol.for(key);
+  const page = /** @type {Record<symbol, unknown>} */ (globalThis);
+  page[flag] ??= false;
+  const note = () => {
+    page[flag] = true;
+  };
   const RealDate = Date;
   const now = () => {
-    read = true;
+    note();
     return RealDate.now();
   };
   /** @type {DateConstructor} */
   const watched = new Proxy(RealDate, {
     apply: (target, self, args) => {
-      read = true;
+      note();
       return /** @type {unknown} */ (Reflect.apply(target, self, args));
     },
     construct: (target, args, newTarget) => {
-      if (args.length === 0) read = true;
+      if (args.length === 0) note();
       /** @type {object} */
       const made = Reflect.construct(target, args, newTarget === watched ? target : newTarget);
       return made;
@@ -634,7 +705,7 @@ export function watchClock(key) {
     if (typeof original !== 'function' || name === 'timeZoneId') continue;
     const call = /** @type {(...args: unknown[]) => unknown} */ (original);
     clock[name] = function (/** @type {unknown[]} */ ...args) {
-      read = true;
+      note();
       return call.apply(this, args);
     };
   }
@@ -691,6 +762,11 @@ export async function captureRoot(measure, settledUrl, clockRead, headMark, take
   };
 }
 
+/** @param {string} path */
+function redirected(path) {
+  return `it redirected to ${path}, so it has no document of its own`;
+}
+
 /**
  * The route's render and head, or a refusal when the page did not draw this route.
  *
@@ -701,11 +777,9 @@ export async function captureRoot(measure, settledUrl, clockRead, headMark, take
  * @param {Capture} capture
  * @returns {{ root: string, head: HeadTag[] }}
  */
-function admitCapture(route, capture) {
+export function admitCapture(route, capture) {
   if (capture.failed) throw new Error('its navigation failed');
-  if (capture.path !== route) {
-    throw new Error(`it redirected to ${capture.path}, so it has no document of its own`);
-  }
+  if (capture.path !== route) throw new Error(redirected(capture.path));
   if (capture.root === null) throw new Error('the page has no <app-root>');
   if (capture.scripts > 0) throw new Error('its render holds a <script>');
   for (const { name, attrs } of capture.head) {
@@ -761,6 +835,17 @@ export function parseConcurrency(value) {
   if (value === undefined) return undefined;
   if (!/^[1-9]\d?$/u.test(value)) throw new Error(`--concurrency must be a number from 1 to 99: ${value}`);
   return Number(value);
+}
+
+/**
+ * A `--renderer` value, or undefined when the flag is absent.
+ *
+ * @param {string | undefined} value
+ * @returns {'chrome' | 'node' | undefined}
+ */
+export function parseRenderer(value) {
+  if (value === undefined || value === 'chrome' || value === 'node') return value;
+  throw new Error(`--renderer must be chrome or node: ${value}`);
 }
 
 /** The two optional peers, or a refusal that names them. */

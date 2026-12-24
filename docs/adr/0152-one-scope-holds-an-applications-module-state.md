@@ -71,8 +71,8 @@ It replaces `resetInjector`.
 - Each request loads its message bundles again. A server that minds can install a
   `fetch` that caches.
 - `t()` costs about 3 ns more, measured in Node 22.
-- The library still can't render in Node. `mount.js` reads `document` at import, the
-  linker in `template.js` needs lit's client directives, and `sanitizeHtml` needs a DOM
-  parser. `cli/test/application-scope.test.mjs` runs the modules Node can load.
-- Reopen this when a renderer runs in Node and templates must differ per visitor, or
-  when browsers ship `AsyncContext`.
+- The library renders in Node over a DOM that `cli/server/` provides
+  ([ADR-0162](0162-a-thread-renders-pages-over-a-dom-of-its-own.md)).
+  `cli/test/application-scope.test.mjs` runs the modules that need none.
+- Reopen this when templates must differ per visitor, or when browsers ship
+  `AsyncContext`.
