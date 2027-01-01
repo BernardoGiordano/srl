@@ -1,6 +1,22 @@
+import { html } from 'lit';
+import { startApplication } from '@core/application/runtime.js';
 import { registerServiceWorker } from '@core/application/worker.js';
-import { NAVIGATION_MEASURE } from '@core/navigation/router.js';
-import { assert } from '../harness.js';
+import { defineComponent } from '@core/elements/component.js';
+import { SignalElement } from '@core/elements/signal-element.js';
+import { NAVIGATION_MEASURE, attachRouter } from '@core/navigation/router.js';
+import { assert, freshScope, mount, unmountAll } from '../harness.js';
+
+/** @import { RouterAttachment } from '@core/navigation/router.js' */
+/** @import { RouteDef } from '@core/navigation/types.js' */
+/** @import { AppManifest } from '@core/remotes/types.js' */
+
+/** An application with no remotes and one locale, so startup fetches nothing. */
+const MANIFEST = /** @type {AppManifest} */ ({
+  remotes: [],
+  i18n: { defaultLocale: 'en', supportedLocales: ['en'], bundles: [] },
+  templateGroups: {},
+  templateFiles: [],
+});
 
 /**
  * Replaces `navigator.serviceWorker.register` for one test, so the test sees when
@@ -23,11 +39,114 @@ function stubRegister() {
 }
 
 /**
- * Long enough for an observer callback and the promise work after it. A negative
- * assertion has no event to wait on.
+ * Long enough for a registration that doesn't wait to go through. A negative assertion
+ * has no event to wait on.
  */
 function shortly() {
   return new Promise((resolve) => setTimeout(resolve, 20));
+}
+
+/** A promise a test settles by hand. */
+function deferred() {
+  /** @type {() => void} */
+  let release = () => undefined;
+  const promise = new Promise((resolve) => {
+    release = () => resolve(undefined);
+  });
+  return { promise, release: () => release() };
+}
+
+/** What the entry navigation of the current test waits for. */
+let data = deferred();
+
+/**
+ * Every router the current test attached, so none outlives it.
+ *
+ * @type {Array<Promise<RouterAttachment>>}
+ */
+let attaching = [];
+
+/**
+ * Attach a router whose entry navigation is in flight until `data` is released.
+ *
+ * @param {HTMLElement} host
+ */
+function attach(host) {
+  const attachment = attachRouter(host, ROUTES);
+  attaching.push(attachment);
+  return attachment;
+}
+
+/**
+ * One route for every URL, whose data arrives when the test releases it.
+ *
+ * @type {readonly RouteDef[]}
+ */
+const ROUTES = [
+  {
+    path: '*',
+    mount: () => document.createElement('div'),
+    resolve: { record: () => data.promise },
+  },
+];
+
+/** A shell that attaches the router from `onMount`, as an application's does. */
+class WorkerShell extends SignalElement {
+  render() {
+    return html`<main></main>`;
+  }
+
+  onMount() {
+    void attach(this);
+  }
+}
+await defineComponent({
+  tag: 'test-worker-shell',
+  element: WorkerShell,
+  module: import.meta.url,
+  template: false,
+});
+
+/** A layout that renders the next one, and the shell at the bottom. */
+class WorkerLayout extends SignalElement {
+  static properties = { depth: { type: Number } };
+
+  depth = 0;
+
+  render() {
+    return this.depth === 0
+      ? html`<test-worker-shell></test-worker-shell>`
+      : html`<test-worker-layout .depth=${this.depth - 1}></test-worker-layout>`;
+  }
+}
+await defineComponent({
+  tag: 'test-worker-layout',
+  element: WorkerLayout,
+  module: import.meta.url,
+  template: false,
+});
+
+/**
+ * An application root whose shell is several layouts down, so the router is attached
+ * several renders later than the root's own `onMount`.
+ *
+ * @param {string} tag
+ */
+function root(tag) {
+  return {
+    tag,
+    load: () =>
+      defineComponent({
+        tag,
+        element: class extends SignalElement {
+          render() {
+            return html`<test-worker-layout .depth=${4}></test-worker-layout>`;
+          }
+        },
+        module: import.meta.url,
+        template: false,
+      }),
+  };
 }
 
 describe('service worker registration', () => {
@@ -35,53 +154,148 @@ describe('service worker registration', () => {
   let stub;
 
   beforeEach(() => {
+    freshScope();
     performance.clearMeasures(NAVIGATION_MEASURE);
+    data = deferred();
     stub = stubRegister();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     stub.restore();
-    performance.clearMeasures(NAVIGATION_MEASURE);
+    data.release();
+    for (const result of await Promise.allSettled(attaching)) {
+      if (result.status === 'fulfilled') result.value.stop();
+    }
+    attaching = [];
+    unmountAll();
   });
 
-  it('waits for the first navigation to settle', async () => {
-    const registered = registerServiceWorker();
-    await shortly();
-    assert.equal(stub.calls.length, 0, 'it registered while the first navigation was in flight');
+  describe('without a router', () => {
+    it('registers once the page has loaded', async () => {
+      Object.defineProperty(document, 'readyState', { value: 'interactive', configurable: true });
+      try {
+        const registered = registerServiceWorker();
+        await shortly();
+        assert.equal(stub.calls.length, 0, 'it registered before the page loaded');
 
-    performance.measure(NAVIGATION_MEASURE);
-    assert.ok((await registered) !== null);
-    assert.equal(stub.calls.length, 1);
-    assert.ok(stub.calls[0]?.endsWith('/sw.js'), `it registered ${String(stub.calls[0])}`);
+        dispatchEvent(new Event('load'));
+        assert.ok((await registered) !== null);
+        assert.equal(stub.calls.length, 1);
+        assert.ok(stub.calls[0]?.endsWith('/sw.js'), `it registered ${String(stub.calls[0])}`);
+      } finally {
+        Reflect.deleteProperty(document, 'readyState');
+      }
+    });
+
+    it('registers after an application that attached none has started', async () => {
+      await startApplication({ manifest: MANIFEST });
+
+      assert.ok((await registerServiceWorker()) !== null);
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('registers nothing when startup fails', async () => {
+      const registered = registerServiceWorker();
+      await assert.rejects(
+        () =>
+          startApplication({
+            manifest: MANIFEST,
+            ready: () => Promise.reject(new Error('session endpoint unreachable')),
+          }),
+        'session endpoint unreachable',
+      );
+
+      assert.equal(await registered, null);
+      assert.equal(stub.calls.length, 0);
+    });
   });
 
-  it('counts a navigation that settled before the call', async () => {
-    performance.measure(NAVIGATION_MEASURE);
+  describe('with a router', () => {
+    it('waits for the first navigation to settle', async () => {
+      void attach(mount('<div><main></main></div>'));
+      const registered = registerServiceWorker();
+      await shortly();
+      assert.equal(stub.calls.length, 0, 'it registered while the first navigation was in flight');
 
-    assert.ok((await registerServiceWorker()) !== null);
-    assert.equal(stub.calls.length, 1);
+      data.release();
+      assert.ok((await registered) !== null);
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('counts a navigation that settled before the call', async () => {
+      data.release();
+      await attach(mount('<div><main></main></div>'));
+
+      assert.ok((await registerServiceWorker()) !== null);
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('sees the router a started application attaches from its shell', async () => {
+      mount('<test-worker-root-started></test-worker-root-started>');
+      await startApplication({ manifest: MANIFEST, root: root('test-worker-root-started') });
+
+      const registered = registerServiceWorker();
+      await shortly();
+      assert.equal(stub.calls.length, 0, 'it registered while the first navigation was in flight');
+
+      data.release();
+      assert.ok((await registered) !== null);
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('waits for startup when the call comes first', async () => {
+      mount('<test-worker-root-starting></test-worker-root-starting>');
+      const session = deferred();
+
+      const registered = registerServiceWorker();
+      const starting = startApplication({
+        manifest: MANIFEST,
+        ready: () => session.promise,
+        root: root('test-worker-root-starting'),
+      });
+      await shortly();
+      assert.equal(stub.calls.length, 0, 'it registered while startup was in flight');
+
+      session.release();
+      await starting;
+      await shortly();
+      assert.equal(stub.calls.length, 0, 'it registered while the first navigation was in flight');
+
+      data.release();
+      assert.ok((await registered) !== null);
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('registers when the router found nowhere to attach', async () => {
+      const attachment = attach(mount('<div></div>'));
+      const registered = registerServiceWorker();
+
+      await assert.rejects(() => attachment, 'renders no element matching "main"');
+      assert.ok((await registered) !== null);
+      assert.equal(stub.calls.length, 1);
+    });
   });
 
   it('waits for what the application names instead', async () => {
-    /** @type {() => void} */
-    let release = () => {};
-    const after = new Promise((resolve) => {
-      release = () => resolve(undefined);
-    });
+    const condition = deferred();
 
-    const registered = registerServiceWorker({ after });
-    performance.measure(NAVIGATION_MEASURE);
+    const registered = registerServiceWorker({ after: condition.promise });
     await shortly();
-    assert.equal(stub.calls.length, 0, 'the navigation replaced the application\'s condition');
+    assert.equal(stub.calls.length, 0, 'the default replaced the application\'s condition');
 
-    release();
+    condition.release();
     assert.ok((await registered) !== null);
+    assert.equal(stub.calls.length, 1);
+  });
+
+  it('registers on what the application names while a navigation is in flight', async () => {
+    void attach(mount('<div><main></main></div>'));
+
+    assert.ok((await registerServiceWorker({ after: Promise.resolve() })) !== null);
     assert.equal(stub.calls.length, 1);
   });
 
   it('registers nothing when the application says not to', async () => {
-    performance.measure(NAVIGATION_MEASURE);
-
     assert.equal(await registerServiceWorker({ when: false }), null);
     assert.equal(stub.calls.length, 0);
   });

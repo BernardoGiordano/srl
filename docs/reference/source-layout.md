@@ -25,6 +25,7 @@ authentication policy.
 | `template/` | The shared template grammar, expression parser, compiler, and security rules. |
 | `elements/` | Component definitions, rendering, projection, mounting, and stylesheet scope. |
 | `navigation/router.js` | Route matching, guards, nested layouts, and lazy loading. |
+| `navigation/attachment.js` | Which router is attached, for modules that don't import the router. |
 | `navigation/head.js` | The title and `<meta>` tags a route writes, and the announcement of a new title. |
 | `application/runtime.js` | Ordered application startup. |
 | `remotes/mfe.js` | Remote contract, validation, and mount lifecycle. |

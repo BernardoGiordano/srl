@@ -20,7 +20,7 @@ A bundler plugin that globs the output directory would work the same facts out a
 - Cache names follow `srl:<app>:<digest>`, where the digest covers each precached URL with its pin. Activation deletes only caches under this application's prefix, because other applications and remotes may share the origin.
 - `srl build --worker retire` emits a retiring worker as `sw.js`. It skips waiting, deletes this application's caches, unregisters and answers nothing, so it retires every installed worker at the next navigation.
 - The worker doesn't call `skipWaiting`, because a tab running old modules must not be served by a new worker (ADR-0089).
-- Registration is the application's choice, through `registerServiceWorker()`. It waits for the first navigation to settle (ADR-0154) and goes through the `srl-worker` Trusted Types policy, which the build's CSP names.
+- Registration is the application's choice, through `registerServiceWorker()`. It waits for the first view to settle (ADR-0154) and goes through the `srl-worker` Trusted Types policy, which the build's CSP names.
 
 ## Consequences
 

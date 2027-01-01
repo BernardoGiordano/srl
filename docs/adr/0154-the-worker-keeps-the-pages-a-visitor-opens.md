@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-20
-- Affects: `cli/delivery/service-worker.mjs`, `source/lib/core/application/worker.js`, `cli/testing/web-test-runner.mjs`
+- Affects: `cli/delivery/service-worker.mjs`, `source/lib/core/application/worker.js`, `source/lib/core/application/runtime.js`, `source/lib/core/navigation/attachment.js`, `cli/testing/web-test-runner.mjs`
 
 ## Context
 
@@ -52,9 +52,14 @@ Six alternatives lost.
   the page that registered it. A page that fails to arrive doesn't fail the install.
 - Activation turns on navigation preload, and a navigation takes `preloadResponse`
   before it fetches.
-- `registerServiceWorker()` waits for the first `srl:navigation` measure and the page's
-  `load` event. The measure is buffered, so a navigation that settled before the call
-  counts. `after` replaces that wait, for an application without a router.
+- `registerServiceWorker()` waits for the page's `load` event, then for a
+  `startApplication` still running. When a router is attached by then, it also waits for
+  the router's first navigation to settle. `after` replaces the whole wait.
+- A shell attaches its router from `onMount`, and renders are microtasks. The call
+  therefore looks for a router one task after startup ends, when every shell of the
+  first render has mounted.
+- `attachRouter` records the attachment in `core/navigation/attachment.js`, and the call
+  reads it there, so registering a worker doesn't import the router.
 - The test runner admits the `srl-worker` Trusted Types policy, so a test can call
   `registerServiceWorker()`.
 
@@ -78,7 +83,11 @@ rule that registration timing is the application's.
 - An update's activation deletes the kept pages with the old cache, because their heads
   name the old chunks.
 - The cache grows by one entry for each path a visitor loads. Nothing caps it.
-- An application without a router never registers unless it passes `after`.
+- An application without a router registers once the page has loaded and startup has
+  ended.
+- An application that attaches its router after its first render, such as behind a lazy
+  import, registers before that router's first navigation unless it passes `after`.
+- A failed startup registers nothing.
 - A preloaded navigation carries `Service-Worker-Navigation-Preload: true`. A server that
   answers differently for it must say so in `Vary`.
 - Reopen this if offline reading of pages a visitor never loaded matters, or if the kept

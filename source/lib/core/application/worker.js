@@ -8,11 +8,12 @@
  * not deployed as artifacts, and development origins, have no `/sw.js`.
  *
  * The worker helps later loads, so its request and install shouldn't compete with the
- * first view. Registration waits for the router's first navigation to settle and for
- * the page's `load` event. ADR-0154.
+ * first view. Registration waits for the page's `load` event and, when a router is
+ * attached, for its first navigation to settle. ADR-0154.
  */
 
-import { NAVIGATION_MEASURE } from '@core/navigation/router.js';
+import { startupSettled } from '@core/application/runtime.js';
+import { attached } from '@core/navigation/attachment.js';
 
 /**
  * @typedef {{ createScriptURL(value: string): unknown }} WorkerPolicy
@@ -54,25 +55,8 @@ function scriptUrl(url) {
  * @typedef {object} ServiceWorkerOptions
  * @property {string} [url] Where the worker is served from. `/sw.js` is what the build emits and what its scope requires.
  * @property {boolean} [when] Register only when true. The application decides the condition, such as a manifest flag, an origin or a user setting.
- * @property {Promise<unknown>} [after] What registration waits for. Defaults to the first navigation settling and the page loading. An application without a router passes its own, because no navigation measure ever arrives.
+ * @property {Promise<unknown>} [after] What registration waits for. Defaults to the page loading and, when a router is attached, its first navigation settling. An application that attaches its router later than its first render passes its own.
  */
-
-/**
- * Resolves once the router has left its first `srl:navigation` measure. The measure is
- * buffered, so a navigation that settled before this call still counts.
- *
- * @returns {Promise<void>}
- */
-function firstNavigation() {
-  return new Promise((resolve) => {
-    const observer = new PerformanceObserver((list) => {
-      if (list.getEntriesByName(NAVIGATION_MEASURE).length === 0) return;
-      observer.disconnect();
-      resolve();
-    });
-    observer.observe({ type: 'measure', buffered: true });
-  });
-}
 
 /**
  * Resolves once the page has fired `load`, or at once when it already has.
@@ -87,13 +71,39 @@ function pageLoaded() {
 }
 
 /**
+ * Resolves once the page has loaded and its first view has settled.
+ *
+ * A router is attached from a shell's `onMount`, so whether there is one is known only
+ * after startup has defined the root and the root has rendered. Rejects when startup
+ * fails.
+ *
+ * @returns {Promise<void>}
+ */
+async function firstView() {
+  // `load` can fire while startup still runs, because it doesn't wait for a module's
+  // top-level `await`.
+  await pageLoaded();
+  await startupSettled();
+
+  // Renders are microtasks, so every shell the root rendered has mounted by the next task.
+  await new Promise((resolve) => setTimeout(resolve));
+
+  // A router that replaces the awaited one is awaited too.
+  for (let awaited = null; awaited !== attached().router; ) {
+    awaited = attached().router;
+    await awaited?.settled();
+  }
+}
+
+/**
  * Install the generated worker, or resolve null when it can't be installed.
  *
  * It never rejects. A worker is an optimization, so a missing API, an insecure page, a
- * missing `/sw.js` or a refused registration all just mean no worker today.
+ * failed startup, a missing `/sw.js` or a refused registration all just mean no worker
+ * today.
  *
- * Call it after `startApplication` resolves. Registration waits for the first view to
- * settle, so the promise resolves well after the call.
+ * Call it after `startApplication`, whose promise it waits for. Registration waits for
+ * the first view to settle, so the promise resolves well after the call.
  *
  * @param {ServiceWorkerOptions} [options]
  * @returns {Promise<ServiceWorkerRegistration | null>} the registration, or null when there is none
@@ -104,7 +114,7 @@ export async function registerServiceWorker(options = {}) {
   // `isSecureContext` includes `localhost`, where artifacts are checked before deploy.
   if (!isSecureContext || !('serviceWorker' in navigator)) return null;
   try {
-    await (options.after ?? Promise.all([firstNavigation(), pageLoaded()]));
+    await (options.after ?? firstView());
     return await navigator.serviceWorker.register(/** @type {string} */ (scriptUrl(url)));
   } catch {
     return null;

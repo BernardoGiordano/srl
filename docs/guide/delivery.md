@@ -167,9 +167,11 @@ await startApplication({ /* … */ });
 void registerServiceWorker();
 ```
 
-Registration waits for the first navigation to settle and the page to load,
-so the install never competes with the first view. An application without a
-router passes `after`, a promise registration waits for instead.
+Registration waits for the page to load and startup to end. When the
+application attaches a router, it also waits for the first navigation to
+settle, so the install never competes with the first view. An application
+that attaches its router after its first render passes `after`, a promise
+registration waits for instead.
 
 Registering the worker extends the page's trust to `sw.js`. Import-map pins
 cover module and fetch requests, but the browser loads a worker script outside

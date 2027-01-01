@@ -6,7 +6,7 @@ import { CarriedChain, isCarried } from '@core/elements/takeover.js';
 import { pageEnvironment } from '@core/foundation/environment.js';
 import { destination } from '@core/foundation/paths.js';
 import { scopedSignal, signal } from '@core/foundation/reactive.js';
-import { scoped } from '@core/foundation/scope.js';
+import { attached } from '@core/navigation/attachment.js';
 import { PageHead, routeHead } from '@core/navigation/head.js';
 import { assignProperty } from '@core/template/security.js';
 
@@ -40,8 +40,8 @@ import { assignProperty } from '@core/template/security.js';
 /* ── Navigation state, as signals ──────────────────────────────────────── */
 
 /*
- * Each signal holds one value per application scope, as does the attachment below, so
- * two requests on a server each follow their own URL. ADR-0152.
+ * Each signal holds one value per application scope, as does `attached`, so two requests
+ * on a server each follow their own URL. ADR-0152.
  */
 
 /** Path parameters for the active route. Angular's `ActivatedRoute.params`. */
@@ -1329,22 +1329,6 @@ const DEFAULT_OUTLET = 'main';
  * @property {string} [outlet] Selector for the element inside the host that
  *   routed views render into. Defaults to `main`.
  */
-
-/**
- * The attachment `navigate()` and `navigationSettled()` use.
- *
- * There is one per application scope, because two routers in a page would both claim a
- * link click.
- * `attachRouter` sets it synchronously, so a component that navigates early waits
- * for attaching to finish.
- *
- * @typedef {{ router: RouterAttachment | null }} Attached
- */
-
-const attached = scoped(
-  /** @returns {Attached} */
-  () => ({ router: null }),
-);
 
 /**
  * A router attached to one shell, created by `attachRouter`.

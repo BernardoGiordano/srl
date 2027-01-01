@@ -19,7 +19,7 @@
 import { pageEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { configureI18n } from '@core/localization/i18n.js';
 import { loadManifest, useManifest } from '@core/remotes/mfe.js';
-import { runInScope, useScopeCarrier } from '@core/foundation/scope.js';
+import { runInScope, scoped, useScopeCarrier } from '@core/foundation/scope.js';
 import { defineTag } from '@core/elements/mount.js';
 import { holdInput } from '@core/elements/takeover.js';
 import { readJson } from '@core/foundation/json.js';
@@ -73,6 +73,12 @@ export class ApplicationStartupError extends Error {
  */
 const SERVER = Symbol.for('srl.server');
 
+/** The startup this tab ran last, one per application scope. */
+const startup = scoped(
+  /** @returns {{ run: Promise<StartedApplication> | null }} */
+  () => ({ run: null }),
+);
+
 /**
  * Boot an application.
  *
@@ -115,13 +121,28 @@ const SERVER = Symbol.for('srl.server');
  */
 export function startApplication(spec) {
   const server = /** @type {Partial<Record<symbol, ApplicationServer>>} */ (globalThis)[SERVER];
-  if (server === undefined) return start(spec);
+  if (server === undefined) {
+    const run = start(spec);
+    startup().run = run;
+    return run;
+  }
 
   server.serve({
     carry: useScopeCarrier,
     start: (environment) => runInScope(() => start({ ...spec, environment })),
   });
   return new Promise(() => {});
+}
+
+/**
+ * Settles as the tab's `startApplication` call does, or resolves at once when nothing
+ * has called it.
+ *
+ * @returns {Promise<unknown>}
+ * @internal
+ */
+export function startupSettled() {
+  return startup().run ?? Promise.resolve();
 }
 
 /**
