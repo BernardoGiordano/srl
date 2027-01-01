@@ -6,7 +6,7 @@
  * Without it each suite would run Vite over a real application to get one.
  */
 
-import { FALLBACK, PUBLIC } from '../../delivery/artifact-report.mjs';
+import { FALLBACK, PUBLIC, REPORT_VERSION } from '../../delivery/artifact-report.mjs';
 
 /** @import { ArtifactFile, ShellArtifactReport } from '../../delivery/artifact-report.mjs' */
 
@@ -15,7 +15,7 @@ export const IMPORT_MAP_HASH = 'sha256-3q2+7w==';
 /** @returns {ShellArtifactReport} */
 export function shellReport() {
   return /** @type {ShellArtifactReport} */ ({
-    version: 1,
+    version: REPORT_VERSION,
     experimental: true,
     root: '.',
     public: PUBLIC,

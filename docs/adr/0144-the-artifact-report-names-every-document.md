@@ -63,8 +63,9 @@ A shell report carries `documents`, a list of `{ path, route, fallback }`.
 
 ## Consequences
 
-- A report without `documents` is refused. An artifact built before this change has
-  to be rebuilt before it can be composed, released or benchmarked.
+- An artifact built before this change carries report version 1, and has to be rebuilt
+  before it can be composed, released or benchmarked
+  ([ADR-0074](0074-the-artifact-report-is-a-named-shape.md)).
 - A host that serves `/login` with the fallback instead of `public/login/index.html`
   fails `verify-http`.
 - Only the fallback must hold an empty `<app-root>`. Any other document must still

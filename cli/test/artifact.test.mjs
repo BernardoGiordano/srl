@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +7,7 @@ import test from 'node:test';
 
 import { PROBE_CONTROL_PIN, PROBE_CONTROL_URL, PROBE_EMPTY_URL, PROBE_PIN, PROBE_SPECIFIER, PROBE_URL } from '@srljs/core/lib/core/foundation/pins.js';
 
+import { REPORT, readReport } from '../delivery/artifact-report.mjs';
 import { buildArtifact, buildRemoteArtifact, composeArtifact, productionHtml } from '../delivery/build.mjs';
 import { entryHints } from '../delivery/document-head.mjs';
 import { minifyTemplate } from '../delivery/template-html.mjs';
@@ -320,11 +322,25 @@ void test('example composes independently verified Remote artifacts', async () =
     assert.equal(recomposedImportMapSource, recomposedSecurity.importMap.source);
     assert.ok(recomposedSecurity.csp.includes(`'${recomposedSecurity.importMap.sha256}'`));
 
+    // A release srl 1.2 published carries an artifact.json of version 1. Composition reads
+    // release.json, so a shell can still go back to it.
+    const oldReport = join(billingRelease.root, REPORT);
+    const oldSource = (await readFile(oldReport, 'utf8')).replace(/"version": \d+/u, '"version": 1');
+    await writeFile(oldReport, oldSource);
+    const { root: billingRoot, ...published } = billingRelease;
+    const files = published.files.map((file) =>
+      file.path === REPORT
+        ? { ...file, bytes: Buffer.byteLength(oldSource), sha256: createHash('sha256').update(oldSource).digest('hex') }
+        : file,
+    );
+    await writeFile(join(billingRoot, 'release.json'), JSON.stringify({ ...published, files }));
+    await assert.rejects(readReport(billingRoot), /report version 1 is too old.*build this Remote again/u);
+
     const rolledBack = await composeArtifact({
       app,
       artifactRoot: String(recomposed.root),
       outDir: join(temporary, 'shell-rolled-back'),
-      remotes: [billingRelease, analyticsRelease],
+      remotes: [{ ...billingRelease, files }, analyticsRelease],
     });
     assert.deepEqual(
       filesOf(rolledBack),

@@ -52,6 +52,12 @@ times. That covers a CSP that admits the import map hash it was generated for, a
 `templates.count` that matches the file list, and an inventory that does not list
 `artifact.json` itself.
 
+Every report carries `REPORT_VERSION`, which is 2. The number moves when the shape does,
+and it is checked before any field. A report of another version is refused with its
+version, the one this srl reads, and the advice to build again. A shell and a Remote share
+the number, because one module admits both. Nothing converts an old report, because an old
+shell artifact lacks the fallback file the new shape names.
+
 What is *not* here is release policy. A build may legitimately produce an artifact with
 no commit behind it; a release may not ship one. So `release.commit` is `string | null` in
 the shape, and the requirement that it be a full 40-character commit lives in
@@ -65,6 +71,10 @@ The reason to move the reading and writing rather than only the type is that the
 alone was tried and did not hold.
 
 ## Consequences
+
+A Remote built by an older srl has to be built again, even when only the shell's half
+changed. A change of shape that keeps the number fails on whichever field comes first,
+which tells its reader nothing about what to do.
 
 Adding a field to the report is one edit. Every consumer sees it as a typed property, and
 the six casts that stood in for the declaration are gone.
@@ -86,7 +96,10 @@ declaration, and a field only the benchmark reads belongs to the benchmark. If
 `options` argument so that one caller can relax a rule, the deepening has failed and this
 record should be reopened.
 
-This does not touch `release.json`. The retained release report is a different document
+This does not touch `release.json`, which counts its own versions. A release a host keeps
+can therefore be activated, retained and composed whatever version its `artifact.json` has,
+so raising the number never blocks a rollback. `parseReport` tells a `release.json` apart
+and doesn't advise building it again. The retained release report is a different document
 with a different writer, `release.mjs` and `remote-release.mjs`, and `verify-release.mjs`
 still admits it by hand. Naming that one is the same move again, and it is worth doing
 separately rather than folding two shapes into one module because they happen to be

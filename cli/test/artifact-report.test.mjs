@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   PUBLIC,
   REPORT,
+  REPORT_VERSION,
   documentPath,
   entryChain,
   fallbackDocument,
@@ -26,7 +27,7 @@ function remoteReport() {
   const url = `${base}assets/remote-entry-abcd1234.js`;
   const shell = shellReport();
   return /** @type {RemoteArtifactReport} */ ({
-    version: 1,
+    version: REPORT_VERSION,
     kind: 'remote',
     experimental: true,
     root: '.',
@@ -94,7 +95,7 @@ void test('a shell and a Remote report are told apart by kind alone', () => {
 void test('a report the module cannot name is refused, and says which field', () => {
   /** @type {Array<[string, (report: Record<string, unknown>) => void, RegExp]>} */
   const cases = [
-    ['version', (report) => (report.version = 2), /unsupported report version/u],
+    ['version', (report) => delete report.version, /unsupported report version undefined/u],
     ['app', (report) => (report.app = 'Example'), /app must be a package-safe name/u],
     ['public', (report) => (report.public = 'www'), /browser root must be/u],
     [
@@ -178,6 +179,43 @@ void test('a report the module cannot name is refused, and says which field', ()
     corrupt(report);
     assert.throws(() => parseReport(JSON.stringify(report), 'shell'), expected, label);
   }
+});
+
+void test('a report of another version says which one it is and what to do', () => {
+  // What 1.2 wrote for a shell, which had no list of documents.
+  const { documents: _documents, ...shell } = shellReport();
+  const remote = remoteReport();
+  const older =
+    /report version 1 is too old\. srl 1\.3 and later need version 2, so build this (artifact|Remote) again with the @srljs\/cli you run now\.$/u;
+  const newer =
+    /report version 3 is newer than version 2, which this @srljs\/cli reads\. Upgrade @srljs\/cli, or build this (artifact|Remote) again\.$/u;
+
+  /** @type {Array<[object, string, RegExp, string]>} */
+  const cases = [
+    [{ ...shell, version: 1 }, 'dist/web/artifact.json', older, 'artifact'],
+    [{ ...remote, version: 1 }, 'dist/billing/artifact.json', older, 'Remote'],
+    [{ ...shellReport(), version: 3 }, 'dist/web/artifact.json', newer, 'artifact'],
+    [{ ...remote, version: 3 }, 'dist/billing/artifact.json', newer, 'Remote'],
+  ];
+  for (const [report, where, expected, subject] of cases) {
+    assert.throws(
+      () => parseReport(JSON.stringify(report), where),
+      (error) =>
+        error instanceof Error &&
+        error.message.startsWith(`artifact-report: ${where}: `) &&
+        expected.exec(error.message)?.[1] === subject,
+      `${subject} ${where}`,
+    );
+  }
+});
+
+void test("a release's report is told apart from an old artifact's", () => {
+  // release.json counts its own versions, and building again can't change its number.
+  const release = { version: 1, kind: 'remote', name: 'billing', public: { directory: PUBLIC }, files: [] };
+  assert.throws(
+    () => parseReport(JSON.stringify(release), 'release/release.json'),
+    /release\/release\.json: this is a release's report, not an artifact's\.$/u,
+  );
 });
 
 void test('a report names its documents, and a document sits where its route is served', () => {

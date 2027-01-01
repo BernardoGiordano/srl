@@ -30,6 +30,12 @@ import { join } from 'node:path';
 export const REPORT = 'artifact.json';
 
 /**
+ * The version every report carries. It moves when the shape does, so a tool that meets
+ * another version can name it instead of failing on a field. ADR-0074.
+ */
+export const REPORT_VERSION = 2;
+
+/**
  * The one directory inside an artifact a web server is pointed at. Everything else
  * an artifact carries, such as the report and the licence file, stays behind the
  * origin.
@@ -118,7 +124,7 @@ const INLINE_HASH = /^sha256-[A-Za-z0-9+/]+={0,2}$/u;
  * The facts both artifact reports carry.
  *
  * @typedef {{
- *   version: 1,
+ *   version: typeof REPORT_VERSION,
  *   experimental?: boolean,
  *   root: string,
  *   public: string,
@@ -321,9 +327,7 @@ export function freezeReport(value) {
  */
 function admitReport(value, where) {
   const report = record(value, where, 'report');
-  if (report.version !== 1) {
-    refuse(where, `unsupported report version ${JSON.stringify(report.version)}.`);
-  }
+  admitVersion(report, where);
   if (report.experimental !== undefined && typeof report.experimental !== 'boolean') {
     refuse(where, 'experimental must be a boolean when present.');
   }
@@ -352,6 +356,36 @@ function admitReport(value, where) {
     refuse(where, `unsupported report kind ${JSON.stringify(report.kind)}.`);
   }
   return /** @type {ArtifactReport} */ (/** @type {unknown} */ (report));
+}
+
+/**
+ * A `release.json` counts its own versions, so it is refused before its number is read.
+ * Its `public` is an object, where an artifact's is a path.
+ *
+ * @param {Record<string, unknown>} report
+ * @param {string} where
+ */
+function admitVersion({ version, kind, public: root }, where) {
+  if (version === REPORT_VERSION) return;
+  if (typeof root === 'object' && root !== null) {
+    refuse(where, "this is a release's report, not an artifact's.");
+  }
+  if (!Number.isSafeInteger(version)) {
+    refuse(where, `unsupported report version ${JSON.stringify(version)}.`);
+  }
+  const subject = kind === 'remote' ? 'Remote' : 'artifact';
+  if (Number(version) < REPORT_VERSION) {
+    refuse(
+      where,
+      `report version ${String(version)} is too old. srl 1.3 and later need version ` +
+        `${String(REPORT_VERSION)}, so build this ${subject} again with the @srljs/cli you run now.`,
+    );
+  }
+  refuse(
+    where,
+    `report version ${String(version)} is newer than version ${String(REPORT_VERSION)}, which this ` +
+      `@srljs/cli reads. Upgrade @srljs/cli, or build this ${subject} again.`,
+  );
 }
 
 /** @param {Record<string, unknown>} report @param {string} where */

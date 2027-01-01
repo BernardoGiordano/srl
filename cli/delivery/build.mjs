@@ -34,6 +34,7 @@ import {
   FALLBACK,
   PUBLIC,
   REPORT,
+  REPORT_VERSION,
   documentPath,
   entryChain,
   entryClosure,
@@ -353,7 +354,7 @@ export async function buildArtifact({
     );
 
     const report = /** @type {ShellArtifactReport} */ ({
-      version: 1,
+      version: REPORT_VERSION,
       experimental: true,
       root: '.',
       public: PUBLIC,
@@ -666,7 +667,7 @@ export async function buildRemoteArtifact({
     const files = verifyRemotePayload(app, name, payload, chunks, remoteEntry, templateOutput);
 
     const report = /** @type {RemoteArtifactReport} */ ({
-      version: 1,
+      version: REPORT_VERSION,
       kind: 'remote',
       experimental: true,
       root: '.',
