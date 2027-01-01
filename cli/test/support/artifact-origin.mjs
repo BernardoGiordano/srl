@@ -5,12 +5,10 @@
  * example application, and whichever repository pilots the artifact pipeline on a real
  * application of its own.
  *
- * The serving itself is `cli/origin/index.mjs`, carrying the mounts, the traversal
- * refusal, the directory index and the history fallback, the same rules the
- * development server and the benchmark origin answer with (ADR-0075). Driving the
- * built bytes in a browser is worth doing because nothing about the serving is
- * approximate, and a private copy of a file server is a second place for a MIME type
- * or a fallback rule to be subtly wrong. What is stated here is only what a test needs
+ * The serving itself is `cli/origin/index.mjs`, under the cache classes, the policy and
+ * the mounts `artifactOrigin` reads from the report, which are the ones a production host
+ * answers with (ADR-0075, ADR-0164). Driving the built bytes in a browser is worth doing
+ * because nothing about the serving is approximate. What is stated here is only what a test needs
  * and production must never have, which is an entry document whose module is swapped
  * for a test starter, one deliberately unavailable path, and one deliberately tampered
  * byte.
@@ -30,18 +28,18 @@ import { documentFiles } from '../../delivery/artifact-report.mjs';
 import { launchChrome } from '../../delivery/prerender.mjs';
 import { send, serveOrigin } from '../../origin/index.mjs';
 import { MOUNTS, PROBE_CSP } from '../../package/interface.mjs';
+import { artifactOrigin } from '../../server/host.mjs';
 
 // The prerender stage launches the same Chrome, so suites keep importing it here.
 export { launchChrome };
 
-/** @import { ArtifactDocument } from '../../delivery/artifact-report.mjs' */
+/** @import { RemoteArtifactReport, ShellArtifactReport } from '../../delivery/artifact-report.mjs' */
 
-/** @param {string} path */
-function artifactCache(path) {
-  if (path.startsWith('/assets/')) return 'public, max-age=31536000, immutable';
-  if (path === '/app.manifest.json' || path.startsWith('/i18n/')) return 'private, no-cache';
-  return 'no-cache';
-}
+/**
+ * @template {{ root: string, public: string }} Report
+ * @param {Report} report
+ */
+const served = (report) => ({ report, publicDir: join(report.root, report.public) });
 
 /**
  * The module the test page runs instead of the production entry. It installs the
@@ -135,38 +133,25 @@ function testModules(appDir, start) {
 }
 
 /**
- * Every document in `documents` is served with `csp` and with its entry swapped for
- * the test starter. The fallback answers every navigation no file names.
+ * A built artifact and the Remotes it mounts, as the build returned them. Every document
+ * has its entry swapped for the test starter.
  *
- * @param {{ appDir: string, artifactDir: string, entry: string, csp: string, documents: ReadonlyArray<ArtifactDocument>, unavailable: string | null, tampered: string | null, session?: { username?: string, password?: string }, mounts?: Array<{ base: string, dir: string }> }} options
+ * @param {{ appDir: string, report: ShellArtifactReport, remotes?: readonly RemoteArtifactReport[], unavailable: string | null, tampered: string | null, session?: { username?: string, password?: string } }} options
  */
 export async function startArtifactOrigin(options) {
-  const { files, fallback } = documentFiles(options.artifactDir, options);
+  const { report, remotes = [] } = options;
+  const artifact = served(report);
 
   /** @type {Map<string, Buffer>} The test body of each document, by file. */
   const documents = new Map();
-  for (const file of files) {
-    const { html } = testEntryHtml(await readFile(file, 'utf8'), options.entry);
+  for (const file of documentFiles(artifact.publicDir, report).files) {
+    const { html } = testEntryHtml(await readFile(file, 'utf8'), report.entry);
     documents.set(file, Buffer.from(html, 'utf8'));
   }
-  const modules = testModules(options.appDir, testStart(options.entry, options.session));
-
-  // Each Remote is published under its own base, so those mounts are declared before
-  // the artifact's own `/`, which matches everything.
-  const mounts = /** @type {Array<[string, string]>} */ ([
-    ...(options.mounts ?? []).map(({ base, dir }) => [base, dir]),
-    ['/', options.artifactDir],
-  ]);
+  const modules = testModules(options.appDir, testStart(report.entry, options.session));
 
   return serveOrigin({
-    mounts,
-    fallback,
-
-    /** @returns {Record<string, string>} */
-    headers: (pathname, file) =>
-      documents.has(file)
-        ? { 'Cache-Control': 'private, no-cache', 'Content-Security-Policy': options.csp }
-        : { 'Cache-Control': artifactCache(pathname) },
+    ...artifactOrigin(artifact, remotes.map(served)),
 
     transform: async (file, { pathname }) => {
       const body = documents.get(file);

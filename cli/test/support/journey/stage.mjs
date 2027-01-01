@@ -65,28 +65,20 @@ export async function stageArtifact(name) {
     release: RELEASE,
     remotes,
   });
-  const security = /** @type {{ csp: string }} */ (built.security);
-
   const origin = await startArtifactOrigin({
     appDir: app.dir,
-    artifactDir: join(String(built.root), String(built.public)),
-    entry: String(built.entry),
-    documents: built.documents,
-    csp: security.csp,
+    report: built,
+    remotes,
     unavailable: null,
     tampered: null,
     // The example's fixture backend takes any username; the password picks the role, and
     // the journey needs one that carries both `inventory:read` and `sales:write`.
     session: { username: 'journey', password: 'admin' },
-    mounts: remotes.map((report) => ({
-      base: String(report.base),
-      dir: join(String(report.root), String(report.public)),
-    })),
   });
 
   return {
     url: origin.url,
-    csp: security.csp,
+    csp: built.security.csp,
     async close() {
       await origin.close();
       await rm(temporary, { recursive: true, force: true });

@@ -19,7 +19,7 @@ import { fallbackDocument } from '../delivery/artifact-report.mjs';
 import { buildArtifact, fallbackStage } from '../delivery/build.mjs';
 import { launchChrome, renderDocuments } from '../delivery/prerender.mjs';
 import { REPO } from '../layout.mjs';
-import { forwarding, parseUpstream } from '../origin/forwarding.mjs';
+import { parseUpstream } from '../origin/forwarding.mjs';
 import { send, serveOrigin } from '../origin/index.mjs';
 import {
   ServerElement,
@@ -29,6 +29,7 @@ import {
   documentOf,
   registry,
 } from '../server/dom.mjs';
+import { serveArtifact } from '../server/host.mjs';
 import { createRenderer } from '../server/renderer.mjs';
 
 /** @import { ShellArtifactReport } from '../delivery/artifact-report.mjs' */
@@ -263,15 +264,11 @@ void test('a route that names nothing has no document, and both renderers say th
 
 void test('the browser takes a 404 page over as it takes any other', async (t) => {
   t.mock.method(console, 'error', () => {});
-  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream] });
-  const site = await serveOrigin({
-    mounts: [['/', join(temporary, 'artifact', 'public')]],
-    route: async (request, response, url) => {
-      if (/^\/(?:assets|api)\/|\.\w+$/u.test(url.pathname)) return forwarding([upstream]).route(request, response, url);
-      const page = await renderer.respond(new Request(url));
-      response.writeHead(page.status, Object.fromEntries(page.headers)).end(await page.text());
-      return true;
-    },
+  const site = await serveArtifact({
+    artifactRoot: join(temporary, 'artifact'),
+    origin: 'https://shop.example',
+    upstreams: [upstream],
+    render: true,
   });
   const browser = await launchChrome(site.url);
   try {
@@ -303,7 +300,6 @@ void test('the browser takes a 404 page over as it takes any other', async (t) =
   } finally {
     await browser.close();
     await site.close();
-    await renderer.close();
   }
 });
 
