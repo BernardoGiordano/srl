@@ -67,7 +67,9 @@ browser runs, lit included, over a DOM of its own.
   that ended. They fail no open page and don't reach the server's log.
 - A late read waits a second before it rejects. Code that catches the error and reads
   again at once would otherwise never yield, and every open page would lose the thread.
-- A route may name a `status`, and the deepest one wins. A URL no route matches is a 404.
+- A page answers with the status its navigation ended with. A URL that names nothing is a
+  404 with the application's not-found page
+  ([ADR-0163](0163-a-navigation-says-how-it-ended.md)).
 - A navigation that ends on another path or query is a 302. Its `Location` is the path,
   query and hash the router ended on, written by `rootRelative` (ADR-0133), so a browser
   resolves it to the origin it asked. It names no origin, because the renderer knows only

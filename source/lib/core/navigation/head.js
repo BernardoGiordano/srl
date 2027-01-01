@@ -1,6 +1,6 @@
 import { defineElementDefault } from '@core/elements/element-defaults.js';
 
-/** @import { HeadContext, HeadMeta, RouteDef, RouteHead } from '@core/navigation/types.js' */
+/** @import { HeadContext, HeadMeta, RouteHead } from '@core/navigation/types.js' */
 
 /**
  * The document head a navigation leaves. ADR-0157.
@@ -37,35 +37,23 @@ export const HEAD_MARK = 'data-srl-head';
  */
 
 /**
- * One level of the matched chain, as the router hands it over.
- *
- * @typedef {{
- *   route: RouteDef,
- *   params: Readonly<Record<string, string>>,
- *   data: Readonly<Record<string, unknown>> | undefined,
- * }} HeadLevel
- */
-
-/**
  * The head of a matched chain, root first. Runs each level's head function and refuses
  * a head that isn't one. Pure, so the router runs it before anything is published.
  *
- * @param {readonly HeadLevel[]} levels
- * @param {{ pathname: string, query: URLSearchParams }} location
+ * @param {readonly HeadContext[]} levels
  * @returns {DocumentHead}
  * @internal
  */
-export function routeHead(levels, location) {
+export function routeHead(levels) {
   /** @type {string | undefined} */
   let title;
   /** @type {Map<string, MetaTag>} */
   const meta = new Map();
 
-  for (const { route, params, data } of levels) {
+  for (const level of levels) {
+    const { route } = level;
     if (route.head === undefined) continue;
-    /** @type {HeadContext} */
-    const context = { route, params, data: data ?? {}, ...location };
-    const head = typeof route.head === 'function' ? route.head(context) : route.head;
+    const head = typeof route.head === 'function' ? route.head(level) : route.head;
     const where = `Route "${route.path}"`;
 
     if (typeof head !== 'object' || head === null) {

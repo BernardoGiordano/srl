@@ -4,20 +4,29 @@ import { attachRouter, guard } from '@core/navigation/router.js';
 
 import { alive, watch } from './alive.js';
 import { ended, lasting } from './lasting.js';
+import { MissingPage } from './missing-page.js';
 import { NamedPage } from './named-page.js';
 import { OncePage } from './once-page.js';
 import { PostPage } from './post-page.js';
 
 /**
- * What `/api<path>` says, as text.
+ * What `/api<path>` says, as text. The error carries the answer's status.
  *
  * @param {string} path
  * @returns {import('@core/navigation/types.js').RouteResolver}
  */
 const named = (path) => async ({ signal }) => {
   const response = await fetch(`/api${path}`, { signal });
-  if (!response.ok) throw new Error(`/api${path} answered ${String(response.status)}`);
+  if (!response.ok) {
+    throw Object.assign(new Error(`/api${path} answered ${String(response.status)}`), { status: response.status });
+  }
   return response.text();
+};
+
+/** What `/api/notes/:id` says, or null when it has no such note. @type {import('@core/navigation/types.js').RouteResolver} */
+const note = async ({ params, signal }) => {
+  const response = await fetch(`/api/notes/${String(params.id)}`, { signal });
+  return response.ok ? response.text() : null;
 };
 
 /** Reads a path of this origin whose pathname, `//evil.example/api/x`, starts like a host. */
@@ -61,6 +70,7 @@ export class AppRoot extends SignalElement {
       { path: 'gone', component: OncePage, status: 410 },
       { path: 'stuck', component: OncePage, resolve: { name: spin } },
       { path: 'never', component: OncePage, resolve: { name: hang } },
+      { path: 'uncaught', component: OncePage, resolve: { name: named('/three') } },
       { path: 'alive', component: NamedPage, resolve: { name: alive } },
       { path: 'ended', component: NamedPage, resolve: { name: ended } },
       ...Object.entries(lasting).map(([path, start]) => ({
@@ -85,13 +95,21 @@ export class AppRoot extends SignalElement {
         component: PostPage,
         resolve: { name: (context) => named(`/posts/${String(context.params.id)}`)(context) },
       },
+      {
+        path: 'notes/:id',
+        component: NamedPage,
+        resolve: { name: note },
+        status: ({ data }) => (data.name === null ? 404 : 200),
+      },
       ...['', 'one', 'two', 'three', 'beside'].map((path) => ({
         path,
         component: NamedPage,
         resolve: { name: named(`/${path}`) },
         head: ({ data }) => ({ title: String(data.name) }),
       })),
+      { path: '*', component: MissingPage, status: 404, head: { title: 'Nothing is here' } },
     ]).catch((cause) => {
+      if (location.pathname === '/uncaught') throw cause;
       console.error(cause);
     });
   }

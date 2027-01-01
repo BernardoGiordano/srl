@@ -27,10 +27,9 @@ Routes follow these rules.
   Link clicks and history changes have no caller to reject. Entry navigation
   can reject `attachRouter()`.
 - When the newest navigation settles, the router records a
-  `NAVIGATION_MEASURE` (`srl:navigation`) User Timing measure from its start.
-  Its `detail` is `{ url, failed, status }`, and `url` is the URL on screen. A
-  superseded navigation records none, so the measure also means nothing is in
-  flight. The prerender waits for it.
+  `NAVIGATION_MEASURE` (`srl:navigation`) User Timing measure from its start,
+  which says [how it ended](#how-a-navigation-ended). A superseded navigation
+  records none, so the measure also means nothing is in flight.
 - A failed navigation restores the previous URL and view when the old view is
   still mounted. The router builds entering levels before releasing the old
   chain and unmounts any new level that loses the attempt.
@@ -66,7 +65,8 @@ static properties = { rows: { attribute: false } };
 - Resolvers run after the guards, in parallel with the module fetch and with
   each other. Nothing is published until every one settles.
 - A rejected resolver fails the navigation. The old screen and URL stay, and
-  `navigationError` holds the cause.
+  `navigationError` holds the cause. An error with a `status` of 404 or 410 shows
+  [the not-found page](#a-url-that-names-nothing) instead.
 - A resolver receives `route`, the `params` its own level can see, and a
   `signal` that aborts when a newer navigation starts.
 - A retained layout resolves again only when its own params change. If the
@@ -110,17 +110,84 @@ function of its level's data.
   origin. The prerender serves the page from a local origin.
 - `head` on a redirect fails when attaching.
 
+## A URL that names nothing
+
+A URL names nothing when no route matches it, when its record doesn't exist, or when its
+parameter can't be decoded. All three show the `*` route, and the address bar keeps the URL.
+
+```js
+[
+  {
+    path: 'posts/:slug',
+    load: () => import('./post-page.js').then((m) => m.PostPage),
+    resolve: { post: ({ params, signal }) => inject(API_CLIENT).get(`/posts/${params.slug}`, undefined, signal) },
+  },
+  { path: '*', component: NotFoundPage, status: 404 },
+]
+```
+
+A resolver says that its record doesn't exist by rejecting with an error whose `status` is
+404 or 410. `ApiError` carries the status the API answered, so the resolver above needs
+nothing more. Elsewhere, put a `status` on the error you throw.
+
+- The view is the same for a first visit, a link and the back button. `navigationError` stays
+  null, because the visitor has a page.
+- A section can have a `*` route of its own among its children. It answers for a missing
+  record inside the section. When the section's own record is missing, a `*` route outside
+  it answers.
+- Only a route whose path is exactly `*` is a not-found page. A prefix such as `/shop/*` isn't.
+- Without a `*` route the outlet stays empty, and the shell around it still shows.
+- Catch the error of a read the page can do without, such as a list of related posts. A 404
+  from it would otherwise replace the whole page.
+- Every other error fails the navigation, a 403 and a 500 included.
+- A `*` route gets the path it matched as `routeParams.value.rest`. A URL that can't be
+  decoded, such as `/posts/%E0%A4%A`, leaves it as the URL has it.
+
+A page can also draw its own "not found" view. Let the resolver return null, and let
+`status` follow the data.
+
+```js
+{
+  path: 'notes/:id',
+  component: NotePage,
+  resolve: { note: noteOrNull },
+  status: ({ data }) => (data.note === null ? 404 : 200),
+}
+```
+
+[ADR-0163](../adr/0163-a-navigation-says-how-it-ended.md) records the rules.
+
 ## The HTTP status
 
 A page [rendered on a server](rendering.md#rendering-on-a-server) answers with the status its
-route names.
+route names, as a number or as a function of what
+[`head`](#the-document-head) receives.
 
-```js
-{ path: '*', component: NotFoundPage, status: 404 }
-```
+- The deepest level that names one wins, and 200 is the default. A function that returns
+  undefined names none.
+- A record that doesn't exist answers with the status of its error, whatever the `*` route
+  names.
+- A function runs after the resolvers and before anything is published. One that throws, or
+  returns something other than a whole number, fails the navigation.
+- A prerendered document always answers 200, so
+  [a route that answers 400 or above has none](rendering.md#what-a-route-needs).
+- A browser and a static host ignore `status`.
 
-The deepest level that names one wins, and 200 is the default. A URL that no route matches
-is a 404. A browser and a static host ignore `status`.
+## How a navigation ended
+
+The `detail` of the `srl:navigation` measure is a `NavigationOutcome`. A build, a server and
+your own beacon read the same one.
+
+| Field | What it says |
+|---|---|
+| `url` | The URL on screen. A failed navigation names the screen that stayed. |
+| `failed` | Whether the navigation failed, as `navigationError` says. |
+| `status` | What a server answers that screen with. It is 500 when a failure left no screen. |
+| `reason` | Why it failed, or why the URL names nothing. Null otherwise. |
+
+`reason` is the error's own message, for a developer. `srl build` prints it and a server logs
+it, and no response carries it. It can hold private data, so don't send it from a visitor's
+browser to a third party.
 
 ## Child layout routes
 

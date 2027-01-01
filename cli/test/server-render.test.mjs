@@ -17,9 +17,9 @@ import { setFlagsFromString } from 'node:v8';
 
 import { fallbackDocument } from '../delivery/artifact-report.mjs';
 import { buildArtifact, fallbackStage } from '../delivery/build.mjs';
-import { renderDocuments } from '../delivery/prerender.mjs';
+import { launchChrome, renderDocuments } from '../delivery/prerender.mjs';
 import { REPO } from '../layout.mjs';
-import { parseUpstream } from '../origin/forwarding.mjs';
+import { forwarding, parseUpstream } from '../origin/forwarding.mjs';
 import { send, serveOrigin } from '../origin/index.mjs';
 import {
   ServerElement,
@@ -58,6 +58,10 @@ const api = createServer((request, response) => {
   });
   if (request.url === '/api/three') {
     request.socket.destroy();
+    return;
+  }
+  if (/^\/api\/(?:posts|notes)\/nope$/u.test(String(request.url))) {
+    response.writeHead(404, { 'Content-Type': 'text/plain' }).end('no such record');
     return;
   }
   const answer = () => {
@@ -124,7 +128,7 @@ void test('a page rendered in Node is the document Chrome renders', async () => 
   }
   assert.match(String(node[1]?.html), /<h1><!--\?lit\$\d+\$-->\/api\/one for nobody<\/h1>/u);
   assert.match(String(node[3]?.error), /^it redirected to \/one/u);
-  assert.match(String(node[4]?.error), /^its navigation failed\..*No upstream answered: \/api\/three/u);
+  assert.match(String(node[4]?.error), /^its navigation failed, because \/api\/three answered 502\..*No upstream answered: \/api\/three/u);
 
   // Each page loads its own modules there, so a module's own read is the page's.
   assert.deepEqual(shown(String(node[5]?.html)), {
@@ -173,6 +177,132 @@ void test('each request gets its own page, status and redirect', async () => {
     assert.equal((await ask('/one', {}, 'POST')).status, 405);
     assert.equal((await ask('/one', {}, 'HEAD')).html, '');
   } finally {
+    await renderer.close();
+  }
+});
+
+/** A URL of each kind that names nothing, with what the server's log says of it. */
+const NOTHING_THERE = [
+  { path: '/posts/nope', view: 'missing-page', reason: '/api/posts/nope answered 404' },
+  { path: '/posts/%E0%A4%A', view: 'missing-page', reason: '/posts/%E0%A4%A holds an escape that is not UTF-8' },
+  { path: '/notes/nope', view: 'named-page', reason: null },
+  { path: '/nowhere', view: 'missing-page', reason: null },
+];
+
+void test('a URL that names nothing answers 404 with a page, and only the log says why', async (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream] });
+  /** @param {string} path */
+  const visit = async (path) => {
+    const response = await renderer.respond(new Request(`https://shop.example${path}`));
+    const headers = JSON.stringify([...response.headers, response.statusText]);
+    return { status: response.status, headers, html: await response.text() };
+  };
+  try {
+    for (const { path, view, reason } of NOTHING_THERE) {
+      logged.mock.resetCalls();
+      const { status, headers, html } = await visit(path);
+      assert.equal(status, 404, path);
+      assert.match(html, new RegExp(`<main[^>]*><${view} `, 'u'), path);
+      if (view === 'missing-page') assert.match(html, /<title[^>]*>Nothing is here<\/title>/u, path);
+
+      const lines = logged.mock.calls.map(({ arguments: [line] }) => String(line));
+      assert.deepEqual(lines, reason === null ? [] : [`render: ${path}: it answered 404 (${reason}).`]);
+      for (const said of ['answered 404', 'not UTF-8', 'no such record']) {
+        assert.ok(!html.includes(said) && !headers.includes(said), `${path} tells the visitor "${said}"`);
+      }
+    }
+    assert.equal((await visit('/posts/hello')).status, 200);
+    assert.equal((await visit('/notes/hello')).status, 200, 'the same route, with a record');
+
+    logged.mock.resetCalls();
+    const { status, headers, html } = await visit('/three');
+    assert.equal(status, 500);
+    assert.match(
+      String(logged.mock.calls[0]?.arguments[0]),
+      /^render: \/three: its navigation failed, because \/api\/three answered 502\./u,
+    );
+    assert.ok(!html.includes('answered 502') && !headers.includes('answered 502'));
+  } finally {
+    await renderer.close();
+  }
+});
+
+void test('a route that names nothing has no document, and both renderers say the same', async () => {
+  const artifact = { ...report, root: join(temporary, 'artifact'), fallback: fallbackDocument(report) };
+  const routes = ['/posts/nope', '/notes/nope', '/nowhere', '/gone', '/three', '/uncaught', '/never', '/posts/hello', '/once'];
+  /** @param {'chrome' | 'node'} renderer */
+  const outcomes = async (renderer) =>
+    (await renderDocuments(routes, artifact, { renderer, upstreams: [upstream], timeout: 3_000 })).map(({ route, html, status, error }) => ({
+      route,
+      written: html !== null,
+      status,
+      // Each renderer words its own notes.
+      error: error?.split(/ (?:The console logged|No upstream answered):/u)[0] ?? null,
+    }));
+  const [chrome, node] = await Promise.all([outcomes('chrome'), outcomes('node')]);
+
+  assert.deepEqual(node, [
+    {
+      route: '/posts/nope',
+      written: false,
+      status: 404,
+      error: 'it answered 404 (/api/posts/nope answered 404), so it has no document of its own.',
+    },
+    { route: '/notes/nope', written: false, status: 404, error: 'it answered 404, so it has no document of its own.' },
+    { route: '/nowhere', written: false, status: 404, error: 'it answered 404, so it has no document of its own.' },
+    { route: '/gone', written: false, status: 410, error: 'it answered 410, so it has no document of its own.' },
+    { route: '/three', written: false, status: null, error: 'its navigation failed, because /api/three answered 502.' },
+    { route: '/uncaught', written: false, status: null, error: 'its navigation failed, because /api/three answered 502.' },
+    { route: '/never', written: false, status: null, error: 'no navigation settled within 3000 ms.' },
+    { route: '/posts/hello', written: true, status: 200, error: null },
+    { route: '/once', written: false, status: null, error: 'it redirected to /one, so it has no document of its own.' },
+  ]);
+  assert.deepEqual(chrome, node);
+});
+
+void test('the browser takes a 404 page over as it takes any other', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream] });
+  const site = await serveOrigin({
+    mounts: [['/', join(temporary, 'artifact', 'public')]],
+    route: async (request, response, url) => {
+      if (/^\/(?:assets|api)\/|\.\w+$/u.test(url.pathname)) return forwarding([upstream]).route(request, response, url);
+      const page = await renderer.respond(new Request(url));
+      response.writeHead(page.status, Object.fromEntries(page.headers)).end(await page.text());
+      return true;
+    },
+  });
+  const browser = await launchChrome(site.url);
+  try {
+    for (const { path, view } of NOTHING_THERE) {
+      const page = await browser.newPage();
+      await page.evaluateOnNewDocument((tag) => {
+        document.addEventListener('readystatechange', () => {
+          if (document.readyState === 'interactive') Reflect.set(window, 'carried', document.querySelector(tag));
+        });
+      }, view);
+      const response = await page.goto(`${site.url}${path}`, { waitUntil: 'domcontentloaded' });
+      assert.equal(response?.status(), 404, path);
+      await page.waitForFunction(() => performance.getEntriesByName('srl:navigation').length > 0, { timeout: 10_000 });
+      assert.deepEqual(
+        await page.evaluate((tag) => {
+          const drawn = document.querySelector(tag);
+          return {
+            kept: drawn !== null && drawn === Reflect.get(window, 'carried'),
+            live: drawn instanceof (customElements.get(tag) ?? Object),
+            lost: performance.getEntriesByName('srl:takeover').length,
+            status: /** @type {PerformanceMeasure} */ (performance.getEntriesByName('srl:navigation')[0]).detail.status,
+          };
+        }, view),
+        { kept: true, live: true, lost: 0, status: 404 },
+        path,
+      );
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    await site.close();
     await renderer.close();
   }
 });

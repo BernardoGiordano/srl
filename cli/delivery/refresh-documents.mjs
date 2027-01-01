@@ -58,7 +58,11 @@ import { readRecord, renderReasons, writeRecord } from './render-record.mjs';
  * the record left alone. `error` says why its render failed, and is null otherwise. A
  * route that failed keeps the document and the record entry it had.
  *
- * @typedef {{ route: string, file: string, rendered: boolean, reason: string | null, error: string | null }} RefreshedDocument
+ * `status` is what a server answers the page with, such as 404 for a record that is gone.
+ * It is null for a route the record left alone and for a page that never got to its
+ * answer. ADR-0163.
+ *
+ * @typedef {{ route: string, file: string, rendered: boolean, reason: string | null, status: number | null, error: string | null }} RefreshedDocument
  */
 
 /**
@@ -132,9 +136,7 @@ export async function refreshDocuments({ artifactRoot, servedDir, routes, record
   await requireSameBuild();
 
   const documents = outcomes.flatMap((outcome) => (outcome.error === null ? [outcome] : []));
-  const errors = new Map(
-    outcomes.flatMap(({ route, error }) => (error === null ? [] : [/** @type {const} */ ([route, error])])),
-  );
+  const ended = new Map(outcomes.map((outcome) => [outcome.route, outcome]));
   for (const { route, html } of documents) await replaceWithin(served, fileOf(route), html);
   if (record !== undefined) {
     // A failed route's old entry still describes its document, which stays served.
@@ -145,8 +147,8 @@ export async function refreshDocuments({ artifactRoot, servedDir, routes, record
   }
   return routes.map((route) => {
     const reason = reasons.get(route) ?? null;
-    const error = errors.get(route) ?? null;
-    return { route, file: join(served, fileOf(route)), rendered: reason !== null && error === null, reason, error };
+    const { status = null, error = null } = ended.get(route) ?? {};
+    return { route, file: join(served, fileOf(route)), rendered: reason !== null && error === null, reason, status, error };
   });
 }
 

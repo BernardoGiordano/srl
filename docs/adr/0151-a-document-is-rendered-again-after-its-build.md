@@ -50,7 +50,8 @@ answers from.
 - Every route renders before any document is written. The command then writes the
   routes that rendered. A route that failed keeps its served document and its record
   entry (ADR-0155), and the command exits non-zero. `--json` gives each route's `error`,
-  or null.
+  or null, and the `status` its page answers
+  ([ADR-0163](0163-a-navigation-says-how-it-ended.md)).
 - Each document is renamed into place, so a reader gets the old one or the new one.
 - The refusals of ADR-0148 hold. The directory of an existing document may be rendered
   into again, and a route the build never named may be added.

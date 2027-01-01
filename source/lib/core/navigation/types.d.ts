@@ -68,9 +68,12 @@ export interface ResolveContext {
 
 /**
  * Fetches one value a level renders. Its result is assigned to the level's element
- * as a property before the element is placed, like `MountRequest.props`. A
- * rejection fails the navigation, which rolls back and reports through
- * `navigationError`.
+ * as a property before the element is placed, like `MountRequest.props`.
+ *
+ * A rejection fails the navigation, which rolls back and reports through
+ * `navigationError`. An error whose `status` is 404 or 410, such as an `ApiError`, says
+ * that the record doesn't exist. The navigation then ends on the first `*` route that
+ * doesn't sit below this level, at the URL that was asked. ADR-0163.
  */
 export type RouteResolver = (context: ResolveContext) => unknown;
 
@@ -93,9 +96,9 @@ export interface RouteHead {
   readonly meta?: readonly HeadMeta[];
 }
 
-/** What a head function is told about its level. */
+/** What a `head` or a `status` function is told about its level. */
 export interface HeadContext {
-  /** The level whose head this is. */
+  /** The level that declares the function. */
   readonly route: RouteDef;
   /** The params this level's path and its ancestors' paths declare. */
   readonly params: Readonly<Record<string, string>>;
@@ -106,6 +109,25 @@ export interface HeadContext {
   readonly data: Readonly<Record<string, unknown>>;
   readonly pathname: string;
   readonly query: URLSearchParams;
+}
+
+/**
+ * How a navigation ended. The `detail` of the `srl:navigation` measure, so it holds only
+ * what can be cloned. ADR-0163.
+ */
+export interface NavigationOutcome {
+  /** The URL on screen. A failed navigation names the screen that stayed. */
+  readonly url: string;
+  /** Whether the navigation failed, as `navigationError` says. */
+  readonly failed: boolean;
+  /** What a server answers that screen with. It is 500 when a failure left no screen. */
+  readonly status: number;
+  /**
+   * Why the navigation failed, or why its URL names nothing. Null otherwise. It is text
+   * for a developer and may hold private data, so keep it out of what a visitor or a third
+   * party reads.
+   */
+  readonly reason: string | null;
 }
 
 /** One entry in the route table. Angular's `Route`. */
@@ -159,11 +181,12 @@ export interface RouteDef {
    */
   readonly head?: RouteHead | ((context: HeadContext) => RouteHead);
   /**
-   * The HTTP status a server answers this route with, such as 404 on a catch-all. The
-   * deepest level that names one wins, and 200 is the default. A browser and a static
-   * host ignore it. ADR-0162.
+   * The HTTP status a server answers this route with, such as 404 on a catch-all, or a
+   * function of its resolved data, for a page that draws its own not-found view. The
+   * deepest level that names one wins, and 200 is the default. A function that returns
+   * undefined names none. A browser and a static host ignore it. ADR-0162, ADR-0163.
    */
-  readonly status?: number;
+  readonly status?: number | ((context: HeadContext) => number | undefined);
   /**
    * Child routes, rendered into this route's `<x-route-outlet>`. A parent never
    * matches alone, so give it a child with `path: ''` to render at its own URL.
@@ -181,4 +204,6 @@ export interface CompiledRoute {
   readonly regex: RegExp;
   /** Capture-group names in order, parent levels first. */
   readonly names: string[];
+  /** Whether the leaf's own path is `*`, which makes it a not-found page. */
+  readonly catchAll: boolean;
 }

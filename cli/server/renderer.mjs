@@ -19,7 +19,7 @@ import { rootRelative } from '@srljs/core/lib/core/foundation/paths.js';
 
 import { PUBLIC, fallbackDocument, isRemoteReport, readReport } from '../delivery/artifact-report.mjs';
 import { within } from '../delivery/output-tree.mjs';
-import { composeDocument, emittedStylesheets } from '../delivery/prerender.mjs';
+import { answered, composeDocument, emittedStylesheets } from '../delivery/prerender.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
 
 /** @import { ShellArtifactReport } from '../delivery/artifact-report.mjs' */
@@ -141,9 +141,10 @@ export async function createRenderer({ artifactRoot, upstreams = [], timeout = P
     /**
      * Answer a navigation with its page.
      *
-     * The status is the one the matched route names, or 200, and 404 when none matches. A
-     * navigation that ends on another path or query is a redirect. A page that fails is
-     * the fallback with a 500, which the browser can still start.
+     * The status is the one the navigation ended with, and a URL that names nothing is a
+     * 404 with the application's own page. A navigation that ends on another path or query
+     * is a redirect. A page that fails is the fallback with a 500, which the browser can
+     * still start. The reason goes to the log and never into the response. ADR-0163.
      *
      * @param {Request} request
      * @returns {Promise<Response>}
@@ -196,8 +197,9 @@ async function respond(request, { report, shell, stylesheets, render }) {
       return new Response(null, { status: 302, headers: { ...headers, Location: location } });
     }
 
-    const { root, head, reads, attributes } = rendered;
-    return page(composeDocument(shell, report, { root, head, reads, stylesheets, attributes }), rendered.status);
+    const { root, head, reads, attributes, status, reason } = rendered;
+    if (reason !== null) console.error(`render: ${asked.pathname}: ${answered(status, reason)}.`);
+    return page(composeDocument(shell, report, { root, head, reads, stylesheets, attributes }), status);
   } catch (error) {
     console.error(`render: ${asked.pathname}: ${error instanceof Error ? error.message : String(error)}`);
     return page(shell, 500);

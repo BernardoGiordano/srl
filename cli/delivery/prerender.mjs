@@ -10,7 +10,8 @@
  * Its title and `<meta>` tags are the ones the router wrote for the route. ADR-0157.
  *
  * Every route is read before any document is written, so the origin answers every
- * navigation with the fallback. A route that fails doesn't stop the others.
+ * navigation with the fallback. A route that fails doesn't stop the others, and neither
+ * does one that answers 400 or above, which gets no document. ADR-0163.
  * `renderDocuments` returns each route's outcome, and the build's stage fails when any
  * route did. ADR-0151.
  *
@@ -28,6 +29,7 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { format } from 'node:util';
 
 import { rootRelative } from '@srljs/core/lib/core/foundation/paths.js';
@@ -55,6 +57,9 @@ import { WORKER } from './service-worker.mjs';
  */
 const NAVIGATION_MEASURE = 'srl:navigation';
 
+/** The mark the router leaves once it is attached. Repeated likewise. */
+const ROUTER_MARK = 'srl:router';
+
 /** Where the prerender origin serves the settle helper the page imports. */
 const SETTLED_URL = '/__srl-prerender/settled.js';
 
@@ -63,6 +68,9 @@ const SETTLED_FILE = join(LIB, 'core', 'elements', 'settled.js');
 
 /** How long one route may take to settle before the build fails. */
 const ROUTE_TIMEOUT_MS = 30_000;
+
+/** How long a page that ran out of time has to say whether it has a router. */
+const LAST_WORD_MS = 1_000;
 
 /**
  * How many routes render in one tab before a new one replaces it. A tab's process grows
@@ -116,11 +124,12 @@ const HEAD_ATTRIBUTES = new Map([
 
 /**
  * One route's render. A route that failed has no `html` or `record`, and `error` says
- * why. `losses` is what the document showed that the live page didn't keep, when the
- * takeover was checked.
+ * why. `status` is what a server answers the page with, and is null when the page never
+ * got to its answer. `losses` is what the document showed that the live page didn't keep,
+ * when the takeover was checked.
  *
- * @typedef {{ route: string, path: string, html: string, record: DocumentRecord | null, losses: readonly string[], error: null }
- *   | { route: string, path: string, html: null, record: null, losses: readonly string[], error: string }} RouteOutcome
+ * @typedef {{ route: string, path: string, html: string, record: DocumentRecord | null, losses: readonly string[], status: number, error: null }
+ *   | { route: string, path: string, html: null, record: null, losses: readonly string[], status: number | null, error: string }} RouteOutcome
  */
 
 /**
@@ -208,7 +217,7 @@ export async function renderDocuments(routes, artifact, options = {}) {
     const path = documentPath(route);
     return render.error === null
       ? { route, path, ...render }
-      : { route, path, html: null, record: null, losses: [], error: render.error };
+      : { route, path, html: null, record: null, losses: [], ...render };
   });
 }
 
@@ -319,8 +328,8 @@ export async function admitRoutes(routes, publicDir, upstreams, documents) {
  */
 
 /**
- * @typedef {{ html: string, record: DocumentRecord | null, losses: readonly string[], error: null }
- *   | { error: string }} RouteRender
+ * @typedef {{ html: string, record: DocumentRecord | null, losses: readonly string[], status: number, error: null }
+ *   | { status: number | null, error: string }} RouteRender
  */
 
 /**
@@ -358,7 +367,7 @@ async function renderRoutes(routes, { concurrency, ...site }) {
           tab = null;
         }
       } catch (error) {
-        renders[index] ??= { error: error instanceof Error ? error.message : String(error) };
+        renders[index] ??= { status: null, error: error instanceof Error ? error.message : String(error) };
         await tab?.close();
         tab = null;
       } finally {
@@ -391,15 +400,19 @@ function renderInNode({ entry, chunks }) {
     try {
       for (const route of routes) {
         try {
-          const { url, root, head, reads, record } = await thread.render({
+          const { url, status, reason, root, head, reads, record } = await thread.render({
             url: `http://${HOST}${route}`,
             headers: lang === null ? {} : { 'accept-language': lang },
           });
           const { pathname } = new URL(url);
           if (pathname !== route) throw new Error(`${redirected(pathname)}.`);
-          renders.push({ html: compose({ root, head, reads }), record, losses: [], error: null });
+          renders.push(
+            hasDocument(status)
+              ? { html: compose({ root, head, reads }), record, losses: [], status, error: null }
+              : { status, error: withoutDocument(status, reason) },
+          );
         } catch (error) {
-          renders.push({ error: error instanceof Error ? error.message : String(error) });
+          renders.push({ status: null, error: error instanceof Error ? error.message : String(error) });
         }
       }
     } finally {
@@ -573,12 +586,29 @@ async function renderRoute({ page, forget }, origin, route, { timeout, recordRea
   // A failure after the capture has nobody racing it.
   failed.catch(() => undefined);
   const timer = setTimeout(() => {
-    fail(new Error(`no navigation settled within ${String(timeout)} ms`));
+    // A page that never yields can't say, so nothing waits for it long.
+    void Promise.race([
+      page.evaluate((mark) => performance.getEntriesByName(mark, 'mark').length > 0, ROUTER_MARK).catch(() => true),
+      delay(LAST_WORD_MS, true),
+    ]).then((attached) => {
+      fail(unsettled(timeout, attached));
+    });
   }, timeout);
 
   /** @param {unknown} error */
   const onError = (error) => {
-    fail(new Error(`the page threw ${error instanceof Error ? error.message : String(error)}`));
+    const thrown = error instanceof Error ? error.message : String(error);
+    // An application that doesn't catch its router's failure throws it. The measure is
+    // there by then, and names the cause without the stack.
+    void page.evaluate(lastOutcome, NAVIGATION_MEASURE).then(
+      (ended) => {
+        const same = ended?.failed === true && ended.reason !== null && thrown.includes(ended.reason);
+        fail(new Error(same ? navigationFailed(ended.reason) : `the page threw ${thrown}`));
+      },
+      () => {
+        fail(new Error(`the page threw ${thrown}`));
+      },
+    );
   };
   /** @param {import('puppeteer-core').ConsoleMessage} message */
   const onConsole = (message) => {
@@ -602,20 +632,25 @@ async function renderRoute({ page, forget }, origin, route, { timeout, recordRea
   try {
     const capture = await load();
     const { root, head } = admitCapture(route, capture);
+    const { status, reason } = capture;
+    if (!hasDocument(status)) return { status, error: withoutDocument(status, reason) };
     const record = recordReads
       ? { clock: capture.clock, reads: await Promise.all(origin.recorded.values()) }
       : null;
     const html = compose({ root, head, reads: [...reads] });
-    if (!checkTakeover) return { html, record, losses: [], error: null };
+    if (!checkTakeover) return { html, record, losses: [], status, error: null };
 
     // The document is good whatever its takeover does, so nothing here fails the route.
     origin.answer(route, html);
     await forget(origin);
     const losses = await load().then(
-      (live) => (live.failed ? ['The navigation that takes the document over failed.', ...live.losses] : live.losses),
+      (live) =>
+        live.failed
+          ? [`The navigation that takes the document over failed${because(live.reason)}.`, ...live.losses]
+          : live.losses,
       (cause) => [`The takeover did not finish, because ${cause instanceof Error ? cause.message : String(cause)}.`],
     );
-    return { html, record, losses, error: null };
+    return { html, record, losses, status, error: null };
   } catch (cause) {
     throw withNotes(cause, { logged, unreachable: origin.unreachable });
   } finally {
@@ -714,13 +749,29 @@ export function watchClock(key) {
 }
 
 /**
- * @typedef {{ failed: boolean, path: string, root: string | null, head: HeadTag[], scripts: number, clock: boolean, losses: string[] }} Capture
+ * What a page shows once its navigation ended. `failed`, `status` and `reason` are the
+ * router's own `NavigationOutcome`.
+ *
+ * @typedef {{ failed: boolean, status: number, reason: string | null, path: string, root: string | null, head: HeadTag[], scripts: number, clock: boolean, losses: string[] }} Capture
  */
+
+/** @typedef {Pick<Capture, 'failed' | 'status' | 'reason'>} Ended */
+
+/**
+ * Runs in the page. How its newest navigation ended, or null while none has.
+ *
+ * @param {string} measure
+ * @returns {Ended | null}
+ */
+function lastOutcome(measure) {
+  const entry = /** @type {PerformanceMeasure | undefined} */ (performance.getEntriesByName(measure, 'measure').at(-1));
+  return entry === undefined ? null : /** @type {Ended} */ (entry.detail);
+}
 
 /**
  * Runs in the page. Waits for the newest navigation's measure, then for the root and
  * everything it rendered, and reads the root back with each head element the router
- * wrote.
+ * wrote. A navigation that failed has no render to wait for.
  *
  * @param {string} measure
  * @param {string} settledUrl
@@ -730,8 +781,8 @@ export function watchClock(key) {
  * @returns {Promise<Capture>}
  */
 export async function captureRoot(measure, settledUrl, clockRead, headMark, takeoverMark) {
-  /** @type {{ failed: boolean }} */
-  const detail = await new Promise((resolve) => {
+  /** @type {Ended} */
+  const { failed, status, reason } = await new Promise((resolve) => {
     const observer = new PerformanceObserver((list) => {
       const entry = /** @type {PerformanceMeasure | undefined} */ (list.getEntriesByName(measure).at(-1));
       if (entry === undefined) return;
@@ -741,14 +792,16 @@ export async function captureRoot(measure, settledUrl, clockRead, headMark, take
     observer.observe({ type: 'measure', buffered: true });
   });
   const root = document.querySelector('app-root');
-  if (root !== null) {
+  if (root !== null && !failed) {
     const { settled } = /** @type {{ settled: (element: Element) => Promise<void> }} */ (
       await import(settledUrl)
     );
     await settled(root);
   }
   return {
-    failed: detail.failed,
+    failed,
+    status,
+    reason,
     path: location.pathname,
     root: root?.outerHTML ?? null,
     head: [...document.head.querySelectorAll(`[${headMark}]`)].map((element) => ({
@@ -770,6 +823,59 @@ function redirected(path) {
 }
 
 /**
+ * Whether a route that answers `status` may have a document. A file server answers every
+ * document with 200, so one for a page that answers an error would call it a good page.
+ *
+ * @param {number} status
+ */
+function hasDocument(status) {
+  return status < 400;
+}
+
+/** @param {number} status @param {string | null} reason */
+function withoutDocument(status, reason) {
+  return `${answered(status, reason)}, so it has no document of its own.`;
+}
+
+/**
+ * What a page answered, for a build's output or a server's log.
+ *
+ * @param {number} status
+ * @param {string | null} reason
+ */
+export function answered(status, reason) {
+  return `it answered ${String(status)}${reason === null ? '' : ` (${clause(reason)})`}`;
+}
+
+/** @param {string | null} reason */
+function navigationFailed(reason) {
+  return `its navigation failed${because(reason)}`;
+}
+
+/** @param {string | null} reason */
+function because(reason) {
+  return reason === null ? '' : `, because ${clause(reason)}`;
+}
+
+/** A reason as part of a longer sentence. @param {string} reason */
+function clause(reason) {
+  return reason.trim().replace(/\.$/u, '');
+}
+
+/**
+ * Why a page that ran out of time gave no answer.
+ *
+ * @param {number} timeout
+ * @param {boolean} attached whether the application attached a router
+ */
+export function unsettled(timeout, attached) {
+  return new Error(
+    `no navigation settled within ${String(timeout)} ms` +
+      (attached ? '' : ', because the application attached no router'),
+  );
+}
+
+/**
  * The route's render and head, or a refusal when the page did not draw this route.
  *
  * A marked head element is admitted only as the router writes one, because the
@@ -780,7 +886,7 @@ function redirected(path) {
  * @returns {{ root: string, head: HeadTag[] }}
  */
 export function admitCapture(route, capture) {
-  if (capture.failed) throw new Error('its navigation failed');
+  if (capture.failed) throw new Error(navigationFailed(capture.reason));
   if (capture.path !== route) throw new Error(redirected(capture.path));
   if (capture.root === null) throw new Error('the page has no <app-root>');
   if (capture.scripts > 0) throw new Error('its render holds a <script>');

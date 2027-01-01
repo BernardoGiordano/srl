@@ -133,6 +133,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0160](0160-routes-render-at-once-in-tabs-they-reuse.md) | Routes render at once, in tabs they reuse | accepted | `cli/delivery/prerender.mjs`, `cli/delivery/refresh-documents.mjs`, `cli/delivery/build.mjs` |
 | [ADR-0161](0161-one-module-takes-a-carried-page-over.md) | One module takes a carried page over | accepted | `source/lib/core/elements/takeover.js`, `source/lib/core/elements/projection.js`, `source/lib/core/navigation/router.js`, `source/lib/core/application/runtime.js`, `cli/delivery/prerender.mjs`, `cli/dev/update-client.js` |
 | [ADR-0162](0162-a-thread-renders-pages-over-a-dom-of-its-own.md) | A thread renders pages over a DOM of its own | accepted | `cli/server/dom.mjs`, `cli/server/page.mjs`, `cli/server/worker.mjs`, `cli/server/renderer.mjs`, `cli/delivery/prerender.mjs`, `source/lib/core/application/runtime.js`, `source/lib/core/navigation/router.js`, `source/lib/core/preferences/persistence.js` |
+| [ADR-0163](0163-a-navigation-says-how-it-ended.md) | A navigation says how it ended | accepted | `source/lib/core/navigation/router.js`, `source/lib/core/navigation/head.js`, `source/lib/core/navigation/types.d.ts`, `cli/delivery/prerender.mjs`, `cli/delivery/refresh-documents.mjs`, `cli/server/worker.mjs`, `cli/server/renderer.mjs` |
 
 <!-- /generated:adr-index -->
 

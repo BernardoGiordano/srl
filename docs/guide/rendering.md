@@ -10,7 +10,7 @@ decides what a visitor sees until then. Each route can use its own mode.
 | The visitor first gets | An empty page | The finished page | The finished page | The finished page |
 | Its data comes from | No data yet | The build | The last refresh | The request |
 | It follows the visitor's language and session | After the application starts | After the application starts | After the application starts | From the first response |
-| HTTP status | 200 for every URL | 200 for every URL | 200 for every URL | The route's own, and 404 for an unknown URL |
+| HTTP status | 200 for every URL | 200 for every URL | 200 for every URL | The route's own, and 404 for a URL that names nothing |
 | The host runs | A file server | A file server | A file server, and a command after each edit | A file server and a Node server |
 | It costs | The visitor waits for JavaScript and data | Build time for each page | Build time, and a job that follows each edit | Server time for each view, with no shared cache |
 | In 1.3 | Stable | Stable | Stable | [Experimental](#what-experimental-means) |
@@ -27,7 +27,7 @@ Start with nothing ahead, and give a route another mode when it needs one.
   deploys, such as a blog post. It doesn't fit data that changes every minute, or a host
   where you can't run a command. Run [`srl prerender`](#after-an-edit) after each edit.
 - **Rendered per request** fits a page whose first response must follow the visitor, or a
-  site that must answer 404 for an unknown URL. It doesn't fit a page you can prerender,
+  site that must answer 404 for a URL that names nothing. It doesn't fit a page you can prerender,
   because it needs a server and is experimental. Run
   [`createRenderer`](#rendering-on-a-server) in a Node server.
 
@@ -94,15 +94,20 @@ with its `<app-root>` filled and a head of its own, under the same import map.
 ### What a route needs
 
 The build fails when a route breaks one of these rules. The other routes still render, so
-one build names every route that failed.
+one build names every route that failed, with the error its resolver or its page gave.
 
-- The application attaches a router. A render ends when the first navigation settles.
+- The application attaches a router. A render ends when the first navigation settles. Without
+  a router the build waits its 30 seconds and then says that none was attached.
 - Each segment of the path is lowercase letters, digits, dots, dashes or underscores. The
   first one doesn't name a file the build emits, such as `assets`.
 - The navigation ends on the same path. A route that redirects has no document, and neither
   has one whose guard sends a signed-out visitor away, because a prerender has no session.
 - The navigation succeeds. The page reaches only the artifact and the upstreams `--proxy`
   names, so a resolver that reads an API fails without that flag.
+- The page answers less than 400. A file server sends every document with 200, so a record
+  that [doesn't exist](routing.md#a-url-that-names-nothing) has no document, and neither has a
+  route whose `status` is an error. To prerender an error page for your host, give it a route
+  without a `status`.
 - The page throws nothing, settles within 30 seconds and renders no `<script>`.
 
 The page reads the fallback's `<html lang>` as the visitor's language, and prefers a light
@@ -198,8 +203,9 @@ The machine that runs the command needs three things.
   `devDependencies`, which a production install leaves out, so move it to `dependencies`.
 
 A route the build didn't name is added. A route that fails keeps its document, the routes
-that rendered are written, and the command exits 1. Run one refresh at a time. A page you
-withdraw keeps its document until you delete its `index.html`.
+that rendered are written, and the command exits 1. A route whose record is gone is one that
+fails, so a page you withdraw keeps its document until you delete its `index.html`. Run one
+refresh at a time.
 [ADR-0151](../adr/0151-a-document-is-rendered-again-after-its-build.md) records the
 command.
 
@@ -214,7 +220,9 @@ npx srl prerender --artifact dist/web --out /srv/site --route /blog --route /cv 
 
 A route renders when the record has no render of it, its document is missing, its page read
 the clock, or one of its reads answers differently. `--json` prints each route with
-`rendered`, the reason, and an `error` that is null unless its render failed. A route that
+`rendered`, the reason it had to render, and an `error` that is null unless its render failed.
+Its `status` is what a server would answer the page with, such as 404 for a record that is
+gone. It is null for a route that was left alone or never got to an answer. A route that
 failed keeps its record entry, so the next refresh renders it again. The first refresh
 after a deploy renders every route, because the record names the build it describes.
 [ADR-0155](../adr/0155-a-refresh-renders-only-what-its-reads-changed.md) records the rule.
@@ -308,9 +316,15 @@ process.once('SIGTERM', async () => {
   change, and the application needs a router.
 - A page reads the upstreams with the visitor's cookie, `Authorization` and language, and
   can't write to them. It can't name any other origin.
-- The status is the one the matched route names with `status`, or 200. A URL no route
-  matches is a 404, a guard's redirect is a 302, and a page that fails is a 500 with the
-  fallback, which the browser can still start.
+- The status is the one the matched route names with [`status`](routing.md#the-http-status),
+  or 200. A guard's redirect is a 302.
+- A URL that [names nothing](routing.md#a-url-that-names-nothing) is a 404 with the
+  application's own not-found page. That covers a URL no route matches, a record that doesn't
+  exist, and a malformed URL such as `/posts/%E0%A4%A`. The browser takes the page over like
+  any other.
+- A page that fails is a 500 with the fallback, which the browser can still start.
+- The server's log says why a page failed or named nothing, in a line that starts with
+  `render:` and the path. The response never says it.
 - A redirect's `Location` is a path with its query and hash. It names no scheme or host, so
   it stays on the visitor's origin, even behind a proxy that ends TLS.
 - The response is `private, no-store`, because it follows who asks. A method other than GET
@@ -364,7 +378,6 @@ renderer and the reasons.
 
 | In a page | What to do |
 |---|---|
-| A record that doesn't exist answers 500, because a resolver that throws fails the page and a route's `status` can't follow its data. A malformed URL such as `/posts/%E0%A4%A` answers 500 too. | Expect these in the server's log and monitoring. |
 | A page that leaves for another origin, such as an identity provider, answers 500. | Do nothing. The browser starts the application from that answer, and the application leaves again. |
 | An upstream's `Set-Cookie` doesn't reach the visitor. | Renew a session in a request the browser makes. |
 | A read follows an upstream's redirect to any origin, without the visitor's cookie. | Name only upstreams you run, and don't let one redirect to a URL a visitor chose. |

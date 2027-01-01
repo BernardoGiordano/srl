@@ -239,13 +239,18 @@ void test("a page's text stands in for no markup the build requires", async () =
   });
 });
 
-void test('a build renders every route and names each one that failed', async () => {
+void test('a build renders every route, and says when the application has no router', async () => {
   await withPlainFixture(async (build, outDir) => {
-    // The fixture has no router, so no navigation ever settles.
-    await assert.rejects(
-      build(prerenderStage(['/a', '/b'], { timeout: 500 })),
-      /prerender: \/a: no navigation settled within 500 ms\.[^\n]*\nprerender: \/b: no navigation settled within 500 ms\./u,
-    );
+    const routerless = 'no navigation settled within 1000 ms, because the application attached no router.';
+    for (const renderer of /** @type {const} */ (['chrome', 'node'])) {
+      await assert.rejects(build(prerenderStage(['/a', '/b'], { timeout: 1_000, renderer })), (error) => {
+        const lines = String(error).split('\n');
+        assert.equal(lines.length, 2, renderer);
+        assert.ok(lines[0]?.includes(`prerender: /a: ${routerless}`), lines[0]);
+        assert.ok(lines[1]?.startsWith(`prerender: /b: ${routerless}`), lines[1]);
+        return true;
+      });
+    }
     await assert.rejects(readdir(join(outDir, 'public', 'a')), { code: 'ENOENT' });
   });
 });
@@ -334,6 +339,52 @@ void test('/ is prerendered like any route, at build time or after it', async ()
   }
 });
 
+void test('a build and a refresh say why a page has no document, and a refresh keeps the old one', async () => {
+  const api = await namingUpstream({ '/api/posts/hello': 'Hello', '/api/one': 'First' });
+  try {
+    await withFixture('artifact-routes', async (build, outDir) => {
+      const options = { upstreams: [api.upstream] };
+      await assert.rejects(build(prerenderStage(['/one', '/posts/nope', '/nowhere'], options)), {
+        message:
+          'artifact:artifact-routes:documents: ' +
+          'prerender: /posts/nope: it answered 404 (/api/posts/nope answered 404), so it has no document of its own.\n' +
+          'prerender: /nowhere: it answered 404, so it has no document of its own.',
+      });
+
+      await build(prerenderStage(['/posts/hello', '/one'], options));
+      const artifactRoot = outDir.replace(/1$/u, '2');
+      const served = `${outDir}-served`;
+      await cp(join(artifactRoot, 'public'), served, { recursive: true });
+      const document = join(served, 'posts', 'hello', 'index.html');
+      const before = await readFile(document, 'utf8');
+
+      delete api.names['/api/posts/hello'];
+      const refreshed = await refreshDocuments({
+        artifactRoot,
+        servedDir: served,
+        routes: ['/posts/hello', '/one'],
+        record: join(outDir, '..', 'record.json'),
+        ...options,
+      });
+      assert.deepEqual(
+        refreshed.map(({ route, rendered, status, error }) => ({ route, rendered, status, error })),
+        [
+          {
+            route: '/posts/hello',
+            rendered: false,
+            status: 404,
+            error: 'it answered 404 (/api/posts/hello answered 404), so it has no document of its own.',
+          },
+          { route: '/one', rendered: true, status: 200, error: null },
+        ],
+      );
+      assert.equal(await readFile(document, 'utf8'), before, 'the old document stays');
+    });
+  } finally {
+    api.close();
+  }
+});
+
 void test('routes render at once, and each keeps its own reads and failures', async () => {
   /** @type {Set<string>} */
   const asked = new Set();
@@ -375,7 +426,7 @@ void test('routes render at once, and each keeps its own reads and failures', as
       );
       assert.match(String(outcomes[0]?.html), /<title[^>]*>\/api\/one<\/title>/u);
       const failure = String(outcomes[1]?.error);
-      assert.match(failure, /^its navigation failed\..*No upstream answered: .*\/api\/two/u);
+      assert.match(failure, /^its navigation failed, because \/api\/two answered 502\..*No upstream answered: .*\/api\/two/u);
       assert.doesNotMatch(failure, /\/api\/(?:one|three)/u);
     });
   } finally {
@@ -508,8 +559,8 @@ void test('the capture reads the newest navigation measure', async () => {
     const page = await browser.newPage();
     await page.goto('data:text/html,<p>no root</p>');
     await page.evaluate(() => {
-      performance.measure('srl:navigation', { start: 0, detail: { failed: true } });
-      performance.measure('srl:navigation', { start: 0, detail: { failed: false } });
+      performance.measure('srl:navigation', { start: 0, detail: { failed: true, status: 500, reason: 'no data' } });
+      performance.measure('srl:navigation', { start: 0, detail: { failed: false, status: 404, reason: 'no post' } });
     });
     const capture = await page.evaluate(
       captureRoot,
@@ -519,7 +570,10 @@ void test('the capture reads the newest navigation measure', async () => {
       'data-srl-head',
       'srl:takeover',
     );
-    assert.equal(capture.failed, false);
+    assert.deepEqual(
+      [capture.failed, capture.status, capture.reason],
+      [false, 404, 'no post'],
+    );
   } finally {
     await browser.close();
   }
@@ -711,6 +765,7 @@ void test("the example's /login prerenders through its upstream, and the applica
         file: join(served, 'login', 'index.html'),
         rendered: true,
         reason: 'the record has no render of it',
+        status: 200,
         error: null,
       },
     ]);

@@ -40,7 +40,8 @@ router runs them inside the staged navigation (ADR-0002).
   Nothing is published until all of them settle.
 - A rejection aborts the sibling resolvers and fails the navigation before the
   first DOM change. The URL and route signals roll back, and `navigationError`
-  reports the cause (ADR-0003).
+  reports the cause (ADR-0003). An error that says the record doesn't exist shows the
+  not-found page instead ([ADR-0163](0163-a-navigation-says-how-it-ended.md)).
 - A superseded navigation ends quietly, even when its resolvers reject with the
   abort its successor caused. A superseded entry navigation therefore leaves
   `attachRouter` to resolve.

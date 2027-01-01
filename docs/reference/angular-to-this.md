@@ -25,7 +25,9 @@
 | Route `title` / `TitleStrategy` / `Meta` | `head` on the route, an object or a function of its resolved data. A deeper level wins, a tag no level names shows the fallback's, and a prerendered document carries it |
 | `RenderMode.Client` / `RenderMode.Prerender` / `RenderMode.Server` | The default / `srl build --prerender <route>` / `createRenderer()` from `@srljs/cli/server/renderer.mjs`, which is experimental. All three use one artifact ([Rendering](../guide/rendering.md)) |
 | `getPrerenderParams` | One `--prerender` flag for each page of the route |
-| `status` on a server route | `status` on the route |
+| `status` on a server route / `RESPONSE_INIT` | `status` on the route, a number or a function of its resolved data |
+| `RedirectCommand` from a resolver whose record is missing | An error whose `status` is 404 or 410, which `ApiError` carries. The `*` route shows at the same URL, and a server answers 404 |
+| `withNavigationErrorHandler` | `navigationError`, a signal |
 | `withEventReplay()` | Built in. A click on a prerendered control is held and repeated once per control, after the page is live and only if it still shows the same record. ADR-0161 |
 | Hydration mismatch errors (`NG0500`) | `runtime/takeover` warnings from a build, and `srl:takeover` marks in the page |
 | `FormControl` / `FormGroup` / `Validators` | `field()` / `group()` / `@core/forms/validators.js`, returning codes |

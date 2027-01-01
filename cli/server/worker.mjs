@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 
-import { admitCapture, documentLanguage, watchClock, withNotes } from '../delivery/prerender.mjs';
+import { admitCapture, documentLanguage, unsettled, watchClock, withNotes } from '../delivery/prerender.mjs';
 import { asker } from '../delivery/render-record.mjs';
 import { within } from '../delivery/output-tree.mjs';
 import { LIB } from '../package/interface.mjs';
@@ -32,6 +32,7 @@ import { MODULE_ORIGIN, Page, currentPage, installGlobals, languagesOf, outsideP
 
 /** @import { ArtifactChunk } from '../delivery/artifact-report.mjs' */
 /** @import { HeadTag, RouteRead } from '../delivery/document-head.mjs' */
+/** @import { Ended } from '../delivery/prerender.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 /** @import { ServerElement } from './dom.mjs' */
 /** @import { PageRequest, Site } from './page.mjs' */
@@ -56,12 +57,14 @@ import { MODULE_ORIGIN, Page, currentPage, installGlobals, languagesOf, outsideP
  * A render the router finished, with what the page asked for.
  *
  * `url` is where the navigation ended, which is another path when a guard or a redirect
- * sent the visitor on. `attributes` are what startup wrote on `<html>`, such as the
- * language and the theme.
+ * sent the visitor on. `status` and `reason` are the router's own `NavigationOutcome`, and
+ * the reason is for the log alone. `attributes` are what startup wrote on `<html>`, such
+ * as the language and the theme.
  *
  * @typedef {{
  *   url: string,
  *   status: number,
+ *   reason: string | null,
  *   root: string,
  *   head: HeadTag[],
  *   attributes: Array<{ name: string, value: string }>,
@@ -75,6 +78,7 @@ import { MODULE_ORIGIN, Page, currentPage, installGlobals, languagesOf, outsideP
 
 /** The router's measure and the library's marks. Repeated as `prerender.mjs` does. */
 const NAVIGATION_MEASURE = 'srl:navigation';
+const ROUTER_MARK = 'srl:router';
 const HEAD_MARK = 'data-srl-head';
 const CLOCK_READ = 'srl.prerender.clock';
 const SERVER = Symbol.for('srl.server');
@@ -191,7 +195,7 @@ async function render(request) {
   if (job.isolated) registry.reset();
   const page = new Page(request, site);
   const late = setTimeout(() => {
-    page.fail(new Error(`no navigation settled within ${String(job.timeout)} ms`));
+    page.fail(unsettled(job.timeout, page.entries(ROUTER_MARK).length > 0));
   }, job.timeout);
   /** @type {(() => Promise<void>) | undefined} */
   let unload;
@@ -245,13 +249,16 @@ async function start(page, application) {
   page.started = true;
   registry.upgrade(page.root);
 
-  const { failed, status } = /** @type {{ failed: boolean, status: number }} */ (await page.entry(NAVIGATION_MEASURE));
+  const { failed, status, reason } = /** @type {Ended} */ (await page.entry(NAVIGATION_MEASURE));
   const root = page.root.querySelector('app-root');
-  if (root !== null) await settled(root);
+  // A navigation that failed has no render to wait for, and its own error comes next.
+  if (root !== null && !failed) await settled(root);
 
   const path = page.url.pathname;
   const admitted = admitCapture(path, {
     failed,
+    status,
+    reason,
     path,
     root: root === null ? null : root.outerHTML,
     head: page.root.querySelectorAll(`head [${HEAD_MARK}]`).map(headTag),
@@ -262,6 +269,7 @@ async function start(page, application) {
   return {
     url: page.url.href,
     status,
+    reason,
     ...admitted,
     attributes: html.attributes
       .filter(({ name, value }) => written.get(name) !== value)

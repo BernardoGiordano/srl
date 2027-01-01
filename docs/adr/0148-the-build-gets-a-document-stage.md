@@ -53,7 +53,9 @@ The shell build seals the fallback, then runs one document stage, then checks.
   host, with nothing left from another route
   ([ADR-0160](0160-routes-render-at-once-in-tabs-they-reuse.md)).
 - The router records a `srl:navigation` User Timing measure when the newest navigation
-  settles. Its detail is `{ url, failed }`, and a superseded navigation records none.
+  settles. Its detail says how the navigation ended
+  ([ADR-0163](0163-a-navigation-says-how-it-ended.md)), and a superseded navigation records
+  none.
 - The prerender loads each page to `DOMContentLoaded`, waits for that measure, then
   runs `settled()` on `<app-root>`. The origin serves the library's own `settled.js`, so
   the build and the tests share one definition of a finished render (ADR-0079).
@@ -62,8 +64,8 @@ The shell build seals the fallback, then runs one document stage, then checks.
   navigation. A route's document is the fallback with the live `<app-root>` in place of
   the empty one and a head of its own (ADR-0153).
 - A route fails the build when it isn't a plain path or starts with a name the build
-  emits. It also fails when it redirects, fails its navigation, throws, renders a
-  `<script>`, or doesn't settle within 30 seconds. The other routes still render, and
+  emits. It also fails when it redirects, fails its navigation, answers 400 or above,
+  throws, renders a `<script>`, or doesn't settle within 30 seconds. The other routes still render, and
   the build names every route that failed (ADR-0151).
 - `options.upstreams` forwards a page's reads, and `srl build --proxy` sets it
   (ADR-0149). `options.route` is an origin `route` hook for any other request beyond
@@ -85,7 +87,7 @@ The shell build seals the fallback, then runs one document stage, then checks.
   because each page prefers light (ADR-0162).
 - A build that prerenders needs Chrome where it runs.
 - An application without a router never records the measure, so a prerender of it
-  times out.
+  times out and says that no router was attached.
 - `/` is a route like any other, because the fallback has its own file
   ([ADR-0158](0158-the-fallback-has-its-own-file.md)).
 - `--prerender` can't be combined with `--compose-from` or `--remote`. A composition

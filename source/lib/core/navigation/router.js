@@ -13,7 +13,7 @@ import { assignProperty } from '@core/template/security.js';
 /** @import { MountAttempt } from '@core/elements/mount.js' */
 /** @import { MountRequest } from '@core/elements/types.js' */
 /** @import { Destination } from '@core/foundation/paths.js' */
-/** @import { CompiledRoute, RouteDef, RouteMatch } from '@core/navigation/types.js' */
+/** @import { CompiledRoute, HeadContext, NavigationOutcome, RouteDef, RouteMatch } from '@core/navigation/types.js' */
 
 /**
  * Client-side router with path parameters, wildcards, guards, redirects, lazy
@@ -35,6 +35,9 @@ import { assignProperty } from '@core/template/security.js';
  * renders. ADR-0150.
  *
  * Each navigation writes the chain's head when it commits. ADR-0157.
+ *
+ * A navigation says how it ended, with a status and a reason. A URL that names nothing
+ * ends on the application's not-found page. ADR-0163.
  */
 
 /* ── Navigation state, as signals ──────────────────────────────────────── */
@@ -79,13 +82,17 @@ export const navigationError = scopedSignal(() => signal(/** @type {Error | null
  * Name of the User Timing measure a navigation leaves when it settles.
  *
  * Only the newest navigation leaves one, so the measure also says the router has
- * nothing in flight. It runs from the navigation's start to its outcome. Its
- * `detail` is `{ url, failed, status }`. `url` is the URL on screen, so a failed
- * navigation names the screen that stayed, and `status` is what a server answers that
- * screen with. A prerenderer or a field beacon reads it without holding a promise from
- * the page. ADR-0148, ADR-0162.
+ * nothing in flight. It runs from the navigation's start to its outcome. Its `detail` is
+ * a `NavigationOutcome`. A prerenderer, a server or a field beacon reads it without
+ * holding a promise from the page. ADR-0148, ADR-0163.
  */
 export const NAVIGATION_MEASURE = 'srl:navigation';
+
+/**
+ * Name of the User Timing mark `attachRouter` leaves. A page without one has no
+ * navigation to wait for, which a prerenderer says when its wait runs out.
+ */
+export const ROUTER_MARK = 'srl:router';
 
 /* ── The child outlet──────────────────────────────────────────────────── */
 
@@ -230,7 +237,7 @@ function flattenRoutes(routes, prefix = '', ancestors = []) {
     }
 
     if (children.length === 0) {
-      flattened.push({ chain, ...compilePath(pattern) });
+      flattened.push({ chain, catchAll: /^\/?\*\/?$/u.test(route.path), ...compilePath(pattern) });
       continue;
     }
 
@@ -256,6 +263,9 @@ function flattenRoutes(routes, prefix = '', ancestors = []) {
 /* ── Router ────────────────────────────────────────────────────────────── */
 
 const MAX_REDIRECTS = 10;
+
+/** The answer while no screen stands, before the first commit or after a broken one. */
+const NO_SCREEN = { status: 500, reason: null };
 
 /**
  * What a level's resolvers returned, keyed by element property.
@@ -332,6 +342,23 @@ const MAX_REDIRECTS = 10;
  */
 
 /**
+ * What a level says when the URL names nothing it can show. `status` is 404 or 410, and
+ * the message says why, for a developer. ADR-0163.
+ */
+class NothingThere extends Error {
+  /**
+   * @param {RouteDef} route
+   * @param {number} status
+   * @param {string} reason
+   */
+  constructor(route, status, reason) {
+    super(reason);
+    this.route = route;
+    this.status = status;
+  }
+}
+
+/**
  * The router. Applications and tests reach it through `RouterAttachment`, which also
  * owns outlet readiness and navigation completion.
  */
@@ -373,12 +400,16 @@ class AppRouter {
 
   #head = new PageHead();
 
-  /** The HTTP status of the mounted chain. A URL no route matches is a 404. */
-  #status = 200;
+  /**
+   * What a server answers the screen with, and why when the URL names nothing.
+   *
+   * @type {{ status: number, reason: string | null }}
+   */
+  #answer = NO_SCREEN;
 
   /**
    * Aborts the resolvers of the navigation in flight. A newer navigation, a failed
-   * sibling resolver and `stop` all abort it.
+   * sibling resolver and `stop` all abort it. `#fetch` puts a new one in its place.
    */
   #fetchController = new AbortController();
 
@@ -521,10 +552,15 @@ class AppRouter {
       if (this.#pending !== outcome) return;
       navigationError.value = error;
       if (started === undefined) return;
-      performance.measure(NAVIGATION_MEASURE, {
-        start: started,
-        detail: { url: pageEnvironment().url.href, failed: error !== null, status: this.#status },
-      });
+      const { status, reason } = this.#answer;
+      /** @type {NavigationOutcome} */
+      const detail = {
+        url: pageEnvironment().url.href,
+        failed: error !== null,
+        status,
+        reason: error === null ? reason : error.message,
+      };
+      performance.measure(NAVIGATION_MEASURE, { start: started, detail });
     };
     const outcome = work.then(
       () => settle(null),
@@ -574,10 +610,7 @@ class AppRouter {
    */
   async #resolve(href, isPush) {
     const attempt = this.#sequence.begin();
-
     this.#fetchController.abort();
-    const controller = new AbortController();
-    this.#fetchController = controller;
 
     // Stage before asking or publishing anything, so every early exit rolls back to
     // one prior state.
@@ -592,8 +625,24 @@ class AppRouter {
       /** @type {Set<ActiveFrame>} */
       const cleared = new Set();
 
-      for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-        const match = this.#match(url);
+      /**
+       * What said that `url` names nothing, the first one first.
+       *
+       * @type {NothingThere[]}
+       */
+      let missing = [];
+
+      let hops = 0;
+      /** @param {string} href */
+      const redirect = (href) => {
+        hops += 1;
+        url = redirectUrl(href);
+        missing = [];
+        history.replaceState(null, '', url.href);
+      };
+
+      while (hops <= MAX_REDIRECTS) {
+        const match = this.#match(url, missing);
 
         // Ask about leaving before entering, fetching or tearing down, because a
         // screen that refuses to be left must see nothing happen. A URL that matches
@@ -622,16 +671,13 @@ class AppRouter {
           if (!attempt.live) return;
           publish(url, {});
           this.#committed = url.href;
-          this.#status = 404;
-          this.#head.commit(routeHead([], { pathname: url.pathname, query: url.searchParams }), {
-            announce: staged.committed !== '',
-          });
+          this.#answer = answerOf(missing) ?? { status: 404, reason: `no route matches ${url.pathname}` };
+          this.#head.commit(routeHead([]), { announce: staged.committed !== '' });
           return;
         }
 
         if (match.route.redirect !== undefined) {
-          url = redirectUrl(match.route.redirect);
-          history.replaceState(null, '', url.href);
+          redirect(match.route.redirect);
           continue;
         }
 
@@ -641,20 +687,27 @@ class AppRouter {
         const verdict = await this.#authorize(match, attempt);
         if (!attempt.live) return;
         if (verdict !== true) {
-          url = redirectUrl(verdict);
-          history.replaceState(null, '', url.href);
+          redirect(verdict);
           continue;
         }
 
         // Modules and data arrive before anything is published, so a failed fetch
         // leaves the old screen and its state untouched.
         const retained = this.#retainedDepth(match.chain);
-        const fetched = await this.#fetch(match, retained, attempt, controller);
+        const fetched = await this.#fetch(match, retained, attempt);
         if (fetched === null) return;
 
-        // Before anything is published, so a head that throws fails a navigation
-        // that can still roll back.
-        const head = this.#headOf(match, fetched, retained);
+        // The level's record doesn't exist, so ask again for the not-found page.
+        if (fetched instanceof NothingThere) {
+          missing.push(fetched);
+          continue;
+        }
+
+        // Before anything is published, so a head or a status that throws fails a
+        // navigation that can still roll back.
+        const levels = this.#levelsOf(match, fetched, retained);
+        const head = routeHead(levels);
+        const answer = answerOf(missing) ?? { status: routeStatus(levels), reason: null };
 
         // Publish before creating the component, so its first render sees the right
         // params. `staged` lets a render that never reaches the screen roll this back.
@@ -668,7 +721,7 @@ class AppRouter {
         await this.#render(fetched.slice(retained), retained, attempt, staged);
         if (!attempt.live) return;
 
-        this.#status = match.chain.findLast((route) => route.status !== undefined)?.status ?? 200;
+        this.#answer = answer;
         this.#head.commit(head, { announce: staged.committed !== '' });
         if (isPush && url.hash === '') window.scrollTo({ top: 0 });
         return;
@@ -679,7 +732,10 @@ class AppRouter {
       // Roll back only while the staged state still matches the screen. Once the old
       // chain is released there's nothing to return to, and a superseded attempt must
       // not touch its successor's state.
-      if (attempt.live && !staged.mutated) this.#rollback(staged);
+      if (attempt.live) {
+        if (staged.mutated) this.#answer = NO_SCREEN;
+        else this.#rollback(staged);
+      }
       throw cause;
     } finally {
       if (attempt.live) isNavigating.value = false;
@@ -731,24 +787,32 @@ class AppRouter {
   }
 
   /**
+   * The first route that answers `url`.
+   *
+   * Once something said that the URL names nothing, only a catch-all answers it, and none
+   * that sits below the level that said so. A param that can't be decoded says it too, and
+   * joins `missing`. ADR-0163.
+   *
    * @param {URL} url
+   * @param {NothingThere[]} missing
    * @returns {RouteMatch | null}
    */
-  #match(url) {
-    for (const { chain, regex, names } of this.#compiled) {
-      const result = regex.exec(url.pathname);
-      if (result === null) continue;
-
-      /** @type {Record<string, string>} */
-      const params = {};
-      names.forEach((name, index) => {
-        const value = result[index + 1];
-        if (value !== undefined) params[name] = decodeURIComponent(value);
-      });
-
+  #match(url, missing) {
+    for (const { chain, regex, names, catchAll } of this.#compiled) {
       // `route` is the leaf, the route that renders the page.
       const route = chain[chain.length - 1];
       if (route === undefined) continue;
+      if (missing.length > 0 && !catchAll) continue;
+      if (missing.some((level) => chain.includes(level.route))) continue;
+
+      const result = regex.exec(url.pathname);
+      if (result === null) continue;
+
+      const params = decodeParams(names, result);
+      if (params === null) {
+        missing.push(new NothingThere(route, 404, `${url.pathname} holds an escape that is not UTF-8`));
+        continue;
+      }
 
       return { route, chain, params, pathname: url.pathname, query: url.searchParams };
     }
@@ -835,18 +899,23 @@ class AppRouter {
    * child is fetched.
    *
    * The first failure aborts the sibling resolvers and is the one thrown, because the
-   * siblings then fail only with the abort. Returns null when the navigation was
-   * superseded, even when its resolvers then failed, because the newer navigation
-   * aborted them.
+   * siblings then fail only with the abort. A resolver that says its record doesn't
+   * exist fails nothing, and its `NothingThere` is the answer. Returns null when the
+   * navigation was superseded, even when its resolvers then failed, because the newer
+   * navigation aborted them.
    *
    * @param {RouteMatch} match
    * @param {number} retained
    * @param {MountAttempt} attempt
-   * @param {AbortController} controller
-   * @returns {Promise<FetchedLevel[] | null>}
+   * @returns {Promise<FetchedLevel[] | NothingThere | null>}
    */
-  async #fetch(match, retained, attempt, controller) {
+  async #fetch(match, retained, attempt) {
     const { chain } = match;
+
+    // One per call, because a missing record aborts its siblings and the navigation
+    // then fetches again.
+    const controller = new AbortController();
+    this.#fetchController = controller;
 
     /**
      * Holds the first failure. Its abort makes every other level fail too.
@@ -878,26 +947,29 @@ class AppRouter {
     // `allSettled`, so no level leaves a rejection unhandled.
     const settled = await Promise.allSettled(work);
     if (!attempt.live) return null;
+    if (failures[0] instanceof NothingThere) return failures[0];
     if (failures.length > 0) throw failures[0];
 
     return settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
   }
 
   /**
-   * The chain's head, from each level's data. A retained level that resolved nothing
-   * this time gives its head the data it holds.
+   * What each level's `head` and `status` read, root first. A retained level that
+   * resolved nothing this time gives them the data it holds.
    *
    * @param {RouteMatch} match
    * @param {readonly FetchedLevel[]} fetched
    * @param {number} retained
+   * @returns {HeadContext[]}
    */
-  #headOf(match, fetched, retained) {
-    const levels = fetched.map(({ route, data }, depth) => ({
+  #levelsOf(match, fetched, retained) {
+    return fetched.map(({ route, data }, depth) => ({
       route,
       params: levelParams(match.chain, depth, match.params),
-      data: data ?? (depth < retained ? this.#frames[depth]?.data : undefined),
+      data: data ?? (depth < retained ? this.#frames[depth]?.data : undefined) ?? {},
+      pathname: match.pathname,
+      query: match.query,
     }));
-    return routeHead(levels, { pathname: match.pathname, query: match.query });
   }
 
   /**
@@ -1264,7 +1336,62 @@ function levelParams(chain, depth, params) {
 }
 
 /**
+ * The answer for a URL that names nothing, from what said so first, or null.
+ *
+ * @param {readonly NothingThere[]} missing
+ * @returns {{ status: number, reason: string } | null}
+ */
+function answerOf([first]) {
+  return first === undefined ? null : { status: first.status, reason: first.message };
+}
+
+/**
+ * A route's params, decoded, or null when one of them can't be. What a wildcard captures
+ * stays as the URL has it then, because the route owns every URL below it.
+ *
+ * @param {readonly string[]} names
+ * @param {RegExpExecArray} captured
+ * @returns {Record<string, string> | null}
+ */
+function decodeParams(names, captured) {
+  /** @type {Record<string, string>} */
+  const params = {};
+  for (const [index, name] of names.entries()) {
+    const value = captured[index + 1];
+    if (value === undefined) continue;
+    try {
+      params[name] = decodeURIComponent(value);
+    } catch {
+      if (name !== 'rest') return null;
+      params[name] = value;
+    }
+  }
+  return params;
+}
+
+/**
+ * What a server answers the chain with. The deepest level that names a status wins.
+ *
+ * @param {readonly HeadContext[]} levels
+ * @returns {number}
+ */
+function routeStatus(levels) {
+  let status = 200;
+  for (const level of levels) {
+    const { path, status: declared } = level.route;
+    const named = typeof declared === 'function' ? declared(level) : declared;
+    if (named === undefined) continue;
+    if (!Number.isInteger(named)) throw new Error(`Route "${path}" has a status that is not a whole number.`);
+    status = named;
+  }
+  return status;
+}
+
+/**
  * Run one level's resolvers in parallel, or none when the route declares none.
+ *
+ * A resolver that rejects with a status of 404 or 410 says the level's record doesn't
+ * exist, so this rejects with `NothingThere`. `ApiError` carries the status.
  *
  * @param {RouteDef} route
  * @param {Readonly<Record<string, string>>} params
@@ -1279,7 +1406,11 @@ async function resolveLevel(route, params, signal) {
       const value = await resolver({ route, params, signal });
       return /** @type {const} */ ([name, value]);
     }),
-  );
+  ).catch((/** @type {unknown} */ cause) => {
+    const status = /** @type {{ status?: unknown } | null | undefined} */ (cause)?.status;
+    if (status === 404 || status === 410) throw new NothingThere(route, status, asError(cause).message);
+    throw cause;
+  });
   return Object.fromEntries(entries);
 }
 
@@ -1476,6 +1607,7 @@ export async function attachRouter(host, routes, options) {
 
   const attachment = new RouterAttachment(host, routes, options?.outlet ?? DEFAULT_OUTLET);
   current.router = attachment;
+  performance.mark(ROUTER_MARK);
 
   try {
     await attachment.started;

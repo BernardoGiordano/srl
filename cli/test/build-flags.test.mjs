@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before, beforeEach } from 'node:test';
@@ -46,6 +46,13 @@ before(async () => {
   temporary = await realpath(await mkdtemp(join(tmpdir(), 'srl-build-flags-')));
   assert.equal(hasErrors(await emitProject(temporary, { name: 'my-app' })), false);
   project = join(temporary, 'my-app');
+
+  // A second page, for the cases that prerender more than one.
+  const routes = join(project, 'web', 'src', 'routes.js');
+  const table = await readFile(routes, 'utf8');
+  const [home] = /^ {2}\{ path: '',.*$/mu.exec(table) ?? [];
+  assert.ok(home !== undefined, 'the new project has a home page');
+  await writeFile(routes, table.replace(home, `${home}\n${home.replace("path: ''", "path: 'about'")}`));
 
   const modules = join(project, 'node_modules');
   await mkdir(modules);
@@ -193,4 +200,15 @@ void test('srl build ships a rendered page for --prerender=/ and for each route 
   assert.doesNotMatch(await read('index.html'), empty);
   assert.doesNotMatch(await read('about/index.html'), empty);
   await assertNothingWritten();
+});
+
+void test('srl build writes nothing when a route it is given matches no page', async () => {
+  const out = join(temporary, 'unmatched');
+  const answer = await build(...['--app=web', `--out=${out}`, '--renderer=node', '--prerender=/', '--prerender=/abuot']);
+  assert.match(
+    answer.stderr,
+    /prerender: \/abuot: it answered 404 \(no route matches \/abuot\), so it has no document of its own\./u,
+  );
+  assert.equal(answer.code, 1);
+  await assert.rejects(readdir(out), { code: 'ENOENT' });
 });

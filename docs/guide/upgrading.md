@@ -143,6 +143,7 @@ both rules.
 | The router adds a hidden `<x-route-announcer>` to `<body>`. An element that a route or an outlet fills carries `data-mounts-view`. | A test that compares markup or counts the children of `<body>`. | Update what the test expects. | Run the tests. |
 | `resetInjector()` is gone from `@core/foundation/inject.js`. | A test that imports it. | Call `freshScope()` from `@srljs/core/testing/harness.js`. It also clears the manifest, the locale and the theme. | Run the tests. |
 | A saved preference holds no `savedAt`. | A storage adapter that parses the values it stores. | Stop reading it. | Save a preference and read the stored value. |
+| A URL whose parameter can't be decoded, such as `/users/%E0%A4%A`, shows the `*` route. 1.2 failed the navigation, and on a first visit the router didn't start. | An application whose `*` route reads `routeParams.value.rest`, which stays undecoded then. | Show it as text, and don't decode it again without a `try`. | Open such a URL. |
 | The library is larger, and the small modules an application starts with share one chunk named `startup`. | A size budget, or a rule that matches chunk names. | Raise the budget. In a project `srl new` wrote, the library's chunk grew from 36 to 42 KB with gzip. | Compare `totals` in the two `artifact.json` files. |
 
 ### Going back to 1.2
@@ -170,6 +171,15 @@ both rules.
   fallback was `index.html`, so change [the rewrite](#the-hosts-rewrite).
 - Run your build command once. [The build command](#the-build-command) became
   strict after `1.3.0-ssr.6`.
+- Give the application a `*` route if it has none. A resolver that rejects with an error
+  whose `status` is 404 or 410, such as an `ApiError`, now shows that route at the same URL.
+  Through `1.3.0-ssr.6` it failed the navigation and set `navigationError`
+  ([A URL that names nothing](routing.md#a-url-that-names-nothing)).
+- Check the routes you prerender. The build and `srl prerender` now refuse a page that
+  answers 400 or above. That includes a URL no route matches, which used to get a document
+  with an empty outlet. Take `status` off an error page you prerender for your host.
+- Update a script that matches `its navigation failed.` in the build's output. The line now
+  goes on with the cause.
 - Look for new `srl:takeover` marks if a beacon reads them. What a visitor does on a
   prerendered page before it is live now stays with its record, and each click or typed
   value that is dropped leaves a mark
