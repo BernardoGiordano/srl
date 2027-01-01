@@ -149,11 +149,13 @@ export async function apps() {
  * repository with one application still needs no flag, since with one candidate
  * there is nothing to choose.
  *
+ * @param {string} [named] the `--app` value, from a command that parses its own flags.
+ *   Without it, the command line is searched for one.
  * @returns {Promise<{ name: string, dir: string }>}
  */
-export async function selectedApp() {
+export async function selectedApp(named) {
   const index = process.argv.indexOf('--app');
-  const wanted = index === -1 ? process.env.APP : process.argv[index + 1];
+  const wanted = named ?? (index === -1 ? process.env.APP : process.argv[index + 1]);
   const all = await apps();
   const names = all.map((app) => app.name).join(', ');
 

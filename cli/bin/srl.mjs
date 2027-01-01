@@ -21,6 +21,8 @@
 
 import { fileURLToPath } from 'node:url';
 
+import { BUILD_HELP } from '../delivery/build-help.mjs';
+
 /**
  * Subcommand -> the module that is the program, relative to `cli/`.
  *
@@ -133,33 +135,7 @@ Checks
   exit code are the same either way
 
 Delivery
-  build [--app <name>] [--out <dir>] [--force] [--remote <name>]
-        [--templates split|split-lazy|bundle] [--worker cache|retire]
-        [--prerender <route> ...] [--proxy <prefix>=<origin> ...]
-        [--renderer chrome|node] [--concurrency <n>]
-                            the production artifact: minified, hash-named
-                            chunks, a production document pinning a sha384
-                            for each, and artifact.json describing all of it.
-                            index.csr.html answers every URL that has no
-                            document of its own.
-                            Templates are minified and emitted one immutable
-                            file each. split (the default) starts each chunk's
-                            templates beside its code; split-lazy announces
-                            none and each component fetches its own; bundle
-                            adds the single JSON the manifest seeds from at
-                            startup. --worker retire emits a sw.js that
-                            retires every installed worker. --prerender,
-                            once per route, renders that route in headless
-                            Chrome and ships its document beside the
-                            fallback. --proxy forwards the page's GET and
-                            HEAD requests under a prefix, as serve does.
-                            --renderer node renders without a browser.
-                            --concurrency is how many routes Chrome renders
-                            at once, four unless given.
-                            --out replaces only a directory a
-                            build wrote, and --force replaces any other
-                            except one that holds the project or the home
-                            directory
+  ${BUILD_HELP}
   prerender --artifact <dir> --out <dir> --route <route>...
         [--proxy <prefix>=<origin>]... [--record <file>]
         [--renderer chrome|node] [--concurrency <n>] [--json]

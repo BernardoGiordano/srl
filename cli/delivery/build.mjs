@@ -14,7 +14,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { access, readFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { promisify } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 
 import { parse, parseFragment, serialize } from 'parse5';
@@ -44,6 +44,7 @@ import {
   readReport,
   writeReport,
 } from './artifact-report.mjs';
+import { BUILD_HELP } from './build-help.mjs';
 import { styleText, withEntryHints } from './document-head.mjs';
 import { developmentMarkers, elementsOf } from './document-reader.mjs';
 import { parseConcurrency, parseRenderer, prerenderStage } from './prerender.mjs';
@@ -3161,63 +3162,78 @@ async function releaseFromEnvironment(app) {
   };
 }
 
+/** What the command says when a flag that takes a value has none. */
+const VALUE_USAGE = {
+  app: 'usage: --app <name>',
+  out: 'usage: npm run build -- --app <app> [--remote <name>] [--out <directory>]',
+  remote: 'usage: npm run build -- --app <app> --remote <name> [--out <directory>]',
+  templates: 'usage: --templates split|split-lazy|bundle',
+  worker: 'usage: --worker cache|retire',
+  base: 'usage: --base /remotes/<name>/<version>/',
+  prerender: 'usage: --prerender <route>, once per route',
+  proxy: 'usage: --proxy <prefix>=<origin>, once per prefix',
+  concurrency: 'usage: --concurrency <n>, from 1 to 99',
+  renderer: 'usage: --renderer chrome|node',
+  'remote-report': `usage: --remote-report <${REPORT}>`,
+  'compose-from':
+    'usage: npm run build -- --app <app> --compose-from <shell-artifact> --out <directory> --remote-report <release.json> ...',
+};
+
+/**
+ * The command line's flags. An unknown flag, a stray argument or a missing value throws.
+ *
+ * `parseArgs` has its own words for a missing value, so the tokens are read first and
+ * each flag answers with its usage. A next argument that starts with `-` is a flag.
+ *
+ * @param {string[]} args
+ */
+function readFlags(args) {
+  const options = /** @satisfies {import('node:util').ParseArgsOptionsConfig} */ ({
+    app: { type: 'string' },
+    out: { type: 'string' },
+    force: { type: 'boolean', default: false },
+    remote: { type: 'string' },
+    templates: { type: 'string' },
+    worker: { type: 'string' },
+    base: { type: 'string' },
+    prerender: { type: 'string', multiple: true, default: [] },
+    proxy: { type: 'string', multiple: true, default: [] },
+    concurrency: { type: 'string' },
+    renderer: { type: 'string' },
+    'remote-report': { type: 'string', multiple: true, default: [] },
+    'compose-from': { type: 'string' },
+    help: { type: 'boolean', short: 'h', default: false },
+  });
+  for (const token of parseArgs({ args, options, strict: false, tokens: true }).tokens) {
+    if (token.kind !== 'option' || !Object.hasOwn(VALUE_USAGE, token.name)) continue;
+    const { value = '', inlineValue } = token;
+    if (value === '' || (inlineValue !== true && value.startsWith('-'))) {
+      throw new Error(VALUE_USAGE[/** @type {keyof typeof VALUE_USAGE} */ (token.name)]);
+    }
+  }
+  return parseArgs({ args, options }).values;
+}
+
 /* Guarded CLI adapter. Shell and Remote builds cross separate interfaces. */
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
   try {
-    const app = await selectedApp();
+    const flags = readFlags(process.argv.slice(2));
+    if (flags.help) {
+      process.stdout.write(`usage: srl ${BUILD_HELP}\n`);
+      process.exit(0);
+    }
+    const { out: output, remote: remoteName, base, force, prerender, proxy: proxies } = flags;
+    const { templates: delivery, worker, 'compose-from': composeFrom } = flags;
+    const app = await selectedApp(flags.app);
     const release = await releaseFromEnvironment(app);
-    const outputIndex = process.argv.indexOf('--out');
-    const output = outputIndex === -1 ? undefined : process.argv[outputIndex + 1];
-    if (outputIndex !== -1 && output === undefined) {
-      throw new Error('usage: npm run build -- --app <app> [--remote <name>] [--out <directory>]');
-    }
-    const remoteIndex = process.argv.indexOf('--remote');
-    const remoteName = remoteIndex === -1 ? undefined : process.argv[remoteIndex + 1];
-    if (remoteIndex !== -1 && remoteName === undefined) {
-      throw new Error('usage: npm run build -- --app <app> --remote <name> [--out <directory>]');
-    }
-    const deliveryIndex = process.argv.indexOf('--templates');
-    const delivery = deliveryIndex === -1 ? undefined : process.argv[deliveryIndex + 1];
-    if (deliveryIndex !== -1 && delivery === undefined) {
-      throw new Error('usage: --templates split|split-lazy|bundle');
-    }
-    const workerIndex = process.argv.indexOf('--worker');
-    const worker = workerIndex === -1 ? undefined : process.argv[workerIndex + 1];
-    if (workerIndex !== -1 && worker === undefined) {
-      throw new Error('usage: --worker cache|retire');
-    }
-    const baseIndex = process.argv.indexOf('--base');
-    const base = baseIndex === -1 ? undefined : process.argv[baseIndex + 1];
-    if (baseIndex !== -1 && base === undefined) {
-      throw new Error('usage: --base /remotes/<name>/<version>/');
-    }
-    const force = process.argv.includes('--force');
-    const prerender = process.argv.flatMap((argument, index) =>
-      argument === '--prerender' ? [process.argv[index + 1]] : [],
-    );
-    if (prerender.some((route) => route === undefined || route.startsWith('--'))) {
-      throw new Error('usage: --prerender <route>, once per route');
-    }
-    const proxies = process.argv.flatMap((argument, index) =>
-      argument === '--proxy' ? [process.argv[index + 1]] : [],
-    );
-    if (proxies.some((value) => value === undefined || value.startsWith('--'))) {
-      throw new Error('usage: --proxy <prefix>=<origin>, once per prefix');
-    }
     if (proxies.length > 0 && prerender.length === 0) {
       throw new Error("--proxy forwards a prerender's reads, so it needs --prerender.");
     }
-    const upstreams = /** @type {string[]} */ (proxies).map(parseUpstream);
-    const concurrencyIndex = process.argv.indexOf('--concurrency');
-    const concurrency =
-      concurrencyIndex === -1 ? undefined : parseConcurrency(process.argv[concurrencyIndex + 1] ?? '');
-    const rendererIndex = process.argv.indexOf('--renderer');
-    const renderer = rendererIndex === -1 ? undefined : parseRenderer(process.argv[rendererIndex + 1] ?? '');
+    const upstreams = proxies.map(parseUpstream);
+    const concurrency = parseConcurrency(flags.concurrency);
+    const renderer = parseRenderer(flags.renderer);
     const remoteReports = [];
-    for (const [index, argument] of process.argv.entries()) {
-      if (argument !== '--remote-report') continue;
-      const path = process.argv[index + 1];
-      if (path === undefined) throw new Error(`usage: --remote-report <${REPORT}>`);
+    for (const path of flags['remote-report']) {
       const source = resolve(path);
       const report = parseReport(await readFile(source), source);
       if (!isRemoteReport(report)) {
@@ -3225,12 +3241,8 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
       }
       remoteReports.push({ ...report, root: dirname(source) });
     }
-    const composeIndex = process.argv.indexOf('--compose-from');
-    const composeFrom = composeIndex === -1 ? undefined : process.argv[composeIndex + 1];
-    if (composeIndex !== -1 && (composeFrom === undefined || output === undefined)) {
-      throw new Error(
-        'usage: npm run build -- --app <app> --compose-from <shell-artifact> --out <directory> --remote-report <release.json> ...',
-      );
+    if (composeFrom !== undefined && output === undefined) {
+      throw new Error(VALUE_USAGE['compose-from']);
     }
     if (composeFrom !== undefined && remoteName !== undefined) {
       throw new Error('--compose-from cannot be combined with --remote.');
@@ -3259,7 +3271,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
             documents:
               prerender.length === 0
                 ? fallbackStage
-                : prerenderStage(/** @type {string[]} */ (prerender), {
+                : prerenderStage(prerender, {
                     upstreams,
                     ...(concurrency === undefined ? {} : { concurrency }),
                     ...(renderer === undefined ? {} : { renderer }),

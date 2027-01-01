@@ -73,7 +73,8 @@ can discover it.
 `srl check --json` prints every finding with a stable code and a file
 position, and exits non-zero when any finding is an error.
 `srl check --codes` explains each code. `srl --help` lists the remaining
-commands and options. The
+commands and options, and `srl build --help` lists the build's. The build
+refuses a flag it doesn't know. The
 [editor guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/editor-support.md)
 covers VS Code, WebStorm, and generic LSP clients.
 

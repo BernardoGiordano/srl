@@ -18,6 +18,17 @@ The dev server binds 127.0.0.1 and answers only requests addressed to
 network, and `--allowed-host <hostname>` adds a name such as one from
 `/etc/hosts`. Both are for a network you trust.
 
+## The build's flags
+
+`srl build --help` lists every flag and builds nothing. A value follows its flag after
+a space or an equals sign, so `--prerender /` and `--prerender=/` mean the same.
+`--prerender`, `--proxy` and `--remote-report` repeat. When another flag repeats, the
+last value counts.
+
+The build reads its flags before it does anything else. It exits 1 and writes nothing
+when it meets a flag it doesn't know, a flag with no value, or an argument that belongs
+to no flag.
+
 ## Where a build writes
 
 `srl build` writes `dist/<app>` by default, and `--out <dir>` names another
