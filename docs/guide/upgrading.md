@@ -175,9 +175,15 @@ both rules.
 
 None of this is needed to upgrade.
 
-[Prerendered documents](delivery.md#prerendered-documents) and
-[rendering on a server](delivery.md#rendering-on-a-server) are in the delivery
-guide.
+A route can have its page ready before the application starts.
+[Rendering](rendering.md) says when to choose each way, and when to choose none.
+
+- [Prerendering](rendering.md#prerendered-documents) is stable. `srl build --prerender`
+  writes a route's page at build time, and `srl prerender` writes it again after an edit.
+- [Rendering on a server](rendering.md#rendering-on-a-server) is experimental.
+  `createRenderer()` has run no production site yet, so its options, its responses and
+  what it can render may change in a minor release. Pin both packages to an exact version
+  if you use it, and read its [known limits](rendering.md#known-limits) first.
 
 `createCookieStorage()` keeps the theme and the language in cookies, so a server
 can read them. Moving to it resets what each visitor saved, because it never

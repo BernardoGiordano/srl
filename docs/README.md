@@ -31,6 +31,7 @@ index at the package root. `npm run package` writes both.
 | [The shared collection](guide/collection.md) | Tables, filters, forms, and other shared components. |
 | [Performance](guide/performance.md) | Measurements, budgets, and how to reproduce them. |
 | [Delivery](guide/delivery.md) | Development server, production build, and deployment. |
+| [Rendering](guide/rendering.md) | When to prerender a page, when to render it on a server, and how to do each. |
 | [Upgrading](guide/upgrading.md) | What an application and its host change between releases. |
 | [Writing a test](guide/testing.md) | Component and browser test patterns. |
 | [Supported browsers](guide/browser-support.md) | Recorded browser runs and their limits. |

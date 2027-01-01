@@ -80,7 +80,7 @@ useEnvironment(); // the browser's again
 ```
 
 `requestEnvironment` describes a request to code that runs in Node without a page.
-[Rendering on a server](delivery.md#rendering-on-a-server) builds a whole page. ADR-0147.
+[Rendering on a server](rendering.md#rendering-on-a-server) builds a whole page. ADR-0147.
 
 ## The application scope
 
@@ -88,7 +88,7 @@ The injector, the manifest, the locale and its messages, the theme, the router,
 the preferences configuration and the page environment live in one application
 scope. A browser has one per tab, and an application there never names it.
 
-A server has one per request, and [the renderer](delivery.md#rendering-on-a-server)
+A server has one per request, and [the renderer](rendering.md#rendering-on-a-server)
 gives each page its own. Your code only has to keep a visitor's state inside it.
 
 Code that uses the library's modules in Node without the renderer installs an

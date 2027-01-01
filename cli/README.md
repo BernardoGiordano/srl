@@ -161,6 +161,12 @@ browser runtime, while this package pins Vite, TypeScript, and parse5 for
 the build and checks. The [delivery guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/delivery.md)
 describes template modes and artifact verification.
 
+The build renders no page unless you ask. `srl build --prerender /about` writes that
+route as HTML, `srl prerender` writes it again after an edit, and `createRenderer()` in
+`@srljs/cli/server/renderer.mjs` renders one for each request. The last is experimental in
+1.3. The [rendering guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/rendering.md)
+says when each fits and when none does.
+
 ## Module APIs
 
 The `srl` command dispatches to modules that also run by path. A script can

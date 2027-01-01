@@ -271,7 +271,9 @@ void test('a project is its manifest, ignore file, agent notes and tests around 
   for (const fact of [
     'npx --no-install srl check --json',
     'npx --no-install srl check --codes',
+    '`npm run build -- --prerender /`',
     'node_modules/@srljs/core/llms.txt',
+    'node_modules/@srljs/core/docs/guide/rendering.md',
     'node_modules/@srljs/cli/docs/reference/diagnostic-codes.md',
     '`web/index.html`',
     '`npm test`',

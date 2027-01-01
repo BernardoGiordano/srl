@@ -31,7 +31,7 @@ keeps tests isolated and supports an embed that cannot use browser storage.
 Its preferences last only for that page session.
 
 `createCookieStorage()` keeps the theme and the language in cookies and everything else in
-`localStorage`. A page [rendered on a server](delivery.md#rendering-on-a-server) then starts
+`localStorage`. A page [rendered on a server](rendering.md#rendering-on-a-server) then starts
 with both. `owners` names other preferences to keep in cookies, which every request carries.
 
 Storage failures follow one policy.

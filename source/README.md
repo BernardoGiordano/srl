@@ -108,6 +108,11 @@ checker. The CLI scaffold writes this file too.
 CLI also serves source with live updates, checks templates, and builds a
 production artifact.
 
+Pages render in the browser unless you ask for more. The CLI can prerender a route at
+build time or render it on a server, and the
+[rendering guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/rendering.md)
+helps you choose.
+
 This package ships the documentation for its version. `llms.txt` at the package
 root lists every guide, reference page, and decision record under `docs/`. A
 source comment that cites `ADR-0042` refers to `docs/adr/0042-*.md`. The

@@ -112,7 +112,7 @@ function of its level's data.
 
 ## The HTTP status
 
-A page [rendered on a server](delivery.md#rendering-on-a-server) answers with the status its
+A page [rendered on a server](rendering.md#rendering-on-a-server) answers with the status its
 route names.
 
 ```js

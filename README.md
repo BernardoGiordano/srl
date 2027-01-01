@@ -123,6 +123,11 @@ The production build checks templates, compiles CSS, and writes minified,
 integrity-pinned assets. The [delivery guide](docs/guide/delivery.md) explains
 the artifact and its deployment checks.
 
+Pages render in the browser unless you ask for more. The build can prerender a
+route to HTML, and a Node server can render one for each request, which is
+experimental in 1.3. The [rendering guide](docs/guide/rendering.md) helps you
+choose.
+
 ## Work in this repository
 
 The library lives in [`source/`](source/), the CLI in [`cli/`](cli/), editor

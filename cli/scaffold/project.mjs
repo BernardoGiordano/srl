@@ -93,6 +93,7 @@ Run \`npx --no-install srl check --json\` after each edit, and fix every finding
 | \`npm run dev\` | Serve \`${app}/\` with live updates. |
 | \`npm run check\` | Check types, templates, the import map, messages and the project model. |
 | \`npm run build\` | Build the production artifact into \`dist/${app}/\`. Needs a Git commit. |
+| \`npm run build -- --prerender /\` | Build it with the home page already rendered. Repeat the flag for other routes. |
 | \`npm test\` | Run the component tests under \`${app}/test/\` in Chrome. |
 | \`npx --no-install srl generate component <tag>\` | Add a component and its template under \`${app}/src/components/\`. |
 | \`npx --no-install srl generate app <name>\` | Add another application. |
@@ -116,6 +117,8 @@ The installed packages carry the documentation for their version.
 
 - \`node_modules/@srljs/core/llms.txt\` indexes the guides, references and decision
   records.
+- \`node_modules/@srljs/core/docs/guide/rendering.md\` says when to prerender a page,
+  when to render it on a server and when to do neither.
 - \`node_modules/@srljs/core/docs/reference/template-dialect.md\` describes the template
   syntax.
 - \`node_modules/@srljs/cli/docs/reference/diagnostic-codes.md\` explains every check code.
