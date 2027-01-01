@@ -286,26 +286,60 @@ process.once('SIGTERM', () => void site.close());
 This is the whole server. It sends the files and the prerendered documents with their
 headers, forwards `/api/`, and renders a page for each other URL.
 [In Node](delivery.md#in-node) explains the options it shares with a host of files. With
-`render`, three more things matter.
+`render`, these matter too.
 
 - `origin` is your public origin, which a page reads as `location.origin`. The server won't
   start without it. It never reads the origin from a request, because a client can send any
   `Host` and a proxy that ends TLS hides the scheme.
 - `timeout` is how many milliseconds a page may take to settle, 30000 unless given.
-- `site.close()` also stops the render thread, and deletes the copy of the chunks it made in
-  the system's temporary directory.
+- `threads`, `queue` and `memory` limit the rendering ([Threads and load](#threads-and-load)).
+- `site.close()` also stops the render threads, and deletes the copy of the chunks they ran
+  from the system's temporary directory.
 
 To see the pages on your machine, run `srl preview --artifact dist/web --render`, with
 `--proxy` for the API.
 
-`createRenderer({ artifactRoot, upstreams, timeout })` from `@srljs/cli/server/renderer.mjs`
-is the renderer alone, for a server of your own. Its `respond(request)` takes a `Request` and
-returns a `Response`. It answers pages and nothing else, so your server does the rest.
+`createRenderer()` from `@srljs/cli/server/renderer.mjs` is the renderer alone, for a server
+of your own. It takes `artifactRoot`, `upstreams`, `timeout`, `threads`, `queue` and `memory`.
+Its `respond(request)` takes a `Request` and returns a `Response`. It answers pages and nothing
+else, so your server does the rest. Give the `Request` a `signal` that aborts when the visitor
+leaves. The page then ends, and `respond` rejects as `fetch` does.
+
+### Threads and load
+
+Pages render in worker threads, each with its own copy of the application. Threads start as
+pages come, so a quiet site runs one.
+
+| Option | Unless given | What it is |
+|---|---|---|
+| `threads` | One for each core, up to 4, and no more than one for each GB of memory | How many threads may render. Each uses at most one core. |
+| `queue` | 128 | How many pages may wait for a thread. The next one is a 503. |
+| `memory` | 256 | How many MB of heap a thread may use. |
+
+On a server with 1 GB the default is one thread. On santella.dev's pages one thread answers
+about 190 pages a second and keeps the process under 250 MB. Four answer 520 in about 600 MB.
+Plan memory for one thread more than `threads`, because a new one loads before the old one
+ends.
+
+- A thread renders 16 pages at once, and the next ones wait. A page the queue has no room for
+  is a 503 with `Retry-After` and the fallback, so the visitor still gets the application.
+- If the application fails to load, it is loaded again at once, and then at most every 5
+  seconds. Pages answer 500 until it loads.
+- If a lazy chunk fails, a new thread takes over within a few seconds. Pages that need the chunk
+  answer 500 until then.
+- A page that holds its thread for 2 seconds without yielding loses it. The pages beside it are
+  rendered again on a new thread. The page itself gets one more try alone, then a 500.
+- A thread that holds on to memory, runs out of it or exits is replaced too. The pages on it
+  aren't lost.
+- A visitor who leaves ends their page, and its reads.
+
+The server's log has a line for each load that failed and each thread that stopped.
+[ADR-0165](../adr/0165-a-pool-owns-the-threads-that-render.md) records the rules.
 
 ### What a page reads and answers
 
-- The pages render in a worker thread, in the application's own chunks. `main.js` needs no
-  change, and the application needs a router.
+- The pages run the application's own chunks. `main.js` needs no change, and the application
+  needs a router.
 - A page reads the upstreams with the visitor's cookie, `Authorization` and language, and
   can't write to them. It can't name any other origin.
 - The status is the one the matched route names with [`status`](routing.md#the-http-status),
@@ -326,7 +360,7 @@ returns a `Response`. It answers pages and nothing else, so your server does the
 - A page that doesn't settle within the `timeout` is a 500.
 - A page stops working once it answers, fails or times out. Its timers stop, its reads
   abort, and it can start no others. A page that polls starts again in the browser.
-- An answered page leaves memory, so the thread's memory follows the pages it is rendering.
+- An answered page leaves memory, so a thread's memory follows the pages it is rendering.
 
 A server sees cookies and no `localStorage`. Keep the saved theme and language in cookies,
 and its pages start with them.
@@ -342,13 +376,16 @@ await startApplication({
 
 ### State that visitors share
 
-A module-level variable is shared by every visitor. Keep a visitor's state in a service or
-in `scoped()` ([The application scope](startup.md#the-application-scope)). The same goes for
-a read a page starts. It aborts with that page, so a later visitor who awaits the kept
+A module-level variable is shared by every visitor of a thread. Keep a visitor's state in a
+service or in `scoped()` ([The application scope](startup.md#the-application-scope)). The same
+goes for a read a page starts. It aborts with that page, so a later visitor who awaits the kept
 promise gets the error.
 
-Each module also evaluates once for every visitor, outside any page, so code at its top
-level can't know who asks.
+Threads share no variables, and one can be replaced at any time. A counter or a cache at the
+top of a module is one for each thread, and starts again with a new one.
+
+Each module evaluates once in a thread, outside any page, so code at its top level can't know
+who asks.
 
 - `fetch` reads an upstream by its path, without a cookie, `Authorization` or language.
 - `location` is `/` on a placeholder origin, `document` is the fallback, and cookies and
@@ -356,8 +393,8 @@ level can't know who asks.
   is `light`.
 - Timers and reads go on until the thread stops. A listener or a provider registered there
   reaches no page.
-- An error goes to the server's log. A module that throws as it evaluates fails every page
-  that imports it, until a new thread starts.
+- An error goes to the server's log. A module that throws as it evaluates fails the pages that
+  import it, until a new thread loads it again.
 
 Read a visitor's data in a route's `resolve`, a service or a component instead. Under
 `srl build` and `srl prerender` each page loads its own modules, so top-level code reads
@@ -381,8 +418,7 @@ renderer and the reasons.
 
 | In the server | What to do |
 |---|---|
-| One thread renders every page, so it uses one CPU core. Nothing limits how many requests wait. | Limit requests in the host in front. |
-| A page that never yields stops the others. All of them answer 500 two seconds after the `timeout`, and a new thread starts. | Set a shorter `timeout`. |
-| If the application's first load fails, every page answers 500 until the process restarts. A top-level read that gets no answer can cause it. | Ask for one page after each start, and restart the server when it answers 500. |
-| A page goes on rendering when its visitor leaves. | Do nothing. Its answer is dropped. |
+| A page that computes for more than 2 seconds at a stretch answers 500. | Compute it ahead, or in the API. |
+| A page that never yields delays the pages beside it by about 3 seconds, each time somebody asks for it. | Look for `a page held it` in the log, and fix the page. |
+| A server whose modules alone fill half of `memory` starts a new thread every 5 seconds. | Raise `memory`. |
 | The package has no types for its server modules, so a strict type check of your server reports errors inside `@srljs/cli`. | Leave the server's file out of `include` in `tsconfig.json`. |

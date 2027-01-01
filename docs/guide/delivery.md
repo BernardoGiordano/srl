@@ -290,7 +290,7 @@ process.once('SIGTERM', () => void site.close());
 | `upstreams` | Prefixes that go to a backend, as `--proxy` names them. Every method, cookie, stream and WebSocket passes unchanged, and only `Host` is rewritten. |
 | `servedDir` | The directory `srl prerender --out` writes, when you [refresh documents](rendering.md#after-an-edit). Without it the files come from the artifact's `public/`. |
 | `remotes` | The artifact of each Remote, which is served under its own base. |
-| `render`, `timeout` | [Rendering on a server](rendering.md#rendering-on-a-server), which is experimental. |
+| `render`, `timeout`, `threads`, `queue`, `memory` | [Rendering on a server](rendering.md#rendering-on-a-server), which is experimental. |
 | `port`, `host` | Where it listens. `host` is `127.0.0.1` unless given, so a container needs `0.0.0.0`. |
 | `grace` | How many milliseconds `close()` gives the answers under way, 5000 unless given. |
 
