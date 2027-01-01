@@ -72,6 +72,11 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
  *   takes. Every method, cookie, stream and WebSocket under the prefix goes there.
  * @property {boolean} [render] Render a page for each URL no file has. ADR-0162.
  * @property {number} [timeout] How many milliseconds a rendered page may take.
+ * @property {number} [threads] How many threads may render, which is one for each core, up
+ *   to four, and no more than one for each GB of memory, unless given. ADR-0165.
+ * @property {number} [queue] How many pages may wait for a thread before the next one gets
+ *   a 503, 128 unless given.
+ * @property {number} [memory] How many MB of heap each thread may use, 256 unless given.
  * @property {number} [port] 0, an ephemeral one, unless given.
  * @property {string} [host] The address to listen on, `127.0.0.1` unless given.
  * @property {number} [grace] How many milliseconds the answers under way may take to end
@@ -128,7 +133,8 @@ export function artifactOrigin({ report, publicDir }, remotes = []) {
  * @returns {Promise<RunningOrigin>}
  */
 export async function serveArtifact(options) {
-  const { artifactRoot, servedDir, remotes = [], origin, allowedHosts = [], render = false, timeout } = options;
+  const { artifactRoot, servedDir, remotes = [], origin, allowedHosts = [], render = false } = options;
+  const { timeout, threads, queue, memory } = options;
   const site = origin === undefined ? null : publicOrigin(origin);
   if (render && site === null) {
     throw new Error('host: a page reads the public origin, so `render` needs `origin`, such as https://example.com.');
@@ -140,7 +146,8 @@ export async function serveArtifact(options) {
   const upstreams = (options.upstreams ?? []).map((entry) => (typeof entry === 'string' ? parseUpstream(entry) : entry));
   const admitted = [...(site === null ? [] : [site.hostname]), ...allowedHosts];
   const forwards = forwarding(upstreams, { allowedHosts: admitted, log: console.error });
-  const renderer = site === null || !render ? null : await pageRenderer(site, { artifactRoot, upstreams, timeout });
+  const limits = { timeout, threads, queue, memory };
+  const renderer = site === null || !render ? null : await pageRenderer(site, { artifactRoot, upstreams, ...limits });
   const home = join(application.publicDir, 'index.html');
 
   /**
@@ -246,26 +253,30 @@ async function servedRemote(artifactRoot) {
  * Answers a request with its page, under the site's public origin.
  *
  * @param {URL} site
- * @param {{ artifactRoot: string, upstreams: readonly Upstream[], timeout: number | undefined }} options
+ * @param {Parameters<typeof import('./renderer.mjs').createRenderer>[0]} options
  */
-async function pageRenderer(site, { artifactRoot, upstreams, timeout }) {
+async function pageRenderer(site, options) {
   // Loaded here, because a host of files alone needs neither the DOM nor its parser.
   const { createRenderer } = await import('./renderer.mjs');
-  const { respond, close } = await createRenderer({
-    artifactRoot,
-    upstreams,
-    ...(timeout === undefined ? {} : { timeout }),
-  });
+  const { respond, close } = await createRenderer(options);
   return {
     close,
     /** @param {IncomingMessage} request @param {ServerResponse} response @param {URL} url */
     answer: async (request, response, url) => {
+      const visitor = new AbortController();
+      response.once('close', () => { visitor.abort(); });
       const page = await respond(
         new Request(`${site.origin}${url.pathname}${url.search}`, {
           method: request.method ?? 'GET',
           headers: Object.entries(request.headers).map(([name, value]) => /** @type {[string, string]} */ ([name, String(value)])),
+          signal: visitor.signal,
         }),
-      );
+      ).catch((/** @type {unknown} */ cause) => {
+        if (visitor.signal.aborted) return null;
+        throw cause;
+      });
+      // The visitor left, so nobody reads an answer.
+      if (page === null) return;
       const body = Buffer.from(await page.arrayBuffer());
       response.writeHead(page.status, {
         ...Object.fromEntries(page.headers),

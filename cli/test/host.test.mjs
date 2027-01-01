@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { writeReport } from '../delivery/artifact-report.mjs';
 import { buildArtifact } from '../delivery/build.mjs';
@@ -40,8 +41,14 @@ let upstream;
 /** What the API was asked to do, in order. @type {string[]} */
 const writes = [];
 
-/** How long `/api/one` waits before it answers, when a test wants a page under way. */
+/** How long `/api/one` and `/api/two` wait before they answer, when a test wants a page under way. */
 let wait = 0;
+
+/** What the API was asked to read, in order. @type {string[]} */
+const reads = [];
+
+/** The reads whose connection ended before their answer. @type {string[]} */
+const dropped = [];
 
 const api = createServer((incoming, response) => {
   const { method, url, headers } = incoming;
@@ -63,9 +70,13 @@ const api = createServer((incoming, response) => {
     });
     return;
   }
+  reads.push(String(url));
+  response.on('close', () => {
+    if (!response.writableEnded) dropped.push(String(url));
+  });
   setTimeout(() => {
     response.writeHead(200, { 'Content-Type': 'text/plain' }).end(`${String(url)} for ${headers.cookie ?? 'nobody'}`);
-  }, url === '/api/one' ? wait : 0);
+  }, url === '/api/one' || url === '/api/two' ? wait : 0);
 });
 api.on('upgrade', (_incoming, socket) => {
   socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n');
@@ -419,6 +430,12 @@ void test('a page reads the public origin, whatever the Host header says', async
     assert.deepEqual([other.status, other.headers.location], [500, undefined]);
   });
   await assert.rejects(serveArtifact({ artifactRoot, render: true }), /`render` needs `origin`/u);
+  for (const limit of ['timeout', 'threads', 'queue', 'memory']) {
+    for (const value of [0, 1.5, NaN]) {
+      const options = { artifactRoot, render: true, origin: ORIGIN, [limit]: value };
+      await assert.rejects(serveArtifact(options), new RegExp(`${limit} must be a whole number above 0`, 'u'));
+    }
+  }
   for (const origin of ['shop.example', 'https://shop.example/app', 'ftp://shop.example', 'https://u@shop.example']) {
     await assert.rejects(serveArtifact({ artifactRoot, origin }), /must be the site's public origin/u, origin);
   }
@@ -479,23 +496,59 @@ void test('a host that closes finishes what is under way and ends what never wou
   }
 });
 
-void test('a visitor who leaves during a render costs nothing but the render', async (t) => {
+void test('a visitor who leaves ends their render, and nobody hears of it', async (t) => {
   const logged = t.mock.method(console, 'error', () => {});
-  wait = 200;
+  wait = 10_000;
+  reads.length = 0;
+  dropped.length = 0;
   try {
     await withHost({ render: true, origin: ORIGIN, upstreams: [upstream] }, async (get, url) => {
       const { hostname, port } = new URL(url);
-      await new Promise((done) => {
-        const sent = request({ hostname, port, path: '/session', headers: PAGE });
-        sent.on('error', () => undefined).on('close', done).end();
-        setTimeout(() => sent.destroy(), 60);
-      });
+      const sent = request({ hostname, port, path: '/two', headers: PAGE });
+      const gone = new Promise((done) => { sent.on('error', () => undefined).on('close', done); });
+      sent.end();
+      while (!reads.includes('/api/two')) await delay(10);
+      sent.destroy();
+      await gone;
+      while (!dropped.includes('/api/two')) await delay(10);
+
+      wait = 0;
       assert.equal((await get('/two', { headers: PAGE })).status, 200);
       assert.equal(logged.mock.callCount(), 0);
     });
   } finally {
     wait = 0;
   }
+});
+
+void test('a page no thread has room for is a 503 that the browser can start from', async (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const fallback = await published('index.csr.html');
+  await withHost({ render: true, origin: ORIGIN, upstreams: [upstream], threads: 1, queue: 1 }, async (get) => {
+    await get('/', { headers: PAGE });
+    wait = 500;
+    try {
+      // The thread renders 16 at once, and one more waits.
+      const answers = await Promise.all(Array.from({ length: 20 }, () => get('/two', { headers: PAGE })));
+      const refused = answers.filter(({ status }) => status === 503);
+      assert.equal(refused.length, 3);
+      assert.equal(answers.filter(({ status }) => status === 200).length, 17);
+      for (const { headers, body } of refused) {
+        assert.equal(headers['retry-after'], '5');
+        assert.equal(headers['cache-control'], 'private, no-store');
+        assert.equal(headers['content-security-policy'], report.security.csp);
+        assert.equal(body, fallback);
+        assert.ok(!JSON.stringify(headers).includes('thread'), 'only the log says why');
+      }
+      assert.deepEqual(
+        [...new Set(logged.mock.calls.map(({ arguments: [line] }) => String(line)))],
+        ['render: /two: no thread is free, and 1 other page(s) wait for one'],
+      );
+    } finally {
+      wait = 0;
+    }
+    assert.equal((await get('/two', { headers: PAGE })).status, 200);
+  });
 });
 
 void test('verify-http passes a host of files, a refreshed one and one that renders', async () => {

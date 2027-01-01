@@ -70,10 +70,10 @@ follows from the report.
   so a new document needs no restart. The report is read once, so a deploy does. A directory
   that holds another build is refused at the start.
 - `close()` stops listening and gives the answers under way 5 seconds, which `grace` changes.
-  Then it ends every connection, event streams and WebSockets included, and the render thread.
+  Then it ends every connection, event streams and WebSockets included, and the render threads.
 - A validator is the build, the file's size and its mtime. A range gets the whole file, and
-  nothing is compressed. A visitor who leaves closes the file or the upstream's answer. A render goes on
-  to its end and is dropped.
+  nothing is compressed. A visitor who leaves closes the file or the upstream's answer, and ends
+  the render of their page.
 
 What counts as a navigation is the origin's rule, and a public host needed it wider. A path
 is a file when its extension is a type the origin serves, so `/releases/1.3` is a page. A
