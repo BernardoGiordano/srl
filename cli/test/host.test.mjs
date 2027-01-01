@@ -353,8 +353,13 @@ void test('a document written while the host runs is served at once, with the po
 
     await writeFile(join(servedDir, 'one', 'index.html'), 'edited');
     assert.equal((await get('/one')).body, 'edited');
+    // A withdrawn page has no document, and is rendered again.
     await rm(join(servedDir, 'two'), { recursive: true });
-    assert.equal((await get('/two')).headers['cache-control'], 'private, no-store', 'a withdrawn page is rendered again');
+    await rm(join(servedDir, 'index.html'));
+    for (const route of ['/two', '/']) {
+      const { status, headers } = await get(route);
+      assert.deepEqual([status, headers['cache-control']], [200, 'private, no-store'], route);
+    }
   });
 });
 

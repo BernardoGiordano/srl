@@ -22,7 +22,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import {
@@ -145,10 +145,13 @@ export async function serveArtifact(options) {
 
   /**
    * Whether `/` has a document of its own. A build that rendered none left a copy of the
-   * fallback there, and a refresh can replace it at any time. ADR-0158.
+   * fallback there. A refresh can replace it at any time, and a withdrawn one is gone.
+   * ADR-0158.
    */
-  const hasHome = async () =>
-    (await stat(home)).size !== fallback.byteLength || !(await readFile(home)).equals(fallback);
+  const hasHome = async () => {
+    const found = await readFile(home).catch(() => null);
+    return found !== null && !found.equals(fallback);
+  };
 
   const close = async () => {
     forwards.close();
