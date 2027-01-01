@@ -441,6 +441,22 @@ await startApplication({
 
 A module-level variable is shared by every visitor. Keep a visitor's state in a service or
 in `scoped()` ([The application scope](startup.md#the-application-scope)).
+
+Each module also evaluates once for every visitor, outside any page, so code at its top
+level can't know who asks.
+
+- `fetch` reads an upstream by its path, without a cookie, `Authorization` or language.
+- `location` is `/` on a placeholder origin, `document` is the fallback, and cookies and
+  storage are empty. So `currentPath` is `/`, `queryParams` is empty and `resolvedTheme`
+  is `light`.
+- A timer runs until the thread stops. A listener or a provider registered there reaches
+  no page.
+- An error goes to the server's log. A module that throws as it evaluates fails every page
+  that imports it, until a new thread starts.
+
+Read a visitor's data in a route's `resolve`, a service or a component instead. Under
+`srl build` and `srl prerender` each page loads its own modules, so top-level code reads
+that page's URL, as in a browser.
 [ADR-0162](../adr/0162-a-thread-renders-pages-over-a-dom-of-its-own.md) records the
 renderer.
 

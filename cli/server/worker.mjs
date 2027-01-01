@@ -4,8 +4,8 @@
  * It runs an artifact's own chunks, so a server render executes what the browser
  * executes. The chunks are copied to a temporary directory first, because Node loads a
  * module by its file. In the copy, `import.meta.url` is the URL the page knows the chunk
- * by, and each dynamic import says which chunk it names, which is what the document's
- * head hints.
+ * by, and each dynamic import goes through this thread, which notes the chunk it names
+ * for the document's head.
  *
  * `startApplication` finds this thread under `Symbol.for('srl.server')` and hands its
  * spec over instead of starting. Each page then starts the application in a scope of its
@@ -13,7 +13,8 @@
  *
  * With `isolated`, each page loads the modules anew, as a browser does for each document,
  * so nothing an earlier page left in a module reaches a later one. Otherwise every page
- * shares one copy, and only the scope keeps visitors apart.
+ * shares one copy, and only the scope keeps visitors apart. A shared module evaluates
+ * outside any page, because it keeps what it read for every visitor after the first.
  */
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -27,7 +28,7 @@ import { asker } from '../delivery/render-record.mjs';
 import { within } from '../delivery/output-tree.mjs';
 import { LIB } from '../package/interface.mjs';
 import { registry } from './dom.mjs';
-import { MODULE_ORIGIN, Page, currentPage, installGlobals, languagesOf } from './page.mjs';
+import { MODULE_ORIGIN, Page, currentPage, installGlobals, languagesOf, outsidePages } from './page.mjs';
 
 /** @import { ArtifactChunk } from '../delivery/artifact-report.mjs' */
 /** @import { HeadTag, RouteRead } from '../delivery/document-head.mjs' */
@@ -106,7 +107,10 @@ const directory = await mkdtemp(join(tmpdir(), 'srl-render-'));
 
 installGlobals(site);
 Object.defineProperty(globalThis, IMPORTED, {
-  value: (/** @type {string} */ path) => currentPage().imported.add(path),
+  value: (/** @type {string} */ path, /** @type {() => Promise<unknown>} */ load) => {
+    currentPage().imported.add(path);
+    return job.isolated ? load() : outsidePages(load);
+  },
 });
 Object.defineProperty(globalThis, Symbol.for(CLOCK_READ), {
   get: () => currentPage().clock,
@@ -128,7 +132,7 @@ function prepared(path, source) {
     .replace(/\bimport\(\s*([`'"])(\.{1,2}\/[^`'"]+\.js)\1\s*\)/gu, (whole, _quote, specifier) => {
       const named = new URL(String(specifier), `${MODULE_ORIGIN}/${path}`).pathname.slice(1);
       if (!chunkOf.has(named)) return whole;
-      return `(globalThis[Symbol.for('srl.imported')](${JSON.stringify(named)}),${whole})`;
+      return `globalThis[Symbol.for('srl.imported')](${JSON.stringify(named)},()=>${whole})`;
     });
 }
 
@@ -176,7 +180,7 @@ async function load() {
   return { application: served, unload: () => rm(copy, { recursive: true, force: true }) };
 }
 
-const shared = job.isolated ? null : load();
+const shared = job.isolated ? null : outsidePages(load);
 shared?.catch(() => undefined);
 
 /**

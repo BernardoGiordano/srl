@@ -32,6 +32,18 @@ export class AppRoot extends SignalElement {
       { path: 'once', component: OncePage, canActivate: guard(admitted, '/one') },
       { path: 'gone', component: OncePage, status: 410 },
       { path: 'stuck', component: OncePage, resolve: { name: spin } },
+      {
+        path: 'session',
+        load: () => import('./session-page.js').then((m) => m.SessionPage),
+        resolve: { name: named('/me') },
+      },
+      {
+        path: 'warm',
+        component: NamedPage,
+        resolve: {
+          name: () => import('./timers.js').then((m) => (location.search === '?wait' ? m.warm : 'cold')),
+        },
+      },
       ...['', 'one', 'two', 'three'].map((path) => ({
         path,
         component: NamedPage,

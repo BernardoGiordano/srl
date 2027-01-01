@@ -34,13 +34,16 @@ import { createRenderer } from '../server/renderer.mjs';
 let temporary;
 /** @type {ShellArtifactReport} */
 let report;
-/** @type {Array<{ url: string, method: string, cookie: string | undefined, language: string | undefined }>} */
+/** @type {Array<{ url: string, method: string, cookie: string | undefined, authorization: string | undefined, language: string | undefined }>} */
 const seen = [];
 
-/** Answers with the path and who asks, slowly for `/api/one`, so two pages overlap. */
+/** The reads that answer slowly, so two pages overlap. */
+const SLOW = /^\/api\/(?:one|session)\b/u;
+
+/** Answers with the path and who asks. */
 const api = createServer((request, response) => {
-  const { cookie, 'accept-language': language } = request.headers;
-  seen.push({ url: String(request.url), method: String(request.method), cookie, language });
+  const { cookie, authorization, 'accept-language': language } = request.headers;
+  seen.push({ url: String(request.url), method: String(request.method), cookie, authorization, language });
   if (request.url === '/api/three') {
     request.socket.destroy();
     return;
@@ -50,7 +53,7 @@ const api = createServer((request, response) => {
       .writeHead(200, { 'Content-Type': 'text/plain', Vary: 'Cookie' })
       .end(`${String(request.url)} for ${cookie?.match(/visitor=(\w+)/u)?.[1] ?? 'nobody'}`);
   };
-  setTimeout(answer, request.url === '/api/one' ? 60 : 0);
+  setTimeout(answer, SLOW.test(String(request.url)) ? 60 : 0);
 });
 /** @type {ReturnType<typeof parseUpstream>} */
 let upstream;
@@ -83,6 +86,9 @@ after(async () => {
   await rm(temporary, { recursive: true, force: true });
 });
 
+/** The cookie that keeps a dark theme. */
+const DARK = `${encodeURIComponent('ui.component-state:theme:ui.theme')}=${encodeURIComponent('{"schemaVersion":1,"state":"dark"}')}`;
+
 /** @param {string | null | undefined} html lit names its markers at random in each page */
 const unmarked = (html) => html?.replace(/lit\$\d+\$/gu, 'lit$');
 
@@ -90,7 +96,7 @@ void test('a page rendered in Node is the document Chrome renders', async () => 
   const artifact = { ...report, root: join(temporary, 'artifact'), fallback: fallbackDocument(report) };
   /** @param {'chrome' | 'node'} renderer */
   const render = (renderer) =>
-    renderDocuments(['/', '/one', '/two', '/once', '/three'], artifact, {
+    renderDocuments(['/', '/one', '/two', '/once', '/three', '/session'], artifact, {
       renderer,
       upstreams: [upstream],
       recordReads: true,
@@ -105,6 +111,17 @@ void test('a page rendered in Node is the document Chrome renders', async () => 
   assert.match(String(node[1]?.html), /<h1><!--\?lit\$\d+\$-->\/api\/one for nobody<\/h1>/u);
   assert.match(String(node[3]?.error), /^it redirected to \/one/u);
   assert.match(String(node[4]?.error), /^its navigation failed\..*No upstream answered: \/api\/three/u);
+
+  // Each page loads its own modules there, so a module's own read is the page's.
+  assert.deepEqual(shown(String(node[5]?.html)), {
+    name: '/api/me for nobody',
+    module: '/api/session?from=/session for nobody at /session? light',
+    here: '/session? light',
+  });
+  assert.deepEqual(
+    node[5]?.record?.reads.map(({ href }) => href).sort(),
+    ['/api/me', '/api/session?from=/session'],
+  );
 });
 
 void test('each request gets its own page, status and redirect', async () => {
@@ -114,12 +131,11 @@ void test('each request gets its own page, status and redirect', async () => {
     const response = await renderer.respond(new Request(`https://shop.example${path}`, { headers, method }));
     return { status: response.status, location: response.headers.get('location'), response, html: await response.text() };
   };
-  const theme = `${encodeURIComponent('ui.component-state:theme:ui.theme')}=${encodeURIComponent('{"schemaVersion":1,"state":"dark"}')}`;
   try {
     // They overlap at the slow read, and each reads its own cookie.
     seen.length = 0;
     const [ada, bea] = await Promise.all([
-      ask('/one', { cookie: `visitor=ada; ${theme}`, 'accept-language': 'it' }),
+      ask('/one', { cookie: `visitor=ada; ${DARK}`, 'accept-language': 'it' }),
       ask('/one', { cookie: 'visitor=bea' }),
     ]);
     assert.match(ada.html, /<h1>[^/]*\/api\/one for ada<\/h1>/u);
@@ -142,6 +158,87 @@ void test('each request gets its own page, status and redirect', async () => {
     assert.match(broken.html, /<app-root><\/app-root>/u, 'a page that fails is the fallback, which the browser starts');
     assert.equal((await ask('/one', {}, 'POST')).status, 405);
     assert.equal((await ask('/one', {}, 'HEAD')).html, '');
+  } finally {
+    await renderer.close();
+  }
+});
+
+/**
+ * What the session page shows. `module` is what its module read as it evaluated.
+ *
+ * @param {string} html
+ */
+function shown(html) {
+  const text = html.replace(/<!--.*?-->/gsu, '');
+  return {
+    name: text.match(/<h1>(.*?)<\/h1>/u)?.[1],
+    module: text.match(/<p>(.*?)<\/p>/u)?.[1],
+    here: text.match(/<output>(.*?)<\/output>/u)?.[1],
+  };
+}
+
+void test('what a module reads as it evaluates belongs to no visitor', async (t) => {
+  /** @type {Record<string, Record<string, string>>} */
+  const visitors = {
+    ada: { cookie: `visitor=ada; ${DARK}`, authorization: 'Bearer ada', 'accept-language': 'it' },
+    bea: { cookie: 'visitor=bea', authorization: 'Bearer bea' },
+    nobody: {},
+  };
+  const chunk = report.chunks.find(({ modules }) => modules.some((module) => module.endsWith('/session-page.js')));
+  assert.ok(chunk !== undefined);
+
+  /** Each order gets a thread of its own. The visitors of one step ask at once. */
+  const orders = {
+    'a signed-in visitor first': [['ada'], ['bea'], ['nobody']],
+    'a signed-in visitor last': [['nobody'], ['bea'], ['ada']],
+    'two visitors at once': [['ada', 'bea'], ['nobody']],
+  };
+  for (const [name, order] of Object.entries(orders)) {
+    await t.test(name, async () => {
+      const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream] });
+      /** @param {string} visitor */
+      const visit = async (visitor) => {
+        const url = `https://shop.example/session?tab=${visitor}`;
+        const response = await renderer.respond(new Request(url, { headers: visitors[visitor] }));
+        return response.text();
+      };
+      seen.length = 0;
+      try {
+        for (const together of order) {
+          const pages = await Promise.all(together.map(visit));
+          for (const [at, visitor] of together.entries()) {
+            const html = String(pages[at]);
+            assert.deepEqual(shown(html), {
+              name: `/api/me for ${visitor}`,
+              module: '/api/session?from=/ for nobody at /? light',
+              here: `/session?tab=${visitor} ${visitor === 'ada' ? 'dark' : 'light'}`,
+            });
+            assert.ok(html.includes(`<link rel="modulepreload" href="/${chunk.path}"`), `${visitor}'s page hints the chunk`);
+          }
+        }
+        assert.deepEqual(
+          seen.filter(({ url }) => url.startsWith('/api/session')),
+          [{ url: '/api/session?from=/', method: 'GET', cookie: undefined, authorization: undefined, language: '*' }],
+          'the module asks once, as nobody',
+        );
+      } finally {
+        await renderer.close();
+      }
+    });
+  }
+});
+
+void test('a timer a module starts outlives the page that loaded it, and fails none', async () => {
+  const renderer = await createRenderer({
+    artifactRoot: join(temporary, 'artifact'),
+    upstreams: [upstream],
+    timeout: 5_000,
+  });
+  /** @param {string} path */
+  const name = async (path) => shown(await (await renderer.respond(new Request(`https://shop.example${path}`))).text()).name;
+  try {
+    assert.equal(await name('/warm'), 'cold');
+    assert.equal(await name('/warm?wait'), 'warm');
   } finally {
     await renderer.close();
   }

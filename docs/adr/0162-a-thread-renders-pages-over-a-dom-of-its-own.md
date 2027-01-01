@@ -54,6 +54,10 @@ browser runs, lit included, over a DOM of its own.
 - `createRenderer({ artifactRoot, upstreams })` answers a `Request` with a `Response`. Its
   pages share one copy of the modules. A page that takes too long loses its thread, and a
   page that fails answers 500 with the fallback, which the browser can still start.
+- A shared module evaluates outside any page, the entry and every lazy chunk alike. It
+  evaluates once and keeps what it read, so it must not read as the visitor whose page
+  asked for it first. A resting page answers it, as the table below says. The page that
+  asked still notes the chunk for its head.
 - A route may name a `status`, and the deepest one wins. A URL no route matches is a 404.
   A navigation that ends on another URL is a 302.
 - A page rendered for one visitor carries `lang`, `dir` and the theme on `<html>` and says
@@ -62,6 +66,22 @@ browser runs, lit included, over a DOM of its own.
   renders with them. Other preferences stay in `localStorage`.
 - Chrome prefers a light theme while it prerenders, as Node does. A build no longer
   follows the theme of the machine it runs on.
+
+What code at a module's top level reads depends on who owns the module.
+
+| At the top level | `createRenderer` | Prerendering, as in a browser |
+|---|---|---|
+| `location`, `document` | `/` on a placeholder origin, and the fallback | The page's |
+| `fetch` of an upstream's path | No cookie, authorization or language | The page's, in its render record (ADR-0155) |
+| Cookies and storage | Empty | The page's |
+| The application scope | The process's, which no page reads | The page's |
+| Listeners | Hear no page | Hear the page |
+| Timers | Run until the thread stops | End with the page |
+| An error nothing catches | Goes to the server's log | Fails the page |
+
+Shared modules run as the resting page rather than as no page. An error that belongs to no
+page fails every open one, and a module's failing timer would then cost each visitor of
+the moment their page.
 
 Measured with `srl prerender` on santella.dev's 54 routes on an 8-core Mac. Every document
 and render record from Node equals Chrome's, except the random names lit gives its markers.
@@ -86,7 +106,11 @@ reads take.
 - `document.cookie` on a server also holds the `HttpOnly` cookies, because the request does.
 - A module-level variable of the application is shared by every visitor `createRenderer`
   serves, as ADR-0152 says. A chunk that an earlier page loaded and a module kept gets no
-  hint in a later page's head.
+  hint in a later page's head, and neither does a chunk that a shared module imports as it
+  evaluates.
+- A shared module that needs a visitor to evaluate, such as one that throws when
+  `/api/me` answers 401, fails for everyone. Node keeps a module that failed, so every
+  page that imports it fails until a new thread starts, whatever made it fail.
 - Node can't check a takeover (ADR-0161), and it takes no `route` hook.
 - A Remote doesn't render on a server. Its route shows what the shell draws around it.
 - Two renders of one page still read its data twice, on the server and at takeover.

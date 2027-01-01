@@ -7,8 +7,8 @@
  * `await`. The library's own state follows the same page through its application scope.
  * ADR-0152.
  *
- * Code that runs outside a page, such as a module evaluating for the first time, reads a
- * resting page that holds the fallback and shows nothing.
+ * Code that belongs to no visitor, such as a module every page shares, reads a resting
+ * page. It holds the fallback, sends no visitor's headers and shows nothing.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -189,6 +189,11 @@ export class Page {
     return running.run(this, body);
   }
 
+  /** Keep a read for the document's head. The resting page has no document. @param {RouteRead} read */
+  keepRead(read) {
+    if (this !== resting) this.reads.push(read);
+  }
+
   /** @param {unknown} error */
   fail(error) {
     this.#fail(error instanceof Error ? error : new Error(String(error)));
@@ -272,6 +277,24 @@ export function currentPage() {
 /** @type {Page} */
 let resting;
 
+/**
+ * Run `body` as no visitor's page. What it starts and awaits reads the resting page, and
+ * outlives every visitor's.
+ *
+ * @template T
+ * @param {() => T} body
+ * @returns {T}
+ */
+export function outsidePages(body) {
+  return resting.run(body);
+}
+
+/** The visitor's page whose work is running, if one is. */
+function visitorPage() {
+  const page = running.getStore();
+  return page === resting ? undefined : page;
+}
+
 /* ── Requests ──────────────────────────────────────────────────────────── */
 
 /**
@@ -315,11 +338,13 @@ async function pageFetch(input, init) {
       return { response, body: await response.arrayBuffer() };
     });
     const { status, statusText, headers: sent } = answer.response;
-    if (request.method === 'GET') page.reads.push({ href, as: 'fetch', vary: sent.get('vary') });
+    if (request.method === 'GET') page.keepRead({ href, as: 'fetch', vary: sent.get('vary') });
     return new Response(answer.body.byteLength === 0 ? null : answer.body, { status, statusText, headers: sent });
   } catch (error) {
     if (request.signal.aborted) throw error;
-    page.unreachable.push(`${href} (${error instanceof Error ? error.message : String(error)})`);
+    const unanswered = `${href} (${error instanceof Error ? error.message : String(error)})`;
+    if (page === resting) page.fail(new Error(`no upstream answered ${unanswered}`));
+    else page.unreachable.push(unanswered);
     return new Response('The upstream did not answer', { status: 502 });
   }
 }
@@ -335,7 +360,7 @@ async function fileResponse(page, pathname) {
   try {
     const file = within(page.site.publicDir, decodeURIComponent(pathname).slice(1));
     const body = await readFile(file);
-    page.reads.push({ href: pathname, as: 'fetch', vary: null });
+    page.keepRead({ href: pathname, as: 'fetch', vary: null });
     return new Response(body, { headers: { 'Content-Type': contentType(file) } });
   } catch {
     return new Response('Not found', { status: 404 });
@@ -628,6 +653,17 @@ export function installGlobals(site) {
   resting = new Page({ url: `${MODULE_ORIGIN}/`, headers: {} }, site);
   open.delete(resting);
 
+  // No visitor waits for the resting page, so its errors go to the server's log.
+  const log = console.error;
+  resting.fail = (error) => {
+    log('render: outside any page:', error);
+  };
+  console.error = (...values) => {
+    const page = visitorPage();
+    if (page === undefined) log(...values);
+    else page.logged.push(values.map((value) => (value instanceof Error ? value.message : String(value))).join(' '));
+  };
+
   errors.report = (error) => {
     currentPage().fail(error);
   };
@@ -644,7 +680,7 @@ export function installGlobals(site) {
   const timers =
     (start) =>
     (/** @type {(...args: unknown[]) => void} */ callback, /** @type {number} */ delay, /** @type {unknown[]} */ ...args) => {
-      const page = running.getStore();
+      const page = visitorPage();
       return page === undefined ? start(callback, delay, ...args) : page.timer(start, callback, delay, args);
     };
   const setPageTimeout = timers(native.setTimeout);
@@ -733,13 +769,6 @@ export function installGlobals(site) {
   }
   pageProperty('localStorage', 'localStorage');
   pageProperty('sessionStorage', 'sessionStorage');
-
-  const log = console.error;
-  console.error = (...values) => {
-    const page = running.getStore();
-    if (page === undefined) log(...values);
-    else page.logged.push(values.map((value) => (value instanceof Error ? value.message : String(value))).join(' '));
-  };
 
   process.on('uncaughtException', failPage);
   process.on('unhandledRejection', failPage);
