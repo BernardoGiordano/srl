@@ -1,11 +1,12 @@
 import { html } from 'lit';
-import { setTheme, theme } from '@core/appearance/theme.js';
+import { resolvedTheme, setTheme, theme } from '@core/appearance/theme.js';
 import { SignalElement } from '@core/elements/signal-element.js';
+import { requestEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { inject, provide, token } from '@core/foundation/inject.js';
 import { Signal, computed, effect, scopedSignal, signal } from '@core/foundation/reactive.js';
 import { runInScope, scoped, useScopeCarrier } from '@core/foundation/scope.js';
 import { locale, registerMessages, t } from '@core/localization/i18n.js';
-import { attachRouter, currentPath, navigate } from '@core/navigation/router.js';
+import { attachRouter, currentPath, navigate, queryParams } from '@core/navigation/router.js';
 import { configurePreferences, createMemoryStorage, loadPreference, savePreference } from '@core/preferences/persistence.js';
 import { manifest, useManifest } from '@core/remotes/mfe.js';
 import { compileExpression } from '@core/template/expression.js';
@@ -90,7 +91,7 @@ describe('application scope', () => {
         assert.throws(() => manifest(), 'No manifest is installed');
         assert.equal(theme.value, 'system');
         assert.equal(locale.value, 'en');
-        assert.equal(currentPath.value, '');
+        assert.equal(currentPath.value, location.pathname);
         assert.equal(loadPreference('scope', 'test', { schemaVersion: 1 }), undefined);
       });
 
@@ -100,6 +101,28 @@ describe('application scope', () => {
       assert.equal(locale.value, 'it');
       assert.equal(currentPath.value, '/first');
       assert.equal(loadPreference('scope', 'test', { schemaVersion: 1 }), 'first');
+    });
+  });
+
+  it('starts the path, the query and the theme from the environment of each scope', () => {
+    useScopeCarrier(nested());
+    /**
+     * @param {string} path
+     * @param {string} scheme
+     */
+    const visit = (path, scheme) => {
+      const headers = new Headers({ 'Sec-CH-Prefers-Color-Scheme': `"${scheme}"` });
+      useEnvironment(requestEnvironment({ url: `https://shop.example${path}`, headers }));
+    };
+    const seen = () => `${currentPath.value}?${queryParams.value.toString()} ${resolvedTheme.value}`;
+
+    runInScope(() => {
+      visit('/ada?tab=1', 'dark');
+      runInScope(() => {
+        visit('/noor?tab=2', 'light');
+        assert.equal(seen(), '/noor?tab=2 light');
+      });
+      assert.equal(seen(), '/ada?tab=1 dark');
     });
   });
 

@@ -12,8 +12,9 @@ import {
   loadPreference,
   savePreference,
 } from '@core/preferences/persistence.js';
+import { effect } from '@core/foundation/reactive.js';
 import { configureTheme, resolvedTheme, setTheme } from '@core/appearance/theme.js';
-import { assert, present } from '../harness.js';
+import { assert, freshScope, present } from '../harness.js';
 
 /** @import { PageEnvironment } from '@core/foundation/types.js' */
 
@@ -224,6 +225,58 @@ describe('page environment', () => {
         setTheme('light');
         assert.equal(resolvedTheme.value, 'light');
         assert.equal(document.documentElement.dataset.theme, undefined);
+      });
+
+      /** A fresh scope stands for a page where nothing has read the theme yet. */
+      describe('before configureTheme', () => {
+        beforeEach(() => {
+          freshScope();
+          watching = 0;
+        });
+
+        it('resolves system from an environment installed after the module loads', () => {
+          const element = document.createElement('div');
+          useEnvironment(themed('dark', element));
+          assert.equal(resolvedTheme.value, 'dark');
+          assert.equal(element.dataset.theme, undefined, 'a read writes no attribute');
+        });
+
+        it('follows the colour scheme and applies it', () => {
+          const element = document.createElement('div');
+          /** @type {string[]} */
+          const events = [];
+          element.addEventListener('themechange', (event) => {
+            const { detail } = /** @type {CustomEvent<{ resolvedTheme: string }>} */ (event);
+            events.push(detail.resolvedTheme);
+          });
+          useEnvironment(themed('dark', element));
+          assert.equal(resolvedTheme.value, 'dark');
+
+          present(changeScheme)('light');
+          assert.equal(resolvedTheme.value, 'light');
+          assert.equal(element.dataset.theme, 'light');
+          assert.equal(element.dataset.themePreference, 'system');
+          assert.equal(element.style.colorScheme, 'light');
+          assert.sameArray(events, ['light']);
+          assert.equal(watching, 1);
+        });
+
+        it('tells an early reader only about a theme that differs', () => {
+          useEnvironment(themed('dark', document.createElement('div')));
+          /** @type {string[]} */
+          const seen = [];
+          const stop = effect(() => void seen.push(resolvedTheme.value));
+
+          configureTheme({ defaultTheme: 'system' });
+          assert.sameArray(seen, ['dark'], 'the same theme wakes no reader');
+          assert.equal(watching, 1, 'configuring replaces the watch the read started');
+
+          useEnvironment(themed('light', document.createElement('div')));
+          configureTheme({ defaultTheme: 'system' });
+          assert.sameArray(seen, ['dark', 'light'], 'a later environment takes over');
+          assert.equal(watching, 1);
+          stop();
+        });
       });
     });
   });

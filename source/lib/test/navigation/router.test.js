@@ -2,6 +2,7 @@ import { html } from 'lit';
 import { SignalElement } from '@core/elements/signal-element.js';
 import { requestEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { defineComponent } from '@core/elements/component.js';
+import { effect } from '@core/foundation/reactive.js';
 import {
   NAVIGATION_MEASURE,
   RouteOutlet,
@@ -14,7 +15,7 @@ import {
   queryParams,
   routeParams,
 } from '@core/navigation/router.js';
-import { assert, mount, present, settled, unmountAll } from '../harness.js';
+import { assert, freshScope, mount, present, settled, unmountAll } from '../harness.js';
 
 /** @import { RouterAttachment } from '@core/navigation/router.js' */
 
@@ -282,6 +283,89 @@ describe('router attachment', () => {
     assert.equal(queryParams.value.get('tab'), 'orders');
     assert.equal(routeParams.value.id, '9');
     assert.equal(location.pathname, '/', 'starting reads the URL and writes none');
+  });
+
+  /**
+   * An application without a router reads only what these signals start from. A fresh
+   * scope stands for a page where nothing has read them yet. ADR-0147.
+   */
+  describe('the path and the query before a router starts', () => {
+    /**
+     * @param {string} path
+     * @param {{ base?: string }} [options]
+     */
+    function visit(path, options) {
+      const url = new URL(path, location.origin).href;
+      useEnvironment(requestEnvironment({ url, headers: new Headers() }, options));
+    }
+
+    beforeEach(() => {
+      freshScope();
+    });
+
+    afterEach(() => {
+      useEnvironment();
+    });
+
+    it('come from the address bar', () => {
+      history.replaceState(null, '', '/orders/7?tab=lines');
+      assert.equal(currentPath.value, '/orders/7');
+      assert.equal(queryParams.value.get('tab'), 'lines');
+    });
+
+    it('come from an environment installed after the module loads', () => {
+      visit('/orders/7?tab=lines');
+      assert.equal(currentPath.value, '/orders/7');
+      assert.equal(queryParams.value.get('tab'), 'lines');
+    });
+
+    it('are what a router writes for the same URL, base path included', async () => {
+      visit('/app/orders?tab=lines', { base: '/app/' });
+      /** @type {string[]} */
+      const paths = [];
+      /** @type {string[]} */
+      const queries = [];
+      const stops = [
+        effect(() => void paths.push(currentPath.value)),
+        effect(() => void queries.push(queryParams.value.toString())),
+      ];
+      let queriesAtGuard = 0;
+      app = await attachRouter(mount('<div><main></main></div>'), [
+        {
+          path: '/app/orders',
+          component: 'test-home-view',
+          canActivate: () => {
+            queriesAtGuard = queries.length;
+            return true;
+          },
+        },
+      ]);
+      for (const stop of stops) stop();
+
+      assert.sameArray(paths, ['/app/orders'], 'the same path wakes no reader');
+      assert.equal(queriesAtGuard, 1, 'and starting on the same query wakes none');
+      assert.sameArray(queries, ['tab=lines', 'tab=lines'], 'a commit publishes the query');
+    });
+
+    it('give way to the URL a router starts on', async () => {
+      history.replaceState(null, '', '/early?tab=old');
+      assert.equal(currentPath.value, '/early');
+      assert.equal(queryParams.value.get('tab'), 'old');
+
+      visit('/users/9?tab=orders');
+      let atGuard = '';
+      app = await attachRouter(mount('<div><main></main></div>'), [
+        {
+          path: '/users/:id',
+          component: 'test-user-view',
+          canActivate: () => {
+            atGuard = `${currentPath.value}?${queryParams.value.toString()}`;
+            return true;
+          },
+        },
+      ]);
+      assert.equal(atGuard, '/users/9?tab=orders', 'the entry guards read the entry URL');
+    });
   });
 
   it('keeps a prerendered view at its first commit', async () => {

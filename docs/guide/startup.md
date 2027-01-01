@@ -53,6 +53,10 @@ visitor's languages and colour scheme, the preference store, the import map and
 the `<html>` element. The library reads it at call time, so an environment
 installed after the imports still applies.
 
+`currentPath`, `queryParams` and `resolvedTheme` take their value on their first
+read. Install an environment before that, because they keep the value until a
+router starts or the theme is configured.
+
 | Adapter | Reads |
 |---|---|
 | `browserEnvironment()` | The live tab, on every access. Installed by default. |

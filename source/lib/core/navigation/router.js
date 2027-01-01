@@ -52,16 +52,16 @@ export const routeParams = scopedSignal(() =>
 /**
  * Parsed query string. Angular's `ActivatedRoute.queryParams`.
  *
- * Empty until a router starts, which seeds it from the page environment's URL.
- * ADR-0147.
+ * The first read takes it from the page environment's URL, so it also answers in an
+ * application without a router. Only a router follows the URL after that. ADR-0147.
  */
-export const queryParams = scopedSignal(() => signal(new URLSearchParams()));
+export const queryParams = scopedSignal(() => signal(pageEnvironment().url.searchParams));
 
 /**
- * Active pathname. Read this to mark navigation links active. Empty until a router
- * starts, like `queryParams`.
+ * Active pathname, with any base path. Read this to mark navigation links active. It
+ * starts from the page environment's URL, like `queryParams`.
  */
-export const currentPath = scopedSignal(() => signal(''));
+export const currentPath = scopedSignal(() => signal(pageEnvironment().url.pathname));
 
 /** True while a navigation is resolving, including any lazy module fetch. */
 export const isNavigating = scopedSignal(() => signal(false));
@@ -415,8 +415,12 @@ class AppRouter {
     const { signal: abort } = this.#listeners;
     const entry = pageEnvironment().url;
 
-    // Seeded before the entry navigation, so its guards read the entry URL.
-    queryParams.value = entry.searchParams;
+    // Seeded before the entry navigation, so its guards read the entry URL even when an
+    // earlier read took another. Each URL holds its own `searchParams`, so an equal
+    // query is compared as text and wakes no reader.
+    if (queryParams.peek().toString() !== entry.searchParams.toString()) {
+      queryParams.value = entry.searchParams;
+    }
     currentPath.value = entry.pathname;
 
     window.addEventListener(

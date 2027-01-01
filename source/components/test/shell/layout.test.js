@@ -1,6 +1,13 @@
 import { currentPath } from '@core/navigation/router.js';
 import { loadPreference, removePreference } from '@core/preferences/persistence.js';
-import { assert, mount, present, settled, unmountAll } from '../../../lib/test/harness.js';
+import {
+  assert,
+  freshScope,
+  mount,
+  present,
+  settled,
+  unmountAll,
+} from '../../../lib/test/harness.js';
 
 import '@components/shell/ui-app-shell.js';
 import '@components/shell/ui-sidebar.js';
@@ -147,6 +154,21 @@ describe('ui-sidebar-item', () => {
 
     const link = present(item.querySelector('a'));
     assert.equal(link.getAttribute('class'), 'row on');
+  });
+
+  it('marks the page of the address bar in an application without a router', async () => {
+    const restore = location.pathname + location.search;
+    history.replaceState(null, '', '/reports/weekly');
+    freshScope();
+    try {
+      const item = mount('<ui-sidebar-item href="/reports">Reports</ui-sidebar-item>');
+      await settled(item);
+
+      assert.ok(item.hasAttribute('data-active'));
+      assert.equal(present(item.querySelector('a')).getAttribute('aria-current'), 'page');
+    } finally {
+      history.replaceState(null, '', restore);
+    }
   });
 });
 

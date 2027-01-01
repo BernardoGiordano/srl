@@ -75,6 +75,8 @@ setTheme('ocean');
 `theme`, `resolvedTheme`, and `availableThemes` are signals. The selected name
 is saved through the preference service. The resolved name appears as
 `data-theme` on `<html>`, and remotes can follow the `themechange` event.
+`resolvedTheme` follows the system's colour scheme under `system`, also in an
+application that never calls `configureTheme`.
 Custom themes override `--ui-` tokens; other tokens come from the linked palette,
 in the arm of the theme's `colorScheme`.
 

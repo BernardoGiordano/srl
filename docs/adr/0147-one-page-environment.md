@@ -47,10 +47,12 @@ theme.
   from `options`, and has no element.
 - `useEnvironment(environment)` installs one, and with no argument restores the
   browser's. `startApplication` installs `spec.environment` before its first step.
-- Library modules call `pageEnvironment()` at call time, never at import. The theme
-  reads the colour scheme when it is first configured or set. The router seeds
-  `currentPath` and `queryParams` from the URL when it starts, so both are empty
-  until then.
+- Library modules call `pageEnvironment()` at call time, never at import.
+- `currentPath`, `queryParams` and `resolvedTheme` read it on their own first read, once
+  per application scope, so they answer without a router or `configureTheme`. The
+  first read of the colour scheme also starts following it.
+- A router that starts and a `configureTheme` call read the environment again, and
+  wake no reader of a value that is the same.
 - An environment with no element gets no `lang`, `dir` or theme attributes. A server
   writes them from `locale`, `direction` and `resolvedTheme`.
 - The store field is named `localStorage`, after the global. `npm run verify`
@@ -66,9 +68,17 @@ and `location.assign` happen only in a browser.
 
 - Tests set the visitor's languages, URL, colour scheme and store directly. Two
   i18n tests that took the runner's `navigator.languages` now name the languages.
-- Code that reads `currentPath` before any router starts gets `''`, not the address
-  bar. Nothing in the library or the example does.
 - Importing `theme.js` or `router.js` no longer reads the page.
+- An application without a router marks its active links, and one without
+  `configureTheme` follows the system theme. `currentPath` holds the whole pathname,
+  base path included, as a router writes it.
+- A signal read before another environment is installed keeps the first one's value
+  until a router starts, or the theme is configured or first set.
+- Without `configureTheme`, `<html>` gets the theme attributes and `themechange` of a
+  system change only once something has read `resolvedTheme` or set a theme. The
+  palette follows `prefers-color-scheme` in CSS either way.
+- In Node without the renderer, reading one of these signals before an environment is
+  installed throws, as every other reader does.
 - The installed environment is part of the application scope, so each request on a
   server has its own (ADR-0152).
 - A relative `fetch`, such as the default `/app.manifest.json`, needs a browser or the

@@ -7,8 +7,9 @@
  * before JavaScript runs and follow `prefers-color-scheme` under `system`. A registered
  * theme supplies its tokens through this module instead.
  *
- * The colour scheme and the default target come from the page environment, read when
- * the theme is first configured or set. ADR-0147.
+ * The colour scheme and the default target come from the page environment. The module
+ * reads it when something first resolves, sets or configures the theme, never at import.
+ * ADR-0147.
  */
 
 import { pageEnvironment } from '@core/foundation/environment.js';
@@ -32,8 +33,8 @@ const BUILTIN_NAMES = /** @type {const} */ (['light', 'dark']);
  * What one application configured, one per application scope. ADR-0152.
  *
  * `target` is the element the theme applies to, or null when there is none, as on a
- * server. It is undefined until the environment is first read. `unwatch` stops
- * following the environment's colour scheme, and is undefined until then too.
+ * server. It is undefined until a theme is first applied. `unwatch` stops following the
+ * environment's colour scheme, and is undefined until the scheme is first read.
  *
  * @typedef {{
  *   definitions: Map<string, ThemeDefinition>,
@@ -64,10 +65,19 @@ const themeState = scoped(
 /** @type {import('@core/foundation/types.js').Signal<ThemePreference>} */
 export const theme = scopedSignal(() => signal(/** @type {ThemePreference} */ ('system')));
 
-/** Whether the environment prefers dark. Light until the environment is first read. */
-const systemDark = scopedSignal(() => signal(false));
+/** Whether the environment prefers dark. The first read starts following it. */
+const systemDark = scopedSignal(() => {
+  const environment = pageEnvironment();
+  followColorScheme(environment);
+  return signal(environment.colorScheme === 'dark');
+});
 
-/** The concrete theme whose tokens are applied to the document. */
+/**
+ * The concrete theme whose tokens are applied to the document.
+ *
+ * `system` resolves to the page environment's colour scheme and follows it, with or
+ * without `configureTheme`. Reading it applies nothing.
+ */
 export const resolvedTheme = scopedSignal(() =>
   computed(() =>
     theme.value === 'system' ? (systemDark.value ? 'dark' : 'light') : theme.value,
@@ -210,15 +220,27 @@ function applyTheme() {
  * @returns {import('@core/foundation/types.js').PageEnvironment}
  */
 function readEnvironment() {
-  const state = themeState();
   const environment = pageEnvironment();
-  state.unwatch?.();
   systemDark.value = environment.colorScheme === 'dark';
+  followColorScheme(environment);
+  return environment;
+}
+
+/**
+ * Apply each change of the environment's colour scheme under `system`, in place of the
+ * environment followed before.
+ *
+ * @param {import('@core/foundation/types.js').PageEnvironment} environment
+ */
+function followColorScheme(environment) {
+  const state = themeState();
+  state.unwatch?.();
   state.unwatch = environment.watchColorScheme((scheme) => {
     systemDark.value = scheme === 'dark';
-    if (theme.peek() === 'system') applyTheme();
+    if (theme.peek() !== 'system') return;
+    if (state.target === undefined) state.target = environment.documentElement;
+    applyTheme();
   });
-  return environment;
 }
 
 function publishAvailableThemes() {

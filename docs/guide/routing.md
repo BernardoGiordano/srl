@@ -20,6 +20,9 @@ Routes follow these rules.
   needs an index child to match its own path.
 - `attachRouter()`, `navigate()`, and `navigationSettled` resolve after guards,
   lazy modules, route data, and mounting settle.
+- `currentPath` and `queryParams` start from the page's URL, so links marked by
+  `currentPath` are right in an application without a router. Only a router
+  follows the URL after that.
 - `navigationError` holds a failed navigation and clears after a success.
   Link clicks and history changes have no caller to reject. Entry navigation
   can reject `attachRouter()`.

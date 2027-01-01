@@ -136,6 +136,25 @@ void test('two overlapping requests never read each other’s state', async () =
   }
 });
 
+void test('each request resolves the system theme without configuring one', async () => {
+  useScopeCarrier(new AsyncLocalStorage());
+  try {
+    const themes = await Promise.all(
+      ['dark', 'light'].map((scheme) =>
+        runInScope(async () => {
+          const headers = { 'Sec-CH-Prefers-Color-Scheme': `"${scheme}"` };
+          useEnvironment(requestEnvironment(new Request('https://shop.example/', { headers })));
+          await delay(1);
+          return resolvedTheme.value;
+        }),
+      ),
+    );
+    assert.deepEqual(themes, ['dark', 'light']);
+  } finally {
+    useScopeCarrier();
+  }
+});
+
 void test('a request starts from defaults, whatever ran before it', async () => {
   useScopeCarrier(new AsyncLocalStorage());
   try {
