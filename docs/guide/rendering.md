@@ -134,15 +134,28 @@ old the document is.
 [ADR-0150](../adr/0150-the-entry-navigation-keeps-the-carried-chain.md) records the
 takeover.
 
-A visitor can click and type before that. The library holds a click on a control that isn't
-live yet and repeats it once its part of the page is, after it gives each changed field its
-value back. Links and forms with an `action` work from the document alone.
+A visitor can click and type before that. The library holds what they do on a part of the
+page that isn't live yet and repeats it there once it is, in the order they did it. Typed
+text and choices get their `input` and `change` events, and the focused control keeps the
+focus. Links and forms with an `action` work from the document alone.
+
+Held input belongs to the page it was given to, so a Delete pressed on one record never
+reaches the next.
+
+- It is dropped when the visitor leaves for another path or query, or a guard sends them
+  there, even if the same component shows both pages.
+- A click or a submit is also dropped when the live view says something else than the
+  document, so a page that prints the time or the visitor's name answers no early click.
+  Draw such text in the shell around the routed views, which isn't compared.
+- Typed text is dropped only when the view's `<h1>` changed too.
+- Arrow keys, drags, and Enter or Space on an element that isn't a native control aren't
+  held.
 
 A build with Chrome loads each document it wrote once, as a first visit does, and prints a
 `runtime/takeover` warning for each view or click the live page would drop. The usual cause
 is a guard that sends the visitor elsewhere, or a `<main>` or `<x-route-outlet>` inside a
 component that renders later than its host. The page still works. A field beacon can read
-the same losses as `srl:takeover` User Timing marks.
+the same losses as `srl:takeover` User Timing marks, and dropped input leaves one too.
 [ADR-0161](../adr/0161-one-module-takes-a-carried-page-over.md) records the rules.
 
 ### The document's head

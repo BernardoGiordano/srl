@@ -170,6 +170,10 @@ both rules.
   fallback was `index.html`, so change [the rewrite](#the-hosts-rewrite).
 - Run your build command once. [The build command](#the-build-command) became
   strict after `1.3.0-ssr.6`.
+- Look for new `srl:takeover` marks if a beacon reads them. What a visitor does on a
+  prerendered page before it is live now stays with its record, and each click or typed
+  value that is dropped leaves a mark
+  ([When the page goes live](rendering.md#when-the-page-goes-live)).
 
 ### What 1.3 adds
 

@@ -1,7 +1,7 @@
 import { html } from 'lit';
 import { SignalElement } from '@core/elements/signal-element.js';
 import { attachRouter, navigationError } from '@core/navigation/router.js';
-import { TAKEOVER_MARK, isCarried } from '@core/elements/takeover.js';
+import { TAKEOVER_MARK, holdInput, isCarried } from '@core/elements/takeover.js';
 import { assert, mount, present, settled, unmountAll } from '../harness.js';
 
 /** @import { RouterAttachment } from '@core/navigation/router.js' */
@@ -34,7 +34,9 @@ class CarriedLayout extends SignalElement {
 
   render() {
     renders.push(`${this.localName}:${this.record ?? 'none'}`);
-    return html`<span class="layout">${this.record ?? 'none'}</span><x-route-outlet></x-route-outlet>`;
+    return html`<span class="layout">${this.record ?? 'none'}</span>
+      <button @click=${() => deleted.push(String(this.record))}>Delete all</button>
+      <x-route-outlet></x-route-outlet>`;
   }
 }
 
@@ -52,6 +54,9 @@ class CarriedLabel extends SignalElement {
 }
 customElements.define('carried-label', CarriedLabel);
 
+/** The records a visitor deleted, per test. */
+const deleted = /** @type {string[]} */ ([]);
+
 class CarriedPage extends SignalElement {
   static properties = { record: {} };
 
@@ -61,7 +66,10 @@ class CarriedPage extends SignalElement {
   render() {
     renders.push(`${this.localName}:${this.record ?? 'none'}`);
     return html`<p class="page">${this.record ?? 'none'}</p>
-      <carried-label .text=${this.record}></carried-label>`;
+      <carried-label .text=${this.record}></carried-label>
+      <a href="/items/9">Next</a>
+      <button @click=${() => deleted.push(String(this.record))}>Delete</button>
+      <input name="note" />`;
   }
 }
 
@@ -207,21 +215,23 @@ describe('the entry navigation over a carried chain', () => {
 
   /**
    * The snapshot's routes, loaded lazily. Each module defines its tag when
-   * `modules` resolves, and each resolver answers when `data` resolves.
+   * `modules` resolves, and each resolver answers when `data` resolves, with what the
+   * snapshot shows and `since` after it.
    *
    * @param {{ layout: string, page: string }} tags
    * @param {Gates} [gates]
+   * @param {string} [since]
    * @returns {RouteDef[]}
    */
-  function lazyRoutes(tags, gates = open) {
+  function lazyRoutes(tags, gates = open, since = ', live') {
     return [
       {
         path: '',
-        ...lazyLevel(tags.layout, CarriedLayout, gates, () => 'site, live'),
+        ...lazyLevel(tags.layout, CarriedLayout, gates, () => `site${since}`),
         children: [
           {
             path: 'items/:id',
-            ...lazyLevel(tags.page, CarriedPage, gates, ({ params }) => `item ${params.id ?? '?'}, live`),
+            ...lazyLevel(tags.page, CarriedPage, gates, ({ params }) => `item ${params.id ?? '?'}${since}`),
           },
         ],
       },
@@ -232,6 +242,7 @@ describe('the entry navigation over a carried chain', () => {
     restoreUrl = location.pathname + location.search;
     navigationError.value = null;
     renders.length = 0;
+    deleted.length = 0;
     performance.clearMarks(TAKEOVER_MARK);
   });
 
@@ -421,5 +432,219 @@ describe('the entry navigation over a carried chain', () => {
     assert.notOk(page.isConnected);
     assert.equal(present(shell.querySelector('main')).firstElementChild?.localName, other);
     assert.sameArray(losses(), []);
+  });
+
+  it('skips a level that renders nothing when it pairs views', async () => {
+    const { markup, tags } = await snapshotAt('/items/7');
+    const shell = mount(markup);
+    const page = present(shell.querySelector(tags.page));
+    const [layout] = lazyRoutes(tags);
+
+    app = await attachRouter(shell, [
+      { ...present(layout), children: [{ path: 'items', children: [{ ...present(layout?.children?.[0]), path: ':id' }] }] },
+    ]);
+    await settled(shell);
+
+    assert.equal(shell.querySelector(tags.page), page, 'the page is kept, though its level is the third');
+    assert.sameArray(losses(), []);
+  });
+
+  it('keeps no view for a route that mounts its own element', async () => {
+    const { markup, tags } = await snapshotAt('/items/7');
+    const shell = mount(markup);
+    const layout = present(shell.querySelector(tags.layout));
+    const page = present(shell.querySelector(tags.page));
+    const [route] = lazyRoutes(tags);
+    const own = document.createElement('div');
+
+    // The child names the carried layout's element, so pairing past its parent would hand
+    // the child a view that sits outside its outlet.
+    app = await attachRouter(shell, [
+      {
+        path: '',
+        mount: () => {
+          own.append(document.createElement('x-route-outlet'));
+          return own;
+        },
+        children: [{ ...present(route), path: 'items/:id', children: undefined }],
+      },
+    ]);
+    await settled(shell);
+
+    assert.equal(present(shell.querySelector('main')).firstElementChild, own);
+    assert.notOk(layout.isConnected);
+    assert.notOk(page.isConnected);
+    assert.equal(own.querySelector('x-route-outlet')?.firstElementChild?.localName, tags.layout);
+  });
+
+  it('keeps no view below a level whose element differs', async () => {
+    const { markup, tags } = await snapshotAt('/items/7');
+    const shell = mount(markup);
+    const page = present(shell.querySelector(tags.page));
+    const other = `other-layout-${serial}`;
+    const [layout] = lazyRoutes(tags);
+
+    app = await attachRouter(shell, [
+      { ...present(layout), ...lazyLevel(other, CarriedLayout, open, () => 'other, live') },
+    ]);
+    await settled(shell);
+
+    assert.notOk(page.isConnected, 'it sat in the old outlet');
+    assert.equal(shell.querySelector(`${other} ${tags.page} .page`)?.textContent, 'item 7, live');
+  });
+
+  it('runs no unmount on a carried view its navigation never placed', async () => {
+    const { markup, tags } = await snapshotAt('/items/7');
+    const shell = mount(markup);
+    /** @type {string[]} */
+    const unmounted = [];
+    const [layout] = lazyRoutes(tags);
+    const failing = {
+      ...present(layout),
+      unmount: (/** @type {HTMLElement} */ element) => {
+        unmounted.push(element.localName);
+      },
+      children: [
+        {
+          path: 'items/:id',
+          mount: () => {
+            throw new Error('the item failed to mount');
+          },
+        },
+      ],
+    };
+
+    await assert.rejects(() => attachRouter(shell, [failing]), 'the item failed to mount');
+    assert.sameArray(unmounted, [], 'the view never mounted');
+    assert.ok(isCarried(present(shell.querySelector(tags.layout))));
+  });
+
+  it('removes the carried chain on a URL no route matches', async () => {
+    const { markup, tags } = await snapshotAt('/items/7');
+    const shell = mount(markup);
+    holdInput();
+    for (const button of shell.querySelectorAll('button')) button.click();
+    history.replaceState(null, '', '/nowhere');
+
+    app = await attachRouter(shell, lazyRoutes(tags));
+    await settled(shell);
+
+    assert.equal(present(shell.querySelector('main')).childElementCount, 0);
+    assert.equal(losses().length, 3, 'a click in each view, and the chain');
+    assert.includes(losses()[2] ?? '', `showed <${tags.layout}>, and the entry navigation drew nothing`);
+  });
+
+  /**
+   * A carried page whose entry waits for its data, with a click on Delete and a typed
+   * note held in it. `live` lets it finish, and answers the record and the note it shows.
+   *
+   * @param {(routes: RouteDef[]) => RouteDef[]} [change] the routes this visit has
+   */
+  async function visited(change = (routes) => routes) {
+    const { markup, tags } = await snapshotAt('/items/7');
+    const data = deferred();
+    const shell = mount(markup);
+    holdInput();
+    const attaching = attachRouter(
+      shell,
+      change(lazyRoutes(tags, { modules: Promise.resolve(), data: data.promise }, '')),
+    );
+    await animationFrames(1);
+    const page = present(shell.querySelector(tags.page));
+    present(page.querySelector('button')).click();
+    /** @type {HTMLInputElement} */ (present(page.querySelector('input'))).value = 'for 7';
+    return {
+      page,
+      layout: present(shell.querySelector(tags.layout)),
+      live: async () => {
+        data.release();
+        app = await attaching;
+        await app.settled();
+        await settled(shell);
+        await animationFrames(1);
+        const note = /** @type {HTMLInputElement} */ (present(page.querySelector('input')));
+        return [page.querySelector('.page')?.textContent, note.value];
+      },
+    };
+  }
+
+  /** @param {string} url */
+  function pop(url) {
+    history.pushState(null, '', url);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }
+
+  it('repeats held input once on the record it was given to', async () => {
+    const { live } = await visited();
+    assert.sameArray(await live(), ['item 7', 'for 7']);
+    assert.sameArray(deleted, ['item 7']);
+    assert.sameArray(losses(), []);
+  });
+
+  it('compares each view with its own render, without the views inside it', async () => {
+    /** @param {'layout' | 'page'} changed */
+    const routesWith = (changed) => (/** @type {RouteDef[]} */ [layout]) => {
+      const child = present(layout?.children?.[0]);
+      const edited = { resolve: { record: () => 'edited' } };
+      return [
+        {
+          ...present(layout),
+          ...(changed === 'layout' ? edited : {}),
+          children: [{ ...child, ...(changed === 'page' ? edited : {}) }],
+        },
+      ];
+    };
+    const first = await visited(routesWith('page'));
+    present(first.layout.querySelector('button')).click();
+    await first.live();
+    assert.sameArray(deleted, ['site'], "the page's click is dropped, and the layout's isn't");
+
+    app?.stop();
+    unmountAll();
+    deleted.length = 0;
+    const second = await visited(routesWith('layout'));
+    present(second.layout.querySelector('button')).click();
+    await second.live();
+    assert.sameArray(deleted, ['item 7']);
+  });
+
+  it('never repeats held input on the record a link leads to', async () => {
+    const { page, live } = await visited();
+    present(page.querySelector('a')).click();
+    assert.sameArray(await live(), ['item 9', '']);
+    assert.sameArray(deleted, []);
+    assert.equal(losses().length, 2);
+  });
+
+  it('never repeats held input on the record back or forward leads to', async () => {
+    const { live } = await visited();
+    pop('/items/9');
+    assert.sameArray(await live(), ['item 9', '']);
+    assert.sameArray(deleted, []);
+    assert.equal(losses().length, 2);
+  });
+
+  it('never repeats held input on the record a guard sends the entry to', async () => {
+    const { live } = await visited(([layout]) => [
+      {
+        ...present(layout),
+        children: [
+          {
+            ...present(layout?.children?.[0]),
+            canActivate: ({ params }) => params.id === '9' || '/items/9',
+          },
+        ],
+      },
+    ]);
+    assert.sameArray(await live(), ['item 9', '']);
+    assert.sameArray(deleted, []);
+    assert.equal(losses().length, 2);
+  });
+
+  it('repeats held input when another navigation ends on the same record', async () => {
+    const { live } = await visited();
+    pop('/items/7#comments');
+    assert.sameArray(await live(), ['item 7', 'for 7']);
+    assert.sameArray(deleted, ['item 7']);
   });
 });

@@ -476,7 +476,7 @@ void test('a click on a prerendered page is answered once the page is live', asy
           if (url.pathname !== '/api/one') return false;
           // The data waits for the click, so the page is still carried when it lands.
           await clicked;
-          response.writeHead(200, { 'Content-Type': 'text/plain' }).end('First, live');
+          response.writeHead(200, { 'Content-Type': 'text/plain' }).end('First');
           return true;
         },
       });
@@ -492,7 +492,6 @@ void test('a click on a prerendered page is answered once the page is live', asy
         await page.waitForFunction(() => document.querySelector('named-page output')?.textContent === '1', {
           timeout: 10_000,
         });
-        assert.equal(await page.$eval('named-page h1', (title) => title.textContent), 'First, live');
       } finally {
         await browser?.close();
         await origin.close();

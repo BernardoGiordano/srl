@@ -364,8 +364,8 @@ class AppRouter {
   #committed = '';
 
   /**
-   * The views a snapshot carried into the outlet. The first navigation that places a
-   * chain keeps the ones it names. ADR-0150.
+   * The views a snapshot carried into the outlet, and what the visitor did in them. The
+   * first navigation that places a chain keeps the views it names. ADR-0150, ADR-0161.
    */
   #carried;
 
@@ -393,7 +393,7 @@ class AppRouter {
   /** @param {HTMLElement} outlet */
   constructor(outlet) {
     this.#outlet = outlet;
-    this.#carried = new CarriedChain(outlet, ROUTE_OUTLET_TAG);
+    this.#carried = new CarriedChain(outlet, ROUTE_OUTLET_TAG, pageEnvironment().url.href);
   }
 
   /**
@@ -426,7 +426,6 @@ class AppRouter {
     window.addEventListener(
       'popstate',
       () => {
-        this.#carried.leave();
         void this.#dispatch(location.href, false);
       },
       { signal: abort },
@@ -486,7 +485,6 @@ class AppRouter {
     if (options?.replace === true) history.replaceState(null, '', href);
     else history.pushState(null, '', href);
 
-    this.#carried.leave();
     void this.#dispatch(href, true);
     await this.settled();
   }
@@ -502,6 +500,7 @@ class AppRouter {
    * @returns {Promise<void>}
    */
   #dispatch(href, isPush) {
+    this.#carried.leave(href);
     return this.#remember(this.#resolve(href, isPush), performance.now());
   }
 
@@ -617,7 +616,7 @@ class AppRouter {
         if (match === null) {
           // Release before publishing the URL, so the empty screen and the route
           // state agree.
-          if (this.#frames.length > 0 || !this.#carried.empty) staged.mutated = true;
+          staged.mutated = true;
           this.#carried.drop([]);
           await this.#deactivateFrom(0);
           if (!attempt.live) return;
@@ -970,6 +969,7 @@ class AppRouter {
     // A route with `mount` builds its own element, so it keeps no view.
     const carried = this.#carried.claim(
       entering.map(({ route, tag }) => (route.mount === undefined ? tag : null)),
+      this.#committed,
     );
 
     const staging = entering.map(async (level, index) => {

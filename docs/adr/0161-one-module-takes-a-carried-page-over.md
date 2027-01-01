@@ -19,7 +19,13 @@ Two things went wrong without a word.
   lasted about 860 ms on slow 4G. A submit button was worse, because the browser loaded
   the page again with the form's fields in the URL.
 
-Seven alternatives lost.
+Holding the click brings a danger of its own, because the router keeps a carried view for
+any URL whose route names the same element. On a built application whose API held back its
+answer, a visitor pressed Delete on `/posts/hello` and then followed a link to
+`/posts/world`. The click was held for the view alone, so it ran there and deleted `world`.
+Held input therefore has to know which record it was given to.
+
+Eleven alternatives lost.
 
 - **A console warning for each loss.** A visitor's console is the wrong reader, and a
   build or a beacon can't read it.
@@ -35,6 +41,16 @@ Seven alternatives lost.
   "Delete" would reach another row.
 - **Repeat a submit without what was typed.** The live form starts empty, so the form
   would send nothing or complain.
+- **Compare each level's route parameters.** A layout would keep its input while its child
+  changes. But any view can read the whole path and the query, so its own parameters don't
+  say which record it shows.
+- **Hold `input` and `change` events.** The control already holds what came of them. Text
+  typed before the entry chunk runs leaves no event to hold, and a radio group reports
+  choices that no longer stand.
+- **Drop typed text whenever the page's text differs.** A list that gained a row would cost
+  a visitor the words they typed in the search field above it.
+- **Repeat a click whenever its control is found.** A page such as `/posts/latest` can show
+  another record under the same URL, with the same Delete button in the same place.
 - **Fail the build on a loss.** The page still works, and a route whose guard depends on
   the visitor loses its view by design.
 
@@ -50,21 +66,69 @@ Seven alternatives lost.
   replaces, each leave a `srl:takeover` User Timing mark. Its `detail.message` names both
   sides. A visitor who leaves for another page before the commit causes none.
 
+### What is held
+
 `startApplication` first calls `holdInput`, which listens in the capture phase when the
 document has carried hosts.
 
-- A click on a carried element is held, and nobody else sees it. One click is kept per
-  element.
-- A changed control is remembered, and its value is read when its part of the page is
-  about to be drawn again.
-- When a view or an outermost host has rendered, its changed controls get their values
-  with `input` and `change` events, and the one that had the focus gets it back. Then each
-  click is dispatched on the live element.
+- A click on a carried element is held, and nobody else sees it. So is a submit, which is
+  what Enter does in a form without a submit button.
+- One event is kept per element, in the order of the last one. Day, Week, Day ends on Day.
+- Fields need no listener. Their values are read when their part of the page is about to be
+  drawn again, and compared with what the document gave them. A change made before the
+  entry chunk ran counts, and a field left as it was gets nothing.
+- Each held event also keeps the values the fields had when it came, so a submit sends what
+  the visitor saw.
+- Links, labels, fields, summaries and popover buttons are left to the browser, and so is a
+  button of a form that names an `action`.
+
+### Which record it belongs to
+
+`CarriedChain` holds the routed views together with what was done in them, and it answers
+for one page, the URL the document was loaded for. The router tells it three things.
+`leave(href)` says what the visitor asked for, `claim(tags, href)` what the navigation is
+about to place, and `drop(placed)` what it placed.
+
+The path and the query name a page. Any other page refuses the input of every carried view,
+layouts included.
+
+| The navigation | Held input |
+|---|---|
+| Another path or other route parameters | Dropped |
+| Another query | Dropped |
+| Another fragment, or a trailing slash more or less | Repeated |
+| The same URL again, which supersedes the entry | Repeated |
+| Back or forward | As the URL it leads to says |
+| Away and back again before the page was live | Dropped, because the visitor moved on |
+| A guard or a route sends the entry to another page | Dropped |
+
+The chain keeps refusing while it repeats. A repeated click that navigates, or a link
+followed in between, stops the rest.
+
+The same URL can also show other data than the document did. The document doesn't hold its
+data, so the module compares what the view says before and after.
+
+- A click or a submit needs the same text, and links and images that point to the same
+  places. It acts on what the visitor saw, and the visitor can press again.
+- A typed value needs the same `<h1>`. Most fields change nothing until they are sent, and
+  the visitor can't get the words back. A page that is live in another language than the
+  document's has a translated title, so there the title isn't compared.
+- A shell around the routed views is compared by neither. It shows no record, and it greets
+  a visitor the document didn't know.
+
+### How it is repeated
+
+- When a view or an outermost host has rendered, the control that had the focus gets it
+  back, unless something else took it. A view that only moved keeps its focus too.
+- Then everything held is repeated in order. A text field or a select gets its value with
+  `input` and `change`. A checkbox or a radio button is clicked if its state differs,
+  because a handler may listen for the click.
+- A click by a pointer is repeated with the press before it, from `pointerdown` to
+  `mouseup`, because some components answer the press. The combobox opens on it.
 - The live element is found by its path. An element with a sibling of its own tag must
-  also have the same text, and the control itself the same label and content. A
-  difference drops the input and leaves a mark.
-- Links, labels, fields and popover buttons are left to the browser, and so is a button of
-  a form that names an `action`.
+  also have the same text, and the control itself the same label and content.
+- Whatever isn't repeated leaves a mark that names its element and the reason, and never
+  what was typed.
 
 A build loads each finished document once more, as a first visit, and prints each mark as a
 `runtime/takeover` warning. `srl prerender` doesn't. The development client reports the
@@ -73,14 +137,28 @@ same marks from its page.
 ## Consequences
 
 - The router and the elements ask one module, and a takeover bug has one place to be.
-- A click before the entry chunk runs is still lost.
+- A click before the entry chunk runs is still lost. Text typed and choices made then are
+  kept.
 - A held click arrives with `isTrusted` false. What needs the visitor's own gesture, such
   as opening a window, works only while the browser still counts it.
 - State typed into a carried page survives when the control is drawn in the same place.
-  This closes that case of ADR-0150. A file input and an editable element lose theirs.
+  This closes that case of ADR-0150. A file input and an editable element lose theirs, and
+  a `<details>` or a popover the visitor opened closes.
 - A handler on a live element around a carried one sees a held click only when it is
-  repeated.
+  repeated. It sees the press twice, once as it happens and once repeated.
+- A view whose text follows the clock or the visitor answers no held click, because its
+  text differs from the document's each time. The visitor has to press again.
+- Two records with the same text, links and images under one URL look the same, and a held
+  click runs on the second. A typed value reaches the second under the same `<h1>`, and a
+  field that saves on `change` then saves it there. A route that names its record in the path or the query has neither
+  problem.
+- A held click that changes the record without a navigation is followed by the next held
+  click, as the visitor's own would be.
+- Keys are held only where they type or submit. In the collection that leaves the arrow
+  keys of a combobox, Enter or Space on a table row, and the arrow keys that resize or move
+  a column. Drags are lost too, such as a column's resize handle.
 - The check adds one page load per route to a build.
 - A page whose entry navigation fails stays inert, and what was held is never repeated.
+- The library grew by about 0.6 KB minified with gzip for the rules on records and order.
 - Reopen this if a held click must cover the time before the entry chunk, which needs a
-  second hashed inline script.
+  second hashed inline script, or if a document can name the record it shows.

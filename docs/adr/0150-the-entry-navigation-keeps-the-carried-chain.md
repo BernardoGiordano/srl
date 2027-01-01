@@ -64,7 +64,8 @@ point. Each mount point's only child is the next view, and that view's
   levels in order, skipping componentless levels. A level keeps the view whose tag is
   its element. Pairing stops at the first level that differs or has `mount`.
 - A kept view receives the level's data while it waits, and `#place` releases it in
-  its outlet.
+  its outlet. Another URL may name the same element, so keeping the view doesn't keep what
+  the visitor did in it (ADR-0161).
 - The carried views no level kept are removed when the chain is placed.
 - A navigation superseded before its commit leaves the chain to the next one.
 - A failed entry navigation leaves the chain waiting, so the snapshot stays on
@@ -81,7 +82,8 @@ chain as any old screen.
   again on entry. The snapshot shows in between, and the page then shows current
   data.
 - A carried view is inert until the commit. A link in it still reaches the router,
-  which supersedes the entry. A click on any other control is held and repeated
+  which supersedes the entry. A click on any other control is held, and repeated if the
+  view still shows the same page
   ([ADR-0161](0161-one-module-takes-a-carried-page-over.md)).
 - A carried host whose ancestor host never takes over keeps its snapshot. That
   happens only when the ancestor's module never loads.

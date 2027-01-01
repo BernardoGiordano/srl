@@ -6,6 +6,7 @@ import { alive, watch } from './alive.js';
 import { ended, lasting } from './lasting.js';
 import { NamedPage } from './named-page.js';
 import { OncePage } from './once-page.js';
+import { PostPage } from './post-page.js';
 
 /**
  * What `/api<path>` says, as text.
@@ -78,6 +79,11 @@ export class AppRoot extends SignalElement {
         resolve: {
           name: () => import('./timers.js').then((m) => (location.search === '?wait' ? m.warm : 'cold')),
         },
+      },
+      {
+        path: 'posts/:id',
+        component: PostPage,
+        resolve: { name: (context) => named(`/posts/${String(context.params.id)}`)(context) },
       },
       ...['', 'one', 'two', 'three', 'beside'].map((path) => ({
         path,

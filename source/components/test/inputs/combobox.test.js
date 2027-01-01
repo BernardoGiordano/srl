@@ -1,3 +1,6 @@
+import { SignalElement } from '@core/elements/signal-element.js';
+import { holdInput } from '@core/elements/takeover.js';
+import { html } from 'lit';
 import { assert, mount, present, settled, unmountAll } from '../../../lib/test/harness.js';
 import { useStandardText } from '../standard-text.js';
 import '@components/inputs/ui-combobox.js';
@@ -44,6 +47,14 @@ async function press(combobox, key) {
   );
   await settled(combobox);
 }
+
+/** A page a document can carry, with a combobox in its render. */
+class ComboboxPage extends SignalElement {
+  render() {
+    return html`<ui-combobox .options=${OPTIONS}></ui-combobox>`;
+  }
+}
+customElements.define('combobox-page', ComboboxPage);
 
 describe('ui-combobox', () => {
   // "No results", "Clear all", "Remove" and the spinner's name are standard text
@@ -312,4 +323,36 @@ describe('ui-combobox', () => {
     await settled(combobox);
     assert.notOk(combobox.open);
   });
+
+  /** @type {ReadonlyArray<[string, (page: HTMLElement) => void]>} */
+  const early = [
+    ['presses its frame', (page) => {
+      const frame = present(page.querySelector('[data-ui-part="combobox-control"]'));
+      frame.dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    }],
+    ['enters its field', (page) => {
+      /** @type {HTMLElement} */ (present(page.querySelector('input'))).focus();
+    }],
+  ];
+  for (const [index, [what, act]] of early.entries()) {
+    it(`opens once it is live for a visitor who ${what} on a prerendered page`, async () => {
+      const rendered = mount('<combobox-page></combobox-page>');
+      await settled(rendered);
+      const tag = `combobox-page-${String(index)}`;
+      const markup = rendered.outerHTML.replaceAll('combobox-page', tag);
+      unmountAll();
+
+      const page = mount(markup);
+      holdInput();
+      act(page);
+      customElements.define(tag, class extends ComboboxPage {});
+      await settled(page);
+      await new Promise((resolve) => setTimeout(resolve));
+      await settled(page);
+
+      const combobox = /** @type {UiCombobox} */ (present(page.querySelector('ui-combobox')));
+      assert.ok(combobox.open);
+      assert.equal(optionElements(combobox).length, OPTIONS.length);
+    });
+  }
 });
