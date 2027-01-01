@@ -36,8 +36,9 @@ first read in each scope.
 
 - A browser has one scope per tab and installs nothing.
 - A server calls `useScopeCarrier(new AsyncLocalStorage())` once, and runs each request
-  in `runInScope(body)`. The library names only the two methods it calls, `getStore`
-  and `run`.
+  in `runInScope(body)`. The library names only the three methods it calls, `getStore`,
+  `run` and an optional `exit`. `exit` runs what every request shares, such as the read of a
+  template, outside the request that asked (ADR-0165).
 - A new scope is empty. It inherits nothing from the process or from another scope.
 - `runInScope` throws without a carrier, because `body` would run in shared state.
 - `scopedSignal(build)` is one exported signal with a value per scope. It extends

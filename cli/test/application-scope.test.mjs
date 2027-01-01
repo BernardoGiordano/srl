@@ -14,7 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 register('./support/core-modules.mjs', import.meta.url);
 
-const { runInScope, scoped, useScopeCarrier } = await import('@core/foundation/scope.js');
+const { outsideScope, runInScope, scoped, useScopeCarrier } = await import('@core/foundation/scope.js');
 const { computed, effect, scopedSignal, signal } = await import('@core/foundation/reactive.js');
 const { pageEnvironment, requestEnvironment, useEnvironment } = await import('@core/foundation/environment.js');
 const { inject, provide, token } = await import('@core/foundation/inject.js');
@@ -150,6 +150,35 @@ void test('each request resolves the system theme without configuring one', asyn
       ),
     );
     assert.deepEqual(themes, ['dark', 'light']);
+  } finally {
+    useScopeCarrier();
+  }
+});
+
+void test('work that every request shares runs in none of them, however long it takes', async () => {
+  const state = scoped(() => ({ of: 'the process' }));
+  const shared = async () => {
+    await delay(1);
+    return state().of;
+  };
+  assert.equal(await outsideScope(shared), 'the process', 'a tab has one scope');
+
+  /** @type {AsyncLocalStorage<import('@core/foundation/types.js').ApplicationScope>} */
+  const storage = new AsyncLocalStorage();
+  try {
+    useScopeCarrier(storage);
+    await runInScope(async () => {
+      state().of = 'a request';
+      assert.equal(await outsideScope(shared), 'the process');
+      assert.equal(await shared(), 'a request');
+    });
+
+    // A carrier without `exit` keeps the request that asked.
+    useScopeCarrier({ getStore: () => storage.getStore(), run: (scope, body) => storage.run(scope, body) });
+    await runInScope(async () => {
+      state().of = 'a request';
+      assert.equal(await outsideScope(shared), 'a request');
+    });
   } finally {
     useScopeCarrier();
   }

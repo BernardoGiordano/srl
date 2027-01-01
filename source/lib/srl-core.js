@@ -36,7 +36,7 @@ import '@core/foundation/paths.js';
 import '@core/foundation/pins.js';
 export * from '@core/foundation/reactive.js';
 export * from '@core/foundation/resource.js';
-export * from '@core/foundation/scope.js';
+export { useScopeCarrier, runInScope, scoped } from '@core/foundation/scope.js';
 export * from '@core/http/client.js';
 export * from '@core/localization/i18n.js';
 import '@core/navigation/attachment.js';

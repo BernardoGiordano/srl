@@ -489,19 +489,18 @@ void test('what a module starts outlives the page that loaded it, and fails none
   }
 });
 
-void test('a page leaves memory once it is answered', async () => {
+void test('a page leaves memory once it is answered, whatever host asked for it', async () => {
   // A thread started from here on has `gc`, which the page at /alive calls.
   setFlagsFromString('--expose-gc');
   const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream], threads: 1 });
+  let hosts = 0;
   /** @param {string} path */
   const visit = async (path) => {
-    const response = await renderer.respond(new Request(`https://shop.example${path}`));
+    hosts += 1;
+    const response = await renderer.respond(new Request(`https://shop${String(hosts)}.example${path}`));
     return { status: response.status, html: await response.text() };
   };
   try {
-    // The template cache keeps the page that filled it, so the first page isn't counted.
-    await visit('/');
-
     const paths = ['/one', '/two', '/session', '/gone', '/nowhere', '/once', '/three'];
     const pages = await Promise.all([...paths, ...paths].map(visit));
     const statuses = [200, 200, 200, 410, 404, 302, 500];
@@ -509,8 +508,7 @@ void test('a page leaves memory once it is answered', async () => {
 
     const { status, html } = await visit('/alive');
     assert.equal(status, 200);
-    const held = String(shown(html).name).split(' ');
-    assert.deepEqual(held.filter((path) => paths.includes(path)), []);
+    assert.equal(shown(html).name, '');
   } finally {
     await renderer.close();
   }

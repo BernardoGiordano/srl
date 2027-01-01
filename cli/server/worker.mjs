@@ -200,6 +200,7 @@ async function load(directory) {
       currentPage().scope = scope;
       return body();
     },
+    exit: (body) => (job.isolated ? body() : outsidePages(body)),
   });
   return served;
 }

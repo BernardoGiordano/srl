@@ -63,6 +63,23 @@ export function runInScope(body) {
 }
 
 /**
+ * Run `body` in no request's scope, and return what it returns. What it starts and awaits
+ * stays outside too.
+ *
+ * It is for state every request shares, such as a template's source. A server ends what a
+ * request started when it answers, and the next request may still need this. In a tab it
+ * only calls `body`. ADR-0165.
+ *
+ * @template T
+ * @param {() => T} body
+ * @returns {T}
+ * @internal
+ */
+export function outsideScope(body) {
+  return carrier?.exit === undefined ? body() : carrier.exit(body);
+}
+
+/**
  * Declare module state that belongs to a scope, and return the call that reads it.
  * `build` runs once per scope, on the first read.
  *

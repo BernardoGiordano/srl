@@ -51,11 +51,13 @@ export type ApplicationScope = Map<object, object>;
 /**
  * Carries a scope through asynchronous work. Node's `AsyncLocalStorage` is one.
  *
- * `getStore` answers undefined outside `run`.
+ * `getStore` answers undefined outside `run`. `exit` runs its body as if outside `run`, for
+ * state every request shares. Without it, such a body runs in the request that asked.
  */
 export interface ScopeCarrier {
   getStore(): ApplicationScope | undefined;
   run<T>(scope: ApplicationScope, body: () => T): T;
+  exit?<T>(body: () => T): T;
 }
 
 /**

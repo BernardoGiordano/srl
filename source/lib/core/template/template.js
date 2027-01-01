@@ -24,7 +24,9 @@ import { compileParsed } from '@core/template/expression.js';
 import { FOR_LOCALS } from '@core/template/dialect.js';
 import { readTemplate } from '@core/template/reader.js';
 import { effect } from '@core/foundation/reactive.js';
+import { rootRelative } from '@core/foundation/paths.js';
 import { pinned } from '@core/foundation/pins.js';
+import { outsideScope } from '@core/foundation/scope.js';
 import { beginBindingUpdate, labelBinding } from '@core/diagnostics/updates.js';
 import {
   attributeSinkFor,
@@ -119,6 +121,23 @@ const revisedByUrl = new Map();
 const groupByTemplate = new Map();
 
 /**
+ * What a template is kept under, which is its path when it is of the page's own origin. A
+ * server answers for any host name it is asked by, and every page it renders shares these
+ * caches. ADR-0165.
+ *
+ * @param {string | URL} url
+ * @returns {string}
+ */
+function templateKey(url) {
+  const base = new URL(document.baseURI);
+  const target = new URL(url, base);
+  return target.origin === base.origin ? rootRelative(target) : target.href;
+}
+
+/** Where a template is, for a request or a message. @param {string} key From `templateKey`. */
+const templateUrl = (key) => new URL(key, document.baseURI).href;
+
+/**
  * Load and compile a template, once per URL.
  *
  * The promise is cached, so two components mounting together share one compile.
@@ -127,7 +146,7 @@ const groupByTemplate = new Map();
  * @returns {Promise<CompiledTemplate>}
  */
 export function loadTemplate(url) {
-  const href = new URL(url, document.baseURI).href;
+  const href = templateKey(url);
 
   let pending = byUrl.get(href);
   if (pending === undefined) {
@@ -144,13 +163,16 @@ export function loadTemplate(url) {
  * A seeded bundle returns a string synchronously. A rejection stays cached, so one
  * 404 isn't repeated for every component that mounts.
  *
- * @param {string} href Already resolved against `document.baseURI`.
+ * The request belongs to no visitor, because every page a server renders shares its
+ * answer and the page that asked first may end before it comes. ADR-0165.
+ *
+ * @param {string} href From `templateKey`.
  * @returns {string | Promise<string>}
  */
 function sourceOf(href) {
   let source = sourceByUrl.get(href);
   if (source === undefined) {
-    source = fetchSource(href);
+    source = outsideScope(() => fetchSource(href));
     sourceByUrl.set(href, source);
   }
   return source;
@@ -164,10 +186,11 @@ function sourceOf(href) {
  * @returns {Promise<string>}
  */
 async function fetchSource(href) {
-  const response = await fetch(href, pinned(href));
+  const url = templateUrl(href);
+  const response = await fetch(url, pinned(url));
   if (!response.ok) {
     throw new Error(
-      `Cannot load template ${href}: ${String(response.status)} ${response.statusText}`,
+      `Cannot load template ${url}: ${String(response.status)} ${response.statusText}`,
     );
   }
   return response.text();
@@ -191,7 +214,7 @@ async function fetchSource(href) {
  */
 export function prefetchTemplates(urls) {
   for (const url of urls) {
-    const href = new URL(url, document.baseURI).href;
+    const href = templateKey(url);
     // Starting a template counts as starting its group, so the entry group isn't
     // started again by its first component.
     groupByTemplate.delete(href);
@@ -215,7 +238,7 @@ export function prefetchTemplates(urls) {
  */
 export function registerTemplateGroups(groups) {
   for (const urls of Object.values(groups)) {
-    const group = urls.map((url) => new URL(url, document.baseURI).href);
+    const group = urls.map((url) => templateKey(url));
     for (const href of group) groupByTemplate.set(href, group);
   }
 }
@@ -226,7 +249,7 @@ export function registerTemplateGroups(groups) {
  * The group includes the template itself, so the request started here is the one
  * the caller awaits. The rest of the group belongs to the chunk evaluating now.
  *
- * @param {string} href Already resolved against `document.baseURI`.
+ * @param {string} href From `templateKey`.
  */
 function startTemplateGroup(href) {
   const group = groupByTemplate.get(href);
@@ -240,7 +263,7 @@ function startTemplateGroup(href) {
 async function fetchAndCompile(href) {
   const source = await sourceOf(href);
   // A revision published while this request was in flight wins. ADR-0111.
-  return revisedByUrl.get(href) ?? compileTemplate(source, href, ownerByUrl.get(href) ?? undefined);
+  return revisedByUrl.get(href) ?? compileTemplate(source, templateUrl(href), ownerByUrl.get(href) ?? undefined);
 }
 
 /**
@@ -259,11 +282,11 @@ async function fetchAndCompile(href) {
  * @param {string | URL} [within] The base every key must resolve under.
  */
 export function seedTemplates(sources, within) {
-  const base = within === undefined ? undefined : new URL(within, document.baseURI).href;
+  const base = within === undefined ? undefined : templateKey(within);
   const entries = Object.entries(sources).map(([url, source]) => {
-    const href = new URL(url, document.baseURI).href;
+    const href = templateKey(url);
     if (base !== undefined && !href.startsWith(base)) {
-      throw new Error(`A template bundle confined to ${base} names ${href}, which is outside it.`);
+      throw new Error(`A template bundle confined to ${templateUrl(base)} names ${templateUrl(href)}, which is outside it.`);
     }
     return /** @type {const} */ ([href, source]);
   });
@@ -288,13 +311,13 @@ export function seedTemplates(sources, within) {
  * @returns {Promise<void>}
  */
 export async function attachTemplate(ctor, url, owner) {
-  const href = new URL(url, document.baseURI).href;
+  const href = templateKey(url);
   const claimed = ownerByUrl.get(href);
   if (claimed === undefined) {
     ownerByUrl.set(href, owner ?? null);
   } else if (claimed !== (owner ?? null)) {
     throw new Error(
-      `${href} already renders ${claimed === null ? 'for an unstyled class' : `for <${claimed}>`}, ` +
+      `${templateUrl(href)} already renders ${claimed === null ? 'for an unstyled class' : `for <${claimed}>`}, ` +
         `so it cannot also render ${owner === undefined ? 'unstyled' : `for <${owner}>`}. A styled ` +
         'Element stamps its own markup, and one template has one compile. ADR-0119.',
     );
@@ -359,10 +382,10 @@ export function templateFor(ctor) {
  *   asked for that URL, and the next component to mount fetches the edited file.
  */
 export function reviseTemplate(url, source) {
-  const href = new URL(url, document.baseURI).href;
+  const href = templateKey(url);
   if (!sourceByUrl.has(href)) return false;
 
-  const compiled = compileTemplate(source, href, ownerByUrl.get(href) ?? undefined);
+  const compiled = compileTemplate(source, templateUrl(href), ownerByUrl.get(href) ?? undefined);
 
   sourceByUrl.set(href, source);
   revisedByUrl.set(href, compiled);
