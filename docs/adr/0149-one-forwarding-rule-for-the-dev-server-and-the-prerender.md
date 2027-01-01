@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-13
-- Affects: `cli/origin/forwarding.mjs`, `cli/dev/serve.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/build.mjs`, `cli/bin/srl.mjs`
+- Affects: `cli/origin/forwarding.mjs`, `cli/dev/serve.mjs`, `cli/server/host.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/build.mjs`, `cli/bin/srl.mjs`
 
 ## Context
 
@@ -43,7 +43,8 @@ its own `route`.
   headers go out before the body, so an event stream opens before its first event.
 - Each request has a connection of its own. An upstream may close an idle one just as a
   request is written to it, and a write lost that way can't be sent again.
-- `srl serve --proxy` forwards every method and upgrades (ADR-0134).
+- `srl serve --proxy` and the host of a built artifact forward every method and upgrades
+  (ADR-0134, ADR-0164).
 - `srl build --proxy` takes the same value, repeatable, and needs `--prerender`.
   `prerenderStage(routes, { upstreams })` receives the list.
 - The prerender's forwarding is read-only. Any method but GET and HEAD, and any upgrade,

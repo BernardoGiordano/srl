@@ -4,18 +4,17 @@
  * Serving one srl application is a small, exact set of rules. Resolve a URL through
  * an ordered mount table, refuse anything that climbs out of a mount, answer a
  * directory with its `index.html`, fall back to the application document for a
- * navigation, and name the type by extension. Four servers in this repository need
- * that set, which are `cli/dev/serve.mjs`, `tools/benchmark/origin.mjs`,
- * `cli/test/support/artifact-origin.mjs` and the mount middleware in
- * `web-test-runner.config.mjs`. ADR-0075.
+ * navigation, and name the type by extension. The dev server, the host of a built artifact
+ * (`cli/server/host.mjs`), the prerender, the benchmark and the test origins all need that
+ * set. ADR-0075.
  *
- * This module owns the rules. Each of the four states only what makes it different,
- * through four options.
+ * This module owns the rules. Each server states only what makes it different, through
+ * four options.
  *
  *   route       the adapter's own endpoints, consulted before anything static
  *   transform   a body to send instead of the file's bytes
  *   headers     extra response headers for a static hit
- *   fallback    the document a navigation with no file gets
+ *   fallback    the document a navigation with no file gets, or a function that answers it
  *
  * Admission comes before all of them. A request whose Host names another site is
  * refused before any route or mount sees it, because a page that rebinds its own
@@ -30,14 +29,14 @@
  * `no-cache` means it will on every reload. ADR-0081.
  *
  * There is no proxy option, and there must not be one. `forwarding.mjs` holds the
- * forwarding rule, and the two adapters that forward, the dev server and the
- * prerender, call it from their own `route` (ADR-0149). A `route` runs before the
+ * forwarding rule, and the adapters that forward, which are the dev server, the
+ * prerender and the host, call it from their own `route` (ADR-0149). A `route` runs before the
  * method check and the mounts, which is what a proxy needs, because a
  * `POST /api/session` must not be answered 405 by a server that is right to refuse a
  * `POST` of a stylesheet. An origin whose interface grew a `proxy` parameter would
- * carry two callers' deployments in every caller's signature.
+ * carry its callers' deployments in every caller's signature.
  *
- * Published, unlike the four servers it stands in for. A repository that installs
+ * Published, and named in the testing guide. A repository that installs
  * the toolchain gets `@srljs/core/testing/harness.js`, and this is what runs it.
  */
 
@@ -47,7 +46,7 @@ import { isIP } from 'node:net';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
-import { contentType } from '../package/interface.mjs';
+import { MIME, contentType } from '../package/interface.mjs';
 
 /** @import { IncomingMessage, ServerResponse } from 'node:http' */
 /** @import { ListenOptions, Mount, MountMatch, Origin, OriginOptions, RunningOrigin } from './types.js' */
@@ -96,11 +95,15 @@ export function requestUrl(request) {
  * does not change. A transform that wants revalidation states its own `ETag` in
  * `Representation.headers`, where it knows what it built.
  *
+ * `revision` tells two deploys apart whose files share a size and a time.
+ *
  * @param {import('node:fs').Stats} stats
+ * @param {string | undefined} revision
  * @returns {string}
  */
-function entityTag(stats) {
-  return `W/"${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`;
+function entityTag(stats, revision) {
+  const of = revision === undefined ? '' : `${revision}-`;
+  return `W/"${of}${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`;
 }
 
 /**
@@ -334,18 +337,30 @@ function refuse(response, status, text, headers = {}) {
  * Whether a request with no file behind it is a navigation, and so the one kind of
  * request the history fallback may answer with the application document.
  *
- * Both halves matter. A missing `.js` must stay a 404, or a typo in an import
- * silently returns HTML and the error becomes `Unexpected token '<'` somewhere
- * unrelated; and a `fetch` of a missing JSON endpoint must not be handed a page
- * either, which is what the `Accept` half refuses.
+ * A path that names a file type is never one. A missing `.js` must stay a 404, or a typo
+ * in an import silently returns HTML and the error becomes `Unexpected token '<'`
+ * somewhere unrelated. A dot alone names no type, so `/releases/1.3` is a page.
+ *
+ * A browser asks for `text/html` when it navigates. A crawler or a link preview asks for
+ * anything at all, and so does a page's `fetch`, which must not be handed a page for a
+ * missing JSON endpoint. The browser marks that one with `Sec-Fetch-Mode`. A well-known
+ * URI (RFC 8615) is asked for by programs, which read a 404 as "not offered".
  *
  * @param {IncomingMessage} request
  * @param {string} pathname
  * @returns {boolean}
  */
-function isNavigation(request, pathname) {
-  if (extname(pathname) !== '') return false;
-  return (request.headers.accept ?? '').includes('text/html');
+function isNavigation({ headers }, pathname) {
+  const extension = extname(pathname).toLowerCase();
+  if (MIME.has(extension)) return false;
+  const accept = headers.accept?.trim() ?? '*/*';
+  if (accept.includes('text/html')) return true;
+  return (
+    accept === '*/*' &&
+    extension === '' &&
+    headers['sec-fetch-mode'] === undefined &&
+    !pathname.startsWith('/.well-known/')
+  );
 }
 
 /**
@@ -387,7 +402,7 @@ export function createOrigin(options) {
   const transform = options.transform ?? null;
   const route = options.route ?? null;
   const allowedHosts = options.allowedHosts ?? [];
-  const fallbackRoot = fallback === null ? null : owningRoot(fallback, mounts);
+  const fallbackRoot = typeof fallback === 'string' ? owningRoot(fallback, mounts) : null;
 
   /**
    * Each mount's directory with its symlinks resolved, kept once found, because a
@@ -468,6 +483,10 @@ export function createOrigin(options) {
         else refuse(response, 404, 'Not found');
         return;
       }
+      if (typeof fallback === 'function') {
+        await fallback(request, response, url);
+        return;
+      }
       file = fallback;
       root = fallbackRoot;
       stats = await statOrNull(file);
@@ -496,7 +515,7 @@ export function createOrigin(options) {
         ...NO_STORE,
         // Before the adapter's, so an adapter that wants a validator of its own for
         // a body it built states one and wins.
-        ...(representation === null ? { ETag: entityTag(opened) } : {}),
+        ...(representation === null ? { ETag: entityTag(opened, options.revision) } : {}),
         ...headersFor(url.pathname, file),
         ...representation?.headers,
       };
@@ -530,16 +549,16 @@ export function createOrigin(options) {
  * The same origin, bound to a port.
  *
  * The listen-and-close dance is the same everywhere. Bind, ask which port that was,
- * refuse a non-TCP address, and close all connections before closing the server.
+ * refuse a non-TCP address, and end every connection before the server counts as closed.
  * Getting the last part wrong is a suite that hangs after its assertions have
- * passed.
+ * passed. With `grace`, the answers under way may first take that many milliseconds to end.
  *
  * @param {OriginOptions} options
  * @param {ListenOptions} [listenOptions]
  * @returns {Promise<RunningOrigin>}
  */
 export async function serveOrigin(options, listenOptions = {}) {
-  const { port = 0, host = '127.0.0.1', failed } = listenOptions;
+  const { port = 0, host = '127.0.0.1', grace = 0, failed } = listenOptions;
   const origin = createOrigin(options);
 
   const server = createServer((request, response) => {
@@ -549,6 +568,14 @@ export async function serveOrigin(options, listenOptions = {}) {
       if (response.headersSent) response.destroy();
       else refuse(response, 500, body ?? 'Internal error');
     });
+  });
+
+  // Kept here, because a connection that was upgraded has left the server's own list.
+  /** @type {Set<import('node:net').Socket>} */
+  const sockets = new Set();
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
   });
 
   await new Promise((done, refused) => {
@@ -568,8 +595,20 @@ export async function serveOrigin(options, listenOptions = {}) {
     server,
     close: () =>
       new Promise((done) => {
-        server.closeAllConnections();
-        server.close(() => done(undefined));
+        const end = () => {
+          for (const socket of sockets) socket.destroy();
+        };
+        // A kept connection whose last answer ends meanwhile would wait for another request.
+        const idle = setInterval(() => {
+          server.closeIdleConnections();
+        }, 20);
+        const late = setTimeout(end, grace);
+        server.close(() => {
+          clearInterval(idle);
+          clearTimeout(late);
+          done(undefined);
+        });
+        if (grace === 0) end();
       }),
   };
 }

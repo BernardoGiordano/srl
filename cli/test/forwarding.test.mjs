@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -218,6 +219,33 @@ void test('an upstream that stops mid-answer ends the answer, and one that close
     await origin.close();
     api.closeAllConnections();
     api.close();
+  }
+});
+
+void test('an upload no upstream takes is read to its end, so its connection answers again', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'forwarding-'));
+  const forwards = forwarding([parseUpstream('/api=http://127.0.0.1:1')]);
+  const origin = await serveOrigin({ mounts: [['/', dir]], route: forwards.route });
+  const upload = 'x'.repeat(4_000_000);
+  const socket = connect(origin.port, '127.0.0.1');
+  try {
+    const statuses = await new Promise((done, failed) => {
+      let answers = '';
+      socket.setTimeout(2000, () => { failed(new Error(`only answered ${answers}`)); });
+      socket.on('error', failed).on('data', (chunk) => {
+        answers += String(chunk);
+        const seen = [...answers.matchAll(/^HTTP\/1\.1 (\d+)/gmu)].map(([, status]) => status);
+        if (seen.length === 2) done(seen);
+      });
+      socket.write(`POST /api/upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: ${String(upload.length)}\r\n\r\n`);
+      socket.write(upload);
+      socket.write('GET /missing.js HTTP/1.1\r\nHost: localhost\r\n\r\n');
+    });
+    assert.deepEqual(statuses, ['502', '404']);
+  } finally {
+    socket.destroy();
+    await origin.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

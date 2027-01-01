@@ -8,7 +8,7 @@
 
 import { FALLBACK, PUBLIC, REPORT_VERSION } from '../../delivery/artifact-report.mjs';
 
-/** @import { ArtifactFile, ShellArtifactReport } from '../../delivery/artifact-report.mjs' */
+/** @import { ArtifactFile, RemoteArtifactReport, ShellArtifactReport } from '../../delivery/artifact-report.mjs' */
 
 export const IMPORT_MAP_HASH = 'sha256-3q2+7w==';
 
@@ -101,4 +101,53 @@ export function prerenderedReport() {
     files: [...report.files, login],
     totals: { files: 3, bytes: 30, gzip: 24, brotli: 21 },
   };
+}
+
+/**
+ * A Remote's report, under the same rules.
+ *
+ * @returns {RemoteArtifactReport}
+ */
+export function remoteReport() {
+  const base = '/remotes/billing/0000000000000000000000000000000000000000/';
+  const url = `${base}assets/remote-entry-abcd1234.js`;
+  const shell = shellReport();
+  return /** @type {RemoteArtifactReport} */ ({
+    version: REPORT_VERSION,
+    kind: 'remote',
+    experimental: true,
+    root: '.',
+    public: PUBLIC,
+    base,
+    app: 'example',
+    name: 'billing',
+    release: shell.release,
+    target: shell.target,
+    cache: shell.cache,
+    entry: 'assets/remote-entry-abcd1234.js',
+    chunks: [
+      {
+        path: 'assets/remote-entry-abcd1234.js',
+        entry: true,
+        dynamicEntry: false,
+        facade: 'example/remotes/billing/main.js',
+        imports: [],
+        dynamicImports: [],
+        modules: ['example/remotes/billing/main.js'],
+      },
+    ],
+    chain: { depth: 1, path: ['assets/remote-entry-abcd1234.js'] },
+    remote: {
+      name: 'billing',
+      url,
+      integrity: `sha384-${'A'.repeat(64)}`,
+      assets: [{ type: 'module', url, integrity: `sha384-${'A'.repeat(64)}` }],
+      shared: ['@core/'],
+      locales: [`${base}i18n/{locale}.json`],
+      templateFiles: [`${base}assets/templates/ui-card-abcd1234abcd1234.html`],
+    },
+    templates: shell.templates,
+    files: shell.files,
+    totals: shell.totals,
+  });
 }

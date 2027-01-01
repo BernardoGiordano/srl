@@ -43,6 +43,8 @@ that file.
   whether the served directory holds its build.
 - `verify-http` requests a path no document can have and expects the fallback's bytes. It
   accepts a 404 there, because a host may send the fallback as its error page.
+- A host that renders pages answers `/` from `index.html` only when that file isn't the
+  fallback's copy (ADR-0164).
 
 This replaces the parts of ADR-0144 and ADR-0148 that kept `/` as the fallback.
 

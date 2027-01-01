@@ -193,7 +193,7 @@ void test('a target is a path whatever it starts with, and a whole URL gives its
     await withOrigin({ mounts, route, fallback: join(appDir, 'index.html') }, async (url) => {
       // A URL parser reads `host` as a host here, and would answer with /main.js.
       assert.equal((await ask(url, '//host/main.js')).status, 404);
-      assert.equal((await ask(url, '//[')).status, 404, 'a path that is no URL after a base');
+      assert.equal((await ask(url, '//[')).body, '<!doctype html><body>application</body>\n');
       assert.deepEqual(routed, ['//host/main.js', '//[']);
 
       assert.deepEqual(await ask(url, 'http://other.example/main.js?v=1'), {
@@ -258,7 +258,66 @@ void test('the history fallback answers navigations and nothing else', async () 
 
       // And a fetch of a missing endpoint must not be handed a page either.
       assert.equal((await fetch(`${url}/orders/42`)).status, 404);
+
+      // A dot names no file type by itself, and a type is one this origin serves.
+      assert.equal((await fetch(`${url}/releases/1.3`, NAVIGATION)).status, 200);
+      assert.equal((await fetch(`${url}/gone.HTML`, NAVIGATION)).status, 404);
+
+      // A link preview asks for anything and marks nothing. A program after a well-known
+      // URI needs to hear that it isn't there.
+      assert.match((await ask(url, '/orders/42')).body, /application/u);
+      assert.match((await ask(url, '/orders/42', 'Accept: */*\r\n')).body, /application/u);
+      assert.equal((await ask(url, '/orders/42', 'Accept: application/json\r\n')).status, 404);
+      assert.equal((await ask(url, '/.well-known/change-password')).status, 404);
     });
+  });
+});
+
+void test('a fallback can answer the navigation itself, and sees no other request', async () => {
+  await withFixture(async ({ mounts }) => {
+    /** @type {string[]} */
+    const answered = [];
+    /** @type {import('../origin/types.js').OriginOptions['fallback']} */
+    const fallback = (_request, response, url) => {
+      answered.push(`${url.pathname}${url.search}`);
+      response.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' }).end('a page of its own');
+    };
+    await withOrigin({ mounts, fallback }, async (url) => {
+      const page = await fetch(`${url}/orders/42?tab=2`, NAVIGATION);
+      assert.deepEqual([page.status, await page.text()], [404, 'a page of its own']);
+      assert.match(await (await fetch(`${url}/`, NAVIGATION)).text(), /application/u);
+      assert.equal(await (await fetch(`${url}/src/gone.js`, NAVIGATION)).text(), 'Not found');
+      assert.deepEqual(answered, ['/orders/42?tab=2']);
+    });
+  });
+});
+
+void test('a closing origin lets the answers under way end, for as long as it says', async () => {
+  await withFixture(async ({ mounts }) => {
+    /** @param {number} grace */
+    const closeDuring = async (grace) => {
+      const origin = await serveOrigin(
+        {
+          mounts,
+          route: (_request, response, url) => {
+            if (url.pathname !== '/slow') return false;
+            response.writeHead(200, { 'Content-Type': 'text/plain' }).write('first ');
+            setTimeout(() => response.end('last'), 150);
+            return true;
+          },
+        },
+        { grace },
+      );
+      const answer = await fetch(`${origin.url}/slow`);
+      const body = answer.text().then((text) => text, () => 'cut');
+      const started = Date.now();
+      await origin.close();
+      return { body: await body, took: Date.now() - started };
+    };
+    const patient = await closeDuring(5_000);
+    assert.equal(patient.body, 'first last');
+    assert.ok(patient.took < 2_000, 'it closes once the answer ends');
+    assert.equal((await closeDuring(0)).body, 'cut');
   });
 });
 

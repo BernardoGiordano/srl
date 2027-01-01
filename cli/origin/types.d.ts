@@ -1,8 +1,8 @@
 /**
  * What "serve one srl application" is, in one declaration.
  *
- * Four servers in this repository need that answer, the development server, the
- * benchmark origin, the artifact test origin and the test runner's mount middleware.
+ * Every server in this repository needs that answer, from the development server to the
+ * host of a built artifact and the test runner's mount middleware.
  * Copied rather than shared, the same `toFilePath`, traversal refusal, directory
  * index and history fallback drift one commit at a time.
  *
@@ -71,12 +71,16 @@ export interface OriginOptions {
   /**
    * The document a navigation to a path with no file gets, which is an
    * application's `index.html`, absolute. Null serves 404 instead, which is what a
-   * mount table with no application under it wants.
+   * mount table with no application under it wants. A function answers the navigation
+   * itself, which is how a host renders a page for each request.
    *
    * The deepest mount whose directory holds it is its mount, and it must stay inside
    * that mount once symlinks are resolved. A fallback no mount holds is 403.
    */
-  fallback?: string | null;
+  fallback?:
+    | string
+    | ((request: IncomingMessage, response: ServerResponse, url: URL) => Promise<void> | void)
+    | null;
   /**
    * Extra response headers for a static hit, such as a cache policy or a
    * Content-Security-Policy on the entry document. `Cache-Control: no-store` and
@@ -87,6 +91,12 @@ export interface OriginOptions {
    * browser ever sends one, and `no-cache` means every reload does.
    */
   headers?: (pathname: string, file: string) => Record<string, string>;
+  /**
+   * Names the deploy these files belong to, as part of every file's `ETag`. Some packagers
+   * give each file the same time, and two builds of a document often have the same size. A
+   * browser would then keep the former one.
+   */
+  revision?: string;
   /**
    * A body to send in place of the file's own bytes, or null to stream the file.
    * The live-reload injection, the benchmark's gzip, the artifact suite's
@@ -121,6 +131,11 @@ export interface ListenOptions {
   /** `127.0.0.1` by default. Null binds every interface and reaches the network. */
   host?: string | null;
   /**
+   * How many milliseconds the answers under way may take to end once the origin closes.
+   * None unless given, which is what a test wants.
+   */
+  grace?: number;
+  /**
    * Called when a request handler throws. Return a body to send with the 500, or
    * nothing for the default. A benchmark wants the cause in the response, and a
    * development server wants it on its own stdout.
@@ -133,5 +148,6 @@ export interface RunningOrigin {
   url: string;
   port: number;
   server: Server;
+  /** Stop listening and end every connection, an upgraded one included. */
   close: () => Promise<void>;
 }
