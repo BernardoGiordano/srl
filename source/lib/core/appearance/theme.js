@@ -78,11 +78,13 @@ const systemDark = scopedSignal(() => {
  * `system` resolves to the page environment's colour scheme and follows it, with or
  * without `configureTheme`. Reading it applies nothing.
  */
-export const resolvedTheme = scopedSignal(() =>
-  computed(() =>
+export const resolvedTheme = scopedSignal(() => {
+  // A computed keeps the error of a page with no environment yet, and a scope keeps none.
+  if (theme.peek() === 'system') systemDark.peek();
+  return computed(() =>
     theme.value === 'system' ? (systemDark.value ? 'dark' : 'light') : theme.value,
-  ),
-);
+  );
+});
 
 /** Names an application can show in a theme picker, in registration order. */
 /** @type {import('@core/foundation/types.js').Signal<ReadonlyArray<ThemePreference>>} */

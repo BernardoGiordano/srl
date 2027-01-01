@@ -184,6 +184,21 @@ void test('work that every request shares runs in none of them, however long it 
   }
 });
 
+void test('a theme read before its environment is installed answers once there is one', () => {
+  useScopeCarrier(new AsyncLocalStorage());
+  try {
+    runInScope(() => {
+      // Node has no `window`, so the browser's environment can't answer.
+      assert.throws(() => resolvedTheme.value, ReferenceError);
+      const headers = { 'Sec-CH-Prefers-Color-Scheme': '"dark"' };
+      useEnvironment(requestEnvironment(new Request('https://shop.example/', { headers })));
+      assert.equal(resolvedTheme.value, 'dark');
+    });
+  } finally {
+    useScopeCarrier();
+  }
+});
+
 void test('a request starts from defaults, whatever ran before it', async () => {
   useScopeCarrier(new AsyncLocalStorage());
   try {
