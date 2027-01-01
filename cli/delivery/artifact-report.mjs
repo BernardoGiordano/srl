@@ -50,6 +50,12 @@ export const PUBLIC = 'public';
  */
 export const FALLBACK = Object.freeze({ path: `${PUBLIC}/index.csr.html`, route: null, fallback: true });
 
+/**
+ * The `Cache-Control` of a page rendered for one request. It follows who asks, so no cache
+ * may keep it, and no file of the report holds it. ADR-0162.
+ */
+export const RENDERED_CACHE = 'private, no-store';
+
 /** How long a served file may be cached, by class. `metadata` is never served. */
 const CACHE_CLASSES = new Set(['immutable', 'revalidate', 'metadata']);
 

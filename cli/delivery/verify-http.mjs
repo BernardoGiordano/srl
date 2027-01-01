@@ -1,11 +1,15 @@
 /**
  * Verify bytes and headers served from one published browser artifact.
  *
- *   srl verify-http dist/web https://example.com [--refreshed]
+ *   srl verify-http dist/web https://example.com [--refreshed] [--rendered]
  *
  * Every file must have the bytes the report records. `srl prerender` writes a route's
  * document again after the build (ADR-0151), so a host that refreshes serves documents
  * the report never saw. `--refreshed` admits those by what they run. ADR-0159.
+ *
+ * A host that renders pages answers a URL no file has with a page of its own.
+ * `--rendered` asks for that page in place of the fallback, and judges it the same way.
+ * ADR-0164.
  */
 
 import { createHash } from 'node:crypto';
@@ -14,7 +18,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { REPORT, fallbackDocument, isRemoteReport, readReport } from './artifact-report.mjs';
+import { REPORT, RENDERED_CACHE, fallbackDocument, isRemoteReport, readReport } from './artifact-report.mjs';
 import { elementsOf } from './document-reader.mjs';
 import { within } from './output-tree.mjs';
 
@@ -50,9 +54,13 @@ const SHELL_HIDDEN = ['src/not-a-module.js', 'lib/not-a-module.js', 'components/
 
 /**
  * With `refreshed`, a route's document may differ from the report when the same build
- * rendered it. The result lists the routes that did.
+ * rendered it. The result lists the routes that did. A route a refresh added is in
+ * neither the report nor anything a host says, so it goes unchecked.
  *
- * @param {{ artifactRoot: string, origin: string, refreshed?: boolean, fetch?: typeof globalThis.fetch }} options
+ * With `rendered`, a URL no file has must answer with a page of this build, and so must
+ * `/` while the build left the fallback's copy there. The result gives each one's status.
+ *
+ * @param {{ artifactRoot: string, origin: string, refreshed?: boolean, rendered?: boolean, fetch?: typeof globalThis.fetch }} options
  */
 export async function verifyHttpArtifact(options) {
   const artifactRoot = resolve(options.artifactRoot);
@@ -65,8 +73,10 @@ export async function verifyHttpArtifact(options) {
   const served = servedBy(report);
   const documentPaths = new Set(served.documents.map((document) => document.path));
   const routePaths = new Set(served.documents.flatMap(({ path, fallback }) => (fallback ? [] : [path])));
-  const admit =
-    options.refreshed === true && !isRemoteReport(report) ? await admitRefreshed(artifactRoot, report) : undefined;
+  const judged = (options.refreshed === true || options.rendered === true) && !isRemoteReport(report);
+  const ofBuild = judged ? await admitOfBuild(artifactRoot, report) : undefined;
+  const admit = options.refreshed === true ? ofBuild : undefined;
+  const admitPage = options.rendered === true ? ofBuild : undefined;
 
   let checked = 0;
   for (const file of report.files) {
@@ -87,11 +97,19 @@ export async function verifyHttpArtifact(options) {
   // index has to answer each route with the document built for it, and its rewrite rule
   // any other navigation with the fallback. ADR-0144, ADR-0158.
   const files = new Map(report.files.map((file) => [file.path, file]));
+  const fallbackHash = files.get(served.documents.find(({ fallback }) => fallback)?.path ?? '')?.sha256;
   /** @type {string[]} */
   const refreshed = [];
+  /** @type {Record<string, number>} */
+  const rendered = {};
   for (const document of served.documents) {
     const file = /** @type {ArtifactFile} */ (files.get(document.path));
     const route = document.route ?? UNKNOWN_ROUTE;
+    if (admitPage !== undefined && file.sha256 === fallbackHash) {
+      const caches = admit === undefined || document.fallback ? [RENDERED_CACHE] : [RENDERED_CACHE, report.cache.revalidate];
+      rendered[route] = await verifyPage(request, new URL(route, origin), { admit: admitPage, csp: served.csp, caches });
+      continue;
+    }
     const { response, differs } = await fetchServed(request, new URL(route, origin), file, `route ${route}`, {
       headers: { Accept: 'text/html' },
       missing: document.fallback,
@@ -114,11 +132,51 @@ export async function verifyHttpArtifact(options) {
     files: checked,
     commit: report.release.commit,
     ...(admit === undefined ? {} : { refreshed }),
+    ...(admitPage === undefined ? {} : { rendered }),
   };
 }
 
 /**
- * Whether a route's document was rendered again by the build in `artifactRoot`.
+ * Prove that a host answers `url` with a page of its own, and return its status.
+ *
+ * The application decides the status, such as 404 for a URL that names nothing. A guard
+ * may send the visitor on, which is an answer too while it stays on this origin. `caches`
+ * are the policies the answer may carry.
+ *
+ * @param {typeof globalThis.fetch} request
+ * @param {URL} url
+ * @param {{ admit: Admit, csp: string | null, caches: readonly string[] }} expected
+ * @returns {Promise<number>}
+ */
+async function verifyPage(request, url, { admit, csp, caches }) {
+  const { pathname } = url;
+  const response = await request(url, {
+    cache: 'no-store',
+    redirect: 'manual',
+    headers: { Accept: 'text/html', 'Accept-Encoding': 'identity' },
+  });
+  const { status } = response;
+  if (status >= 500) throw new Error(`http-verify: route ${pathname} answered ${String(status)}.`);
+  const body = await response.text();
+  if (status >= 300 && status < 400) {
+    const location = response.headers.get('location') ?? '';
+    if (location === '' || new URL(location, url).origin !== url.origin) {
+      throw new Error(`http-verify: route ${pathname} leads to ${location === '' ? 'nowhere' : location}.`);
+    }
+  } else {
+    const problem = admit(body);
+    if (problem !== null) throw new Error(`http-verify: ${pathname} is not a page of this build, because ${problem}.`);
+  }
+  if (!caches.includes(response.headers.get('cache-control') ?? '')) {
+    throw new Error(`http-verify: Cache-Control differs for the page at ${pathname}.`);
+  }
+  verifyCsp(response, csp, pathname);
+  return status;
+}
+
+/**
+ * Whether the build in `artifactRoot` rendered a page, for a document written again and for
+ * a page rendered per request alike.
  *
  * Its content is newer than the artifact, so it is judged by what it runs. Its scripts
  * must be the fallback's, which are the import map and the entry, so it belongs to this
@@ -129,7 +187,7 @@ export async function verifyHttpArtifact(options) {
  * @param {ShellArtifactReport} report
  * @returns {Promise<Admit>}
  */
-async function admitRefreshed(artifactRoot, report) {
+async function admitOfBuild(artifactRoot, report) {
   const shell = await readFile(within(artifactRoot, fallbackDocument(report).path), 'utf8');
   const pins = new Map(report.security.pins.map(({ path, integrity }) => [path, integrity]));
   const scripts = scriptsOf(elementsOf(shell));
@@ -242,14 +300,17 @@ async function verifyBody(response, file, pathname, admit) {
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const { values, positionals } = parseArgs({
-      options: { refreshed: { type: 'boolean', default: false } },
+      options: {
+        refreshed: { type: 'boolean', default: false },
+        rendered: { type: 'boolean', default: false },
+      },
       allowPositionals: true,
     });
     const [artifactRoot, origin] = positionals;
     if (artifactRoot === undefined || origin === undefined || positionals.length > 2) {
-      throw new Error('usage: srl verify-http <artifact-directory> <origin> [--refreshed]');
+      throw new Error('usage: srl verify-http <artifact-directory> <origin> [--refreshed] [--rendered]');
     }
-    const result = await verifyHttpArtifact({ artifactRoot, origin, refreshed: values.refreshed });
+    const result = await verifyHttpArtifact({ artifactRoot, origin, ...values });
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (cause) {
     console.error(cause instanceof Error ? cause.message : cause);

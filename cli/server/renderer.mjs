@@ -17,7 +17,7 @@ import { Worker } from 'node:worker_threads';
 
 import { rootRelative } from '@srljs/core/lib/core/foundation/paths.js';
 
-import { PUBLIC, fallbackDocument, isRemoteReport, readReport } from '../delivery/artifact-report.mjs';
+import { PUBLIC, RENDERED_CACHE, fallbackDocument, isRemoteReport, readReport } from '../delivery/artifact-report.mjs';
 import { within } from '../delivery/output-tree.mjs';
 import { answered, composeDocument, emittedStylesheets } from '../delivery/prerender.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
@@ -164,8 +164,7 @@ async function respond(request, { report, shell, stylesheets, render }) {
   const headers = {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': report.security.csp,
-    // The page follows who asks, so no shared cache may keep it.
-    'Cache-Control': 'private, no-store',
+    'Cache-Control': RENDERED_CACHE,
     Vary: 'Accept-Language, Cookie, Sec-CH-Prefers-Color-Scheme',
     'Accept-CH': 'Sec-CH-Prefers-Color-Scheme',
   };

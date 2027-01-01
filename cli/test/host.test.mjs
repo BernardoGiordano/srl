@@ -18,6 +18,7 @@ import { writeReport } from '../delivery/artifact-report.mjs';
 import { buildArtifact } from '../delivery/build.mjs';
 import { prerenderStage } from '../delivery/prerender.mjs';
 import { refreshDocuments } from '../delivery/refresh-documents.mjs';
+import { verifyHttpArtifact } from '../delivery/verify-http.mjs';
 import { REPO } from '../layout.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
 import { serveArtifact } from '../server/host.mjs';
@@ -477,6 +478,40 @@ void test('a visitor who leaves during a render costs nothing but the render', a
   } finally {
     wait = 0;
   }
+});
+
+void test('verify-http passes a host of files, a refreshed one and one that renders', async () => {
+  const upstreams = [parseUpstream(upstream)];
+  const rendering = { render: true, origin: ORIGIN, upstreams };
+  const UNKNOWN = '/__srl-verify/no-document';
+
+  await withHost({}, async (_get, origin) => {
+    const { files } = await verifyHttpArtifact({ artifactRoot, origin });
+    assert.equal(files, report.files.filter(({ path }) => path.startsWith('public/')).length);
+    await assert.rejects(verifyHttpArtifact({ artifactRoot, origin, rendered: true }), /it holds no render/u);
+  });
+  await withHost(rendering, async (_get, origin) => {
+    const { rendered } = await verifyHttpArtifact({ artifactRoot, origin, rendered: true });
+    assert.deepEqual(rendered, { '/': 200, [UNKNOWN]: 404 });
+    await assert.rejects(verifyHttpArtifact({ artifactRoot, origin }), /served bytes differ for \//u);
+  });
+
+  const servedDir = await deployed();
+  // `/one` is rendered as a build renders it, and its data has changed since.
+  await refreshDocuments({ artifactRoot, servedDir, routes: ['/'], renderer: 'node', upstreams });
+  await writeFile(
+    join(servedDir, 'one', 'index.html'),
+    (await published('one/index.html')).replace('/api/one for nobody', '/api/one, edited'),
+  );
+  await withHost({ servedDir }, async (_get, origin) => {
+    const { refreshed } = await verifyHttpArtifact({ artifactRoot, origin, refreshed: true });
+    assert.deepEqual(refreshed, ['/', '/one']);
+    await assert.rejects(verifyHttpArtifact({ artifactRoot, origin }), /served bytes differ/u);
+  });
+  await withHost({ servedDir, ...rendering }, async (_get, origin) => {
+    const { refreshed, rendered } = await verifyHttpArtifact({ artifactRoot, origin, refreshed: true, rendered: true });
+    assert.deepEqual([refreshed, rendered], [['/one'], { '/': 200, [UNKNOWN]: 404 }]);
+  });
 });
 
 void test('a stopped server leaves no process behind', async () => {

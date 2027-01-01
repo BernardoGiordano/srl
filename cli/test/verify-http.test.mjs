@@ -82,7 +82,7 @@ function fetchFrom(host) {
 
 /**
  * @param {(host: ReturnType<typeof correctHost>, artifact: ShellArtifactReport) => void} change
- * @param {{ refreshed?: boolean }} [options]
+ * @param {{ refreshed?: boolean, rendered?: boolean }} [options]
  */
 async function verify(change = () => {}, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'srl-verify-http-'));
@@ -190,4 +190,43 @@ void test('a document rendered after the build passes only when it runs what the
     verify((host) => host.set('*', { ...(host.get('*') ?? { headers: {} }), body: edited }), { refreshed: true }),
     /served bytes differ for \/__srl-verify\/no-document/u,
   );
+});
+
+void test('a host that renders pages passes only when asked for, and only with pages of this build', async () => {
+  const page = `<!doctype html>${SCRIPTS}<app-root><missing-page></missing-page></app-root>`;
+  /**
+   * The fixture as a build left it that rendered no home page, on a host that renders one.
+   *
+   * @param {Partial<{ body: string, headers: Record<string, string>, status: number }>} [changed]
+   * @param {{ refreshed?: boolean, rendered?: boolean }} [options]
+   */
+  const rendering = (changed = {}, options = { rendered: true }) =>
+    verify((host, artifact) => {
+      const headers = { 'cache-control': 'private, no-store', 'content-security-policy': artifact.security.csp };
+      host.set('*', { body: page, headers, status: 404, ...changed });
+    }, options);
+
+  const result = await rendering();
+  assert.deepEqual(result.rendered, { '/__srl-verify/no-document': 404 });
+  await assert.rejects(rendering({}, {}), /served bytes differ for \/__srl-verify\/no-document/u, 'a static host is held to the fallback');
+  await assert.rejects(verify(() => {}, { rendered: true }), /is not a page of this build, because it holds no render/u);
+
+  const csp = report().security.csp;
+  const moved = { 'cache-control': 'private, no-store', 'content-security-policy': csp };
+  assert.deepEqual((await rendering({ body: '', status: 302, headers: { ...moved, location: '/login?next=%2F' } })).rendered, {
+    '/__srl-verify/no-document': 302,
+  });
+
+  /** @type {Array<[string, Parameters<typeof rendering>[0], RegExp]>} */
+  const cases = [
+    ['another build', { body: page.replace('{"imports":{}}', '{"imports":{"a":"/a.js"}}') }, /its scripts are not the build's/u],
+    ['a page that failed', { status: 500 }, /no-document answered 500/u],
+    ['a page a cache may keep', { headers: { ...moved, 'cache-control': 'private, no-cache' } }, /Cache-Control differs for the page/u],
+    ['a page without the policy', { headers: { 'cache-control': 'private, no-store' } }, /served CSP for .*no-document differs/u],
+    ['a redirect elsewhere', { status: 302, headers: { ...moved, location: '//evil.example/' } }, /leads to \/\/evil\.example/u],
+    ['a redirect to nowhere', { status: 302 }, /leads to nowhere/u],
+  ];
+  for (const [name, changed, message] of cases) {
+    await assert.rejects(rendering(changed), message, name);
+  }
 });

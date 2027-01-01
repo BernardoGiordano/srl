@@ -158,10 +158,11 @@ Release
   release --artifact <dir> --out <dir> --remote-root <path>
   remote-release <prepare | activate | retention> ...
   verify-release <release-dir> <asset-dir>
-  verify-http <artifact-dir> <origin> [--refreshed]
+  verify-http <artifact-dir> <origin> [--refreshed] [--rendered]
                             compare a running host with the artifact.
                             --refreshed admits a document srl prerender
-                            wrote after the build
+                            wrote after the build. --rendered is for a host
+                            that renders a page for each URL no file has
   activate <release-root> <release-id>
   retention <release-root> [--apply]
 
