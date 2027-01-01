@@ -54,6 +54,12 @@ export const MODULE_ORIGIN = 'http://srl.localhost';
 
 /** @typedef {{ url: string, headers: Readonly<Record<string, string>> }} PageRequest */
 
+/**
+ * How long a page that has ended waits for a read to reject. Code that catches the error
+ * and reads again at once would otherwise never yield the thread.
+ */
+const LATE_READ_MS = 1_000;
+
 /** @type {AsyncLocalStorage<Page>} */
 const running = new AsyncLocalStorage();
 
@@ -150,6 +156,8 @@ export class Page {
   /** @type {Set<NodeJS.Timeout>} */
   #timers = new Set();
 
+  #end = new AbortController();
+
   /** @type {Array<{ name: string, entryType: string, startTime: number, duration: number, detail: unknown }>} */
   #entries = [];
 
@@ -206,9 +214,15 @@ export class Page {
     return found;
   }
 
-  /** End the page. Its timers stop, and nothing it still awaits reaches another page. */
+  /** Aborts when the page closes, which the resting page never does. */
+  get ended() {
+    return this.#end.signal;
+  }
+
+  /** End the page. Its timers stop, its reads abort, and it can start no other. */
   close() {
     open.delete(this);
+    this.#end.abort(new DOMException('The page has ended.', 'AbortError'));
     for (const timer of this.#timers) native.clearTimeout(timer);
     this.#timers.clear();
   }
@@ -250,6 +264,8 @@ export class Page {
   }
 
   /**
+   * A page that has ended gets a timer that never fires.
+   *
    * @param {typeof setTimeout | typeof setInterval} start
    * @param {(...args: unknown[]) => void} callback
    * @param {number | undefined} delay
@@ -264,7 +280,8 @@ export class Page {
         this.fail(error);
       }
     }, delay);
-    this.#timers.add(timer);
+    if (this.ended.aborted) native.clearTimeout(timer);
+    else this.#timers.add(timer);
     return timer;
   }
 }
@@ -304,20 +321,30 @@ function visitorPage() {
  * A render only reads, so a write gets a 405 and no upstream sees it. Nothing beyond the
  * page's own origin answers, because a server must not fetch what a page happens to name.
  *
+ * A read ends with its page, and one that starts later rejects without being sent.
+ *
  * @param {string | URL | Request} input
  * @param {RequestInit} [init]
  * @returns {Promise<Response>}
  */
 async function pageFetch(input, init) {
   const page = currentPage();
+  if (page.ended.aborted) {
+    await new Promise((resolve) => {
+      native.setTimeout(resolve, LATE_READ_MS);
+    });
+    throw page.ended.reason;
+  }
   const url = new URL(input instanceof Request ? input.url : String(input), page.url);
   if (url.origin !== page.url.origin && url.origin !== MODULE_ORIGIN) {
     throw new TypeError(`A page rendered on a server reads only its own origin, and asked for ${url.origin}.`);
   }
   const request = new Request(url, input instanceof Request ? new Request(input, init) : withoutPin(init));
+  // The resting page has no end to follow, and `any` holds memory until its sources abort.
+  const signal = page === resting ? request.signal : AbortSignal.any([request.signal, page.ended]);
   const href = `${url.pathname}${url.search}`;
   const upstream = upstreamFor(url.pathname, page.site.upstreams);
-  if (upstream === null) return fileResponse(page, url.pathname);
+  if (upstream === null) return fileResponse(page, url.pathname, signal);
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
   }
@@ -333,7 +360,7 @@ async function pageFetch(input, init) {
       const response = await native.fetch(new URL(href, upstream.origin), {
         method: request.method,
         headers,
-        signal: request.signal,
+        signal,
       });
       return { response, body: await response.arrayBuffer() };
     });
@@ -341,7 +368,7 @@ async function pageFetch(input, init) {
     if (request.method === 'GET') page.keepRead({ href, as: 'fetch', vary: sent.get('vary') });
     return new Response(answer.body.byteLength === 0 ? null : answer.body, { status, statusText, headers: sent });
   } catch (error) {
-    if (request.signal.aborted) throw error;
+    signal.throwIfAborted();
     const unanswered = `${href} (${error instanceof Error ? error.message : String(error)})`;
     if (page === resting) page.fail(new Error(`no upstream answered ${unanswered}`));
     else page.unreachable.push(unanswered);
@@ -355,14 +382,15 @@ function withoutPin(init = {}) {
   return rest;
 }
 
-/** @param {Page} page @param {string} pathname */
-async function fileResponse(page, pathname) {
+/** @param {Page} page @param {string} pathname @param {AbortSignal} signal */
+async function fileResponse(page, pathname, signal) {
   try {
     const file = within(page.site.publicDir, decodeURIComponent(pathname).slice(1));
-    const body = await readFile(file);
+    const body = await readFile(file, { signal });
     page.keepRead({ href: pathname, as: 'fetch', vary: null });
     return new Response(body, { headers: { 'Content-Type': contentType(file) } });
   } catch {
+    signal.throwIfAborted();
     return new Response('Not found', { status: 404 });
   }
 }

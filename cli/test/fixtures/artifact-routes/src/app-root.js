@@ -3,6 +3,7 @@ import { defineComponent } from '@core/elements/component.js';
 import { attachRouter, guard } from '@core/navigation/router.js';
 
 import { alive, watch } from './alive.js';
+import { ended, lasting } from './lasting.js';
 import { NamedPage } from './named-page.js';
 import { OncePage } from './once-page.js';
 
@@ -29,6 +30,21 @@ const spin = () => {
 /** Yields, and never settles. */
 const hang = () => new Promise(() => {});
 
+/**
+ * Starts work that outlasts the page, and settles as the query says once it is under way.
+ *
+ * @param {string} path
+ * @param {(lifetime: AbortSignal) => Promise<void>} start
+ * @param {AbortSignal} lifetime
+ */
+const leaving = (path, start, lifetime) => async () => {
+  void start(lifetime);
+  await fetch('/api/one');
+  if (location.search === '?never') return hang();
+  if (location.search === '?fail') throw new Error(`/${path} failed`);
+  return path;
+};
+
 /** An application whose every page shows one API read, `/` among them. */
 export class AppRoot extends SignalElement {
   onMount() {
@@ -39,6 +55,12 @@ export class AppRoot extends SignalElement {
       { path: 'stuck', component: OncePage, resolve: { name: spin } },
       { path: 'never', component: OncePage, resolve: { name: hang } },
       { path: 'alive', component: NamedPage, resolve: { name: alive } },
+      { path: 'ended', component: NamedPage, resolve: { name: ended } },
+      ...Object.entries(lasting).map(([path, start]) => ({
+        path,
+        component: NamedPage,
+        resolve: { name: leaving(path, start, this.lifetime) },
+      })),
       {
         path: 'session',
         load: () => import('./session-page.js').then((m) => m.SessionPage),
@@ -51,7 +73,7 @@ export class AppRoot extends SignalElement {
           name: () => import('./timers.js').then((m) => (location.search === '?wait' ? m.warm : 'cold')),
         },
       },
-      ...['', 'one', 'two', 'three'].map((path) => ({
+      ...['', 'one', 'two', 'three', 'beside'].map((path) => ({
         path,
         component: NamedPage,
         resolve: { name: named(`/${path}`) },

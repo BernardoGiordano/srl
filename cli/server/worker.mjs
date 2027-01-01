@@ -210,9 +210,11 @@ async function render(request) {
     // A timer holds its page until it fires.
     clearTimeout(late);
 
-    // Elements that leave stop their effects, so the page can be collected.
-    page.run(() => page.root.querySelector('app-root')?.remove());
     page.close();
+
+    // Elements that leave stop their effects, so the page can be collected. They leave a
+    // page that has ended, so what they do as they go starts nothing.
+    page.run(() => page.root.querySelector('app-root')?.remove());
     await unload?.();
   }
 }

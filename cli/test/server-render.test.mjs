@@ -12,6 +12,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { setFlagsFromString } from 'node:v8';
 
 import { fallbackDocument } from '../delivery/artifact-report.mjs';
@@ -41,10 +42,19 @@ const seen = [];
 /** The reads that answer slowly, so two pages overlap. */
 const SLOW = /^\/api\/(?:one|session)\b/u;
 
-/** Answers with the path and who asks. */
+/** The reads whose connection ended before their answer. @type {string[]} */
+const aborted = [];
+
+/** Lets the read of `/api/beside` go, when a test has one waiting. @type {() => void} */
+let release = () => {};
+
+/** Answers with the path and who asks. `/api/held` never gets an answer. */
 const api = createServer((request, response) => {
   const { cookie, authorization, 'accept-language': language } = request.headers;
   seen.push({ url: String(request.url), method: String(request.method), cookie, authorization, language });
+  response.on('close', () => {
+    if (!response.writableEnded) aborted.push(String(request.url));
+  });
   if (request.url === '/api/three') {
     request.socket.destroy();
     return;
@@ -54,7 +64,9 @@ const api = createServer((request, response) => {
       .writeHead(200, { 'Content-Type': 'text/plain', Vary: 'Cookie' })
       .end(`${String(request.url)} for ${cookie?.match(/visitor=(\w+)/u)?.[1] ?? 'nobody'}`);
   };
-  setTimeout(answer, SLOW.test(String(request.url)) ? 60 : 0);
+  if (request.url === '/api/held') return;
+  if (request.url === '/api/beside') release = answer;
+  else setTimeout(answer, SLOW.test(String(request.url)) ? 60 : 0);
 });
 /** @type {ReturnType<typeof parseUpstream>} */
 let upstream;
@@ -229,7 +241,7 @@ void test('what a module reads as it evaluates belongs to no visitor', async (t)
   }
 });
 
-void test('a timer a module starts outlives the page that loaded it, and fails none', async () => {
+void test('what a module starts outlives the page that loaded it, and fails none', async () => {
   const renderer = await createRenderer({
     artifactRoot: join(temporary, 'artifact'),
     upstreams: [upstream],
@@ -239,7 +251,7 @@ void test('a timer a module starts outlives the page that loaded it, and fails n
   const name = async (path) => shown(await (await renderer.respond(new Request(`https://shop.example${path}`))).text()).name;
   try {
     assert.equal(await name('/warm'), 'cold');
-    assert.equal(await name('/warm?wait'), 'warm');
+    assert.equal(await name('/warm?wait'), '/api/warm for nobody');
   } finally {
     await renderer.close();
   }
@@ -270,6 +282,124 @@ void test('a page leaves memory once it is answered', async () => {
   } finally {
     await renderer.close();
   }
+});
+
+/** The reads of the pages that go on reading. */
+const ticks = () => seen.filter(({ url }) => url.startsWith('/api/tick')).length;
+
+/**
+ * Visit pages whose work outlasts them, beside one that stays open, and check that the
+ * work ends with each. The log may hold one line for each page that failed.
+ *
+ * @param {import('node:test').TestContext} t
+ * @param {readonly string[]} paths
+ * @param {number} expected The status of each
+ * @param {number} [timeout]
+ */
+async function endsWithItsPage(t, paths, expected, timeout) {
+  // A thread started from here on has `gc`, which the page at /alive calls.
+  setFlagsFromString('--expose-gc');
+  // The thread's own log arrives here too.
+  const log = t.mock.method(process.stderr, 'write', () => true);
+  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream], timeout });
+  /** @param {string} path */
+  const visit = async (path) => {
+    const response = await renderer.respond(new Request(`https://shop.example${path}`));
+    return { status: response.status, html: await response.text() };
+  };
+  try {
+    // The template cache keeps the page that filled it, so the first page isn't counted.
+    await visit('/');
+    seen.length = 0;
+    aborted.length = 0;
+    const leaving = Promise.all(paths.map(visit));
+    if (timeout !== undefined) await delay(timeout / 2);
+    const beside = visit('/beside');
+    assert.deepEqual((await leaving).map(({ status }) => status), paths.map(() => expected));
+
+    // A request the page sent before it ended may still be on its way here.
+    await delay(100);
+    const read = ticks();
+    assert.ok(read > 0, 'the pages read while they were open');
+    await delay(300);
+    assert.equal(ticks() - read, 0, 'reads after the answer');
+    assert.equal(aborted.filter((url) => url === '/api/held').length, 1, 'the slow read ended at the API');
+
+    release();
+    assert.equal((await beside).status, 200, 'the page that was open all along');
+    const held = String(shown((await visit('/alive')).html).name).split(' ');
+    assert.deepEqual(held.filter((path) => paths.some((left) => left.split('?')[0] === path)), []);
+    const lines = log.mock.calls.map(({ arguments: [text] }) => String(text)).join('').trim();
+    assert.equal(lines === '' ? 0 : lines.split('\n').length, expected === 200 ? 0 : paths.length, lines);
+  } finally {
+    await renderer.close();
+  }
+}
+
+void test('a page stops working once it has answered', async (t) => {
+  await endsWithItsPage(t, ['/poll-timer', '/poll-read', '/held'], 200);
+});
+
+void test('a page that fails stops working too', async (t) => {
+  await endsWithItsPage(t, ['/poll-timer?fail', '/poll-read?fail', '/held?fail'], 500);
+});
+
+void test('a page that times out stops working too', async (t) => {
+  await endsWithItsPage(t, ['/poll-timer?never', '/poll-read?never', '/held?never'], 500, 2_000);
+});
+
+void test('a page that has ended can start neither a timer nor a read', async () => {
+  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream] });
+  /** @param {string} path */
+  const name = async (path) => shown(await (await renderer.respond(new Request(`https://shop.example${path}`))).text()).name;
+  try {
+    seen.length = 0;
+    assert.equal(await name('/outlive'), 'outlive');
+    let found = '';
+    for (let turn = 0; turn < 50 && !found.includes('/favicon.ico'); turn += 1) {
+      await delay(100);
+      found = String(await name('/ended'));
+    }
+    assert.equal(found, 'held AbortError, /api/tick?by=outlive AbortError, /favicon.ico AbortError');
+    assert.equal(ticks(), 0);
+  } finally {
+    await renderer.close();
+  }
+});
+
+void test('a page that reads again whatever comes leaves the thread to the others', async () => {
+  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream], timeout: 1_000 });
+  /** @param {string} path */
+  const status = async (path) => (await renderer.respond(new Request(`https://shop.example${path}`))).status;
+  try {
+    assert.equal(await status('/retry'), 200);
+    await delay(100);
+    const read = ticks();
+    assert.equal(await status('/one'), 200);
+    assert.equal(ticks() - read, 0, 'reads after the answer');
+  } finally {
+    await renderer.close();
+  }
+});
+
+void test('a prerendered page ends before the next one starts, with its record complete', async () => {
+  const artifact = { ...report, root: join(temporary, 'artifact'), fallback: fallbackDocument(report) };
+  seen.length = 0;
+  const [polled, left, next] = await renderDocuments(['/poll-read', '/leave', '/session'], artifact, {
+    renderer: 'node',
+    upstreams: [upstream],
+    recordReads: true,
+  });
+  assert.deepEqual([left?.error, next?.error], [null, null]);
+  assert.deepEqual(
+    polled?.record?.reads.map(({ href, digest }) => [href, digest === null]).sort(),
+    [['/api/one', false], ['/api/tick?by=read', false]],
+  );
+  const urls = seen.map(({ url }) => url);
+  const started = urls.findIndex((url) => url === '/api/me' || url.startsWith('/api/session'));
+  assert.ok(started > 0);
+  assert.deepEqual(urls.slice(started).filter((url) => url.startsWith('/api/tick')), []);
+  assert.ok(!urls.includes('/api/left'), 'an element that leaves reads nothing');
 });
 
 void test('a page that never settles fails at its timeout, and its thread goes on', async (t) => {

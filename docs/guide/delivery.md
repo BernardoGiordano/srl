@@ -427,6 +427,8 @@ createServer(async (request, response) => {
 - The response is `private, no-store`, because it follows who asks.
 - A page has 30 seconds to settle, or the `timeout` that `createRenderer` takes in
   milliseconds. One that doesn't is a 500.
+- A page stops working once it answers, fails or times out. Its timers stop, its reads
+  abort, and it can start no others. A page that polls starts again in the browser.
 - An answered page leaves memory, so the thread's memory follows the pages it is rendering.
 - `renderer.close()` stops the thread.
 
@@ -443,7 +445,9 @@ await startApplication({
 ```
 
 A module-level variable is shared by every visitor. Keep a visitor's state in a service or
-in `scoped()` ([The application scope](startup.md#the-application-scope)).
+in `scoped()` ([The application scope](startup.md#the-application-scope)). The same goes for
+a read a page starts. It aborts with that page, so a later visitor who awaits the kept
+promise gets the error.
 
 Each module also evaluates once for every visitor, outside any page, so code at its top
 level can't know who asks.
@@ -452,8 +456,8 @@ level can't know who asks.
 - `location` is `/` on a placeholder origin, `document` is the fallback, and cookies and
   storage are empty. So `currentPath` is `/`, `queryParams` is empty and `resolvedTheme`
   is `light`.
-- A timer runs until the thread stops. A listener or a provider registered there reaches
-  no page.
+- Timers and reads go on until the thread stops. A listener or a provider registered there
+  reaches no page.
 - An error goes to the server's log. A module that throws as it evaluates fails every page
   that imports it, until a new thread starts.
 

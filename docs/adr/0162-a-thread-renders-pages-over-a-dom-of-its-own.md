@@ -61,6 +61,12 @@ browser runs, lit included, over a DOM of its own.
 - An answered page leaves memory. The thread clears its timeout, stops its timers and
   removes its elements, so memory follows the pages being rendered and not the ones
   already answered.
+- A page's work ends when it answers, fails or times out. Its timers stop and its reads
+  abort, so an upstream sees the connection close. A timer it starts later never fires,
+  and a read it starts later rejects without being sent. These errors stay with the page
+  that ended. They fail no open page and don't reach the server's log.
+- A late read waits a second before it rejects. Code that catches the error and reads
+  again at once would otherwise never yield, and every open page would lose the thread.
 - A route may name a `status`, and the deepest one wins. A URL no route matches is a 404.
   A navigation that ends on another URL is a 302.
 - A page rendered for one visitor carries `lang`, `dir` and the theme on `<html>` and says
@@ -79,7 +85,7 @@ What code at a module's top level reads depends on who owns the module.
 | Cookies and storage | Empty | The page's |
 | The application scope | The process's, which no page reads | The page's |
 | Listeners | Hear no page | Hear the page |
-| Timers | Run until the thread stops | End with the page |
+| Timers and reads | Go on until the thread stops | End with the page |
 | An error nothing catches | Goes to the server's log | Fails the page |
 
 Shared modules run as the resting page rather than as no page. An error that belongs to no
@@ -114,6 +120,12 @@ reads take.
 - The library caches each template under its URL, which starts with the page's host. On
   Node 22 the cached promise also holds the page that asked first, so one page per host
   stays until the thread stops.
+- Code that waits only on promises can't be stopped. A page that catches every error and
+  reads again goes round once a second, sends nothing and stays in memory. Node's own
+  `setImmediate` and `MessageChannel` aren't the page's, so work they schedule goes on too.
+- A read that a page starts and keeps in a module-level variable aborts with that page,
+  and every later page that awaits it gets the error. `scoped()` gives each page its own,
+  and a read at the module's top level belongs to no page.
 - A shared module that needs a visitor to evaluate, such as one that throws when
   `/api/me` answers 401, fails for everyone. Node keeps a module that failed, so every
   page that imports it fails until a new thread starts, whatever made it fail.
