@@ -191,6 +191,18 @@ settle, so the install never competes with the first view. An application
 that attaches its router after its first render passes `after`, a promise
 registration waits for instead.
 
+A startup hook or the root module may call it too. What registration waits for
+then depends on what the hook does with the promise.
+
+| The hook | Registration waits for |
+|---|---|
+| Calls it and ignores the promise | The first view, as above |
+| Awaits it, returns it or chains on it | The page to load |
+
+Call it after startup when you can, because a hook that awaits it holds the
+first view until the page has loaded. A route guard or resolver must not await
+it without `after`, because the first navigation would wait for itself.
+
 Registering the worker extends the page's trust to `sw.js`. Import-map pins
 cover module and fetch requests, but the browser loads a worker script outside
 the import map, and registration has no integrity option. Hashing `sw.js`

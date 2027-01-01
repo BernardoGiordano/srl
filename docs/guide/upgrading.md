@@ -107,10 +107,12 @@ Registration waits for the first view. 1.2 registered as soon as it was called.
 1.3 waits until the page has loaded, `startApplication()` has ended and an
 attached router has settled its first navigation.
 
-- Call it after `startApplication()`, never inside a startup hook. A hook that
-  awaits it waits for startup while startup waits for the hook, so the page
-  stays blank.
 - Code that awaits the call now runs later, after the first view.
+- A startup hook or a root module that awaits the call waits for the page to
+  load, and startup waits with it. Move the call after `startApplication()`, or
+  ignore its promise, to keep the first view from waiting.
+- A route guard or resolver that awaits the call never ends, because the first
+  navigation waits for itself. Ignore the promise there.
 - An application that attaches its router after its first render, such as behind
   a lazy import, registers before that router's first navigation. Give `after` a
   promise to wait for instead.

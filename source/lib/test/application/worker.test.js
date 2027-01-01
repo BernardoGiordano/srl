@@ -276,6 +276,223 @@ describe('service worker registration', () => {
     });
   });
 
+  describe('while the application starts', () => {
+    /** @typedef {ReturnType<typeof registerServiceWorker>} Registration */
+
+    for (const hook of /** @type {const} */ (['configure', 'providers', 'ready'])) {
+      it(`lets a ${hook} hook await it`, async () => {
+        /** @type {Awaited<Registration> | undefined} */
+        let registration;
+
+        const started = await startApplication({
+          manifest: MANIFEST,
+          [hook]: async () => {
+            registration = await registerServiceWorker();
+          },
+        });
+
+        assert.ok(started.steps.some((run) => run.name === hook));
+        assert.ok(registration !== undefined && registration !== null);
+        assert.equal(stub.calls.length, 1);
+      });
+    }
+
+    it('lets a hook return it', async () => {
+      await startApplication({ manifest: MANIFEST, ready: () => registerServiceWorker() });
+
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('lets a hook await it after other work', async () => {
+      /** @type {Awaited<Registration> | undefined} */
+      let registration;
+
+      await startApplication({
+        manifest: MANIFEST,
+        ready: async () => {
+          await shortly();
+          registration = await registerServiceWorker();
+        },
+      });
+
+      assert.ok(registration !== undefined && registration !== null);
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('lets a hook await a function that awaits it', async () => {
+      const session = async () => {
+        await shortly();
+        return { registration: await registerServiceWorker() };
+      };
+      /** @type {Awaited<ReturnType<typeof session>> | undefined} */
+      let opened;
+
+      await startApplication({
+        manifest: MANIFEST,
+        ready: async () => {
+          opened = await session();
+        },
+      });
+
+      assert.ok(opened !== undefined && opened.registration !== null);
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('lets a hook await what an earlier hook kept', async () => {
+      /** @type {Promise<Awaited<Registration>> | undefined} */
+      let direct;
+      /** @type {Promise<Awaited<Registration>> | undefined} */
+      let wrapped;
+
+      await startApplication({
+        manifest: MANIFEST,
+        configure: () => {
+          direct = registerServiceWorker();
+          wrapped = (async () => await registerServiceWorker({ url: '/other.js' }))();
+        },
+        ready: () => Promise.all([direct, wrapped]),
+      });
+
+      assert.equal(stub.calls.length, 2);
+    });
+
+    it('lets a hook await a call made before startup', async () => {
+      const registered = registerServiceWorker();
+
+      await startApplication({ manifest: MANIFEST, ready: () => registered });
+
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('lets the root module await it', async () => {
+      mount('<worker-fixture-root></worker-fixture-root>');
+
+      const started = await startApplication({
+        manifest: MANIFEST,
+        root: {
+          tag: 'worker-fixture-root',
+          load: () => import('../fixtures/worker-root.js'),
+        },
+      });
+
+      assert.equal(started.steps.at(-1)?.name, 'root');
+      assert.ok((await import('../fixtures/worker-root.js')).registration !== null);
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('lets `root.load` await it', async () => {
+      mount('<test-worker-root-loading></test-worker-root-loading>');
+      const { tag, load } = root('test-worker-root-loading');
+
+      await startApplication({
+        manifest: MANIFEST,
+        root: {
+          tag,
+          load: async () => {
+            await registerServiceWorker();
+            return load();
+          },
+        },
+      });
+
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('still waits for the page to load when a hook awaits it', async () => {
+      Object.defineProperty(document, 'readyState', { value: 'interactive', configurable: true });
+      try {
+        const starting = startApplication({
+          manifest: MANIFEST,
+          ready: () => registerServiceWorker(),
+        });
+        await shortly();
+        assert.equal(stub.calls.length, 0, 'it registered before the page loaded');
+
+        dispatchEvent(new Event('load'));
+        await starting;
+        assert.equal(stub.calls.length, 1);
+      } finally {
+        Reflect.deleteProperty(document, 'readyState');
+      }
+    });
+
+    it('waits for the first view when the hook lets it run', async () => {
+      mount('<test-worker-root-unawaited></test-worker-root-unawaited>');
+      const session = deferred();
+      /** @type {Registration | undefined} */
+      let kept;
+
+      const starting = startApplication({
+        manifest: MANIFEST,
+        ready: () => {
+          kept = registerServiceWorker();
+          return session.promise;
+        },
+        root: root('test-worker-root-unawaited'),
+      });
+      await shortly();
+      assert.equal(stub.calls.length, 0, 'it registered while startup was in flight');
+
+      session.release();
+      await starting;
+      const registered = (async () => await kept)();
+      await shortly();
+      assert.equal(stub.calls.length, 0, 'it registered while the first navigation was in flight');
+
+      data.release();
+      assert.ok((await registered) !== null);
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('waits for the first view when the caller of `startApplication` awaits it', async () => {
+      mount('<test-worker-root-beside></test-worker-root-beside>');
+      const session = deferred();
+
+      const starting = startApplication({
+        manifest: MANIFEST,
+        configure: () => undefined,
+        ready: () => session.promise,
+        root: root('test-worker-root-beside'),
+      });
+      const registered = (async () => await registerServiceWorker())();
+      await shortly();
+      assert.equal(stub.calls.length, 0, 'it registered while startup was in flight');
+
+      session.release();
+      await starting;
+      await shortly();
+      assert.equal(stub.calls.length, 0, 'it registered while the first navigation was in flight');
+
+      data.release();
+      assert.ok((await registered) !== null);
+      assert.equal(stub.calls.length, 1);
+    });
+
+    it('leaves a failed startup for the page to report', async () => {
+      /** @type {unknown[]} */
+      const unhandled = [];
+      const record = (/** @type {PromiseRejectionEvent} */ event) => {
+        unhandled.push(event.reason);
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      };
+      addEventListener('unhandledrejection', record, { capture: true });
+      try {
+        void startApplication({
+          manifest: MANIFEST,
+          ready: () => Promise.reject(new Error('session endpoint unreachable')),
+        });
+
+        assert.equal(await registerServiceWorker(), null);
+        await shortly();
+        assert.equal(unhandled.length, 1);
+        assert.ok(String(unhandled[0]).includes('session endpoint unreachable'));
+      } finally {
+        removeEventListener('unhandledrejection', record, { capture: true });
+      }
+    });
+  });
+
   it('waits for what the application names instead', async () => {
     const condition = deferred();
 

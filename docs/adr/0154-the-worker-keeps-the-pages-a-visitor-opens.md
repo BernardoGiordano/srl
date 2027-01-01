@@ -58,6 +58,12 @@ Six alternatives lost.
 - A shell attaches its router from `onMount`, and renders are microtasks. The call
   therefore looks for a router one task after startup ends, when every shell of the
   first render has mounted.
+- When a hook or the root module awaits the call, registration waits for `load` alone.
+  Waiting for startup would never end, because startup waits for the hook.
+- The call returns a promise that reports each `then`, which is how `await`, a `return`
+  and `Promise.all` begin to wait. Startup counts as waiting when that happens while a
+  hook or the root module runs, or at any time for a call made in one. A hook that
+  ignores the promise leaves the whole wait in place.
 - `attachRouter` records the attachment in `core/navigation/attachment.js`, and the call
   reads it there, so registering a worker doesn't import the router.
 - The test runner admits the `srl-worker` Trusted Types policy, so a test can call
@@ -87,7 +93,17 @@ rule that registration timing is the application's.
   ended.
 - An application that attaches its router after its first render, such as behind a lazy
   import, registers before that router's first navigation unless it passes `after`.
-- A failed startup registers nothing.
+- A hook that awaits the call holds startup until the page has loaded.
+- A browser can't tell which code makes a call after an `await`. Anything that awaits
+  the call while a hook or the root module runs, such as a shell's `onMount`, registers
+  on `load` too.
+- A promise taken before `startApplication`, wrapped in another and awaited in a hook
+  still blocks startup, because the wrapping began before any hook ran.
+- A route guard or resolver that awaits the call blocks the first navigation, because
+  only startup's own waits are tracked.
+- A failed startup registers nothing. The promise `startApplication` returns is the
+  caller's own, so an unhandled failure still reaches the console and the development
+  server.
 - A preloaded navigation carries `Service-Worker-Navigation-Preload: true`. A server that
   answers differently for it must say so in `Vary`.
 - Reopen this if offline reading of pages a visitor never loaded matters, or if the kept

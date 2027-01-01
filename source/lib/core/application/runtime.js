@@ -73,10 +73,13 @@ export class ApplicationStartupError extends Error {
  */
 const SERVER = Symbol.for('srl.server');
 
-/** The startup this tab ran last, one per application scope. */
+/**
+ * The startup this tab ran last, and whether it is waiting for the application's own
+ * code. One per application scope.
+ */
 const startup = scoped(
-  /** @returns {{ run: Promise<StartedApplication> | null }} */
-  () => ({ run: null }),
+  /** @returns {{ run: Promise<StartedApplication> | null, inHook: boolean }} */
+  () => ({ run: null, inHook: false }),
 );
 
 /**
@@ -124,7 +127,10 @@ export function startApplication(spec) {
   if (server === undefined) {
     const run = start(spec);
     startup().run = run;
-    return run;
+
+    // The caller gets a promise of its own. Waiting for `run` elsewhere then never marks
+    // the caller's as handled, and a failed startup still reaches the page's reporters.
+    return run.then((started) => started);
   }
 
   server.serve({
@@ -146,6 +152,19 @@ export function startupSettled() {
 }
 
 /**
+ * Whether startup is waiting for a hook or for the root module.
+ *
+ * A browser can't tell which code makes a call after an `await`, so this answers for
+ * everything that runs in the meantime.
+ *
+ * @returns {boolean}
+ * @internal
+ */
+export function startupInHook() {
+  return startup().inHook;
+}
+
+/**
  * Run the startup steps in the current scope.
  *
  * @param {ApplicationSpec} spec
@@ -159,7 +178,7 @@ async function start(spec) {
 
   if (spec.environment !== undefined) useEnvironment(spec.environment);
   if (pageEnvironment().documentElement !== null) holdInput();
-  if (configure !== undefined) await step('configure', steps, configure);
+  if (configure !== undefined) await step('configure', steps, () => hook(configure));
 
   const manifest = await step('manifest', steps, async () => {
     const value = spec.manifest ?? (await loadManifest(spec.manifestUrl));
@@ -182,8 +201,10 @@ async function start(spec) {
 
   await step('locale', steps, () => configureI18n(manifest.i18n));
 
-  if (providers !== undefined) await step('providers', steps, () => providers(manifest));
-  if (ready !== undefined) await step('ready', steps, () => ready(manifest));
+  if (providers !== undefined) {
+    await step('providers', steps, () => hook(() => providers(manifest)));
+  }
+  if (ready !== undefined) await step('ready', steps, () => hook(() => ready(manifest)));
   if (root !== undefined) await step('root', steps, () => defineRoot(root));
 
   return { manifest, steps };
@@ -226,6 +247,36 @@ async function step(name, steps, body) {
 }
 
 /**
+ * Run the application's own code, and record that startup waits for it.
+ *
+ * A body that returns no promise has ended when this call returns. What follows an
+ * unawaited `startApplication` is then never taken for part of `configure`.
+ *
+ * @template T
+ * @param {() => T | Promise<T>} body
+ * @returns {Promise<T>}
+ */
+async function hook(body) {
+  const state = startup();
+  state.inHook = true;
+  try {
+    const result = body();
+    return isPromise(result) ? await result : result;
+  } finally {
+    state.inHook = false;
+  }
+}
+
+/**
+ * @template T
+ * @param {T | Promise<T>} value
+ * @returns {value is Promise<T>}
+ */
+function isPromise(value) {
+  return typeof (/** @type {{ then?: unknown } | null | undefined} */ (value)?.then) === 'function';
+}
+
+/**
  * Fetch the template bundle under its pin and seed the cache.
  *
  * A missing bundle isn't a startup failure. The page still works with one request per
@@ -258,7 +309,11 @@ async function seedTemplateBundle(url) {
  * @returns {Promise<void>}
  */
 async function defineRoot(root) {
-  const tag = await defineTag({ where: 'the application root', tag: root.tag, load: root.load });
+  const tag = await defineTag({
+    where: 'the application root',
+    tag: root.tag,
+    load: () => hook(root.load),
+  });
   if (tag === undefined) {
     throw new Error(
       'The root module named no component. Resolve `load` to the root class, with ' +
