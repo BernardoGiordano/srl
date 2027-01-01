@@ -65,6 +65,7 @@ export function projectFiles(facts) {
       dev: `srl serve --app ${app}`,
       check: 'srl check',
       build: `srl build --app ${app}`,
+      preview: `srl preview --artifact dist/${app}`,
       test: 'web-test-runner',
     },
     dependencies: { '@srljs/core': facts.core },
@@ -94,6 +95,7 @@ Run \`npx --no-install srl check --json\` after each edit, and fix every finding
 | \`npm run check\` | Check types, templates, the import map, messages and the project model. |
 | \`npm run build\` | Build the production artifact into \`dist/${app}/\`. Needs a Git commit. |
 | \`npm run build -- --prerender /\` | Build it with the home page already rendered. Repeat the flag for other routes. |
+| \`npm run preview\` | Serve that artifact on this machine, as a production host serves it. |
 | \`npm test\` | Run the component tests under \`${app}/test/\` in Chrome. |
 | \`npx --no-install srl generate component <tag>\` | Add a component and its template under \`${app}/src/components/\`. |
 | \`npx --no-install srl generate app <name>\` | Add another application. |

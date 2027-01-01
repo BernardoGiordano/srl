@@ -22,7 +22,7 @@ npm run dev
 `srl new` writes the project into `my-app/`. It pins `@srljs/core` and
 `@srljs/cli` to the same exact version, because the CLI checks templates and
 manifests against that version of the runtime. It also pins the Tailwind CLI
-and Node types the build uses, and adds `dev`, `check` and `build` scripts, a
+and Node types the build uses, and adds `dev`, `check`, `build` and `preview` scripts, a
 `.gitignore`, and an `AGENTS.md` for coding agents. The application in
 `my-app/web/` boots through `startApplication` with one route. Pass `--app` to
 name it differently. The command installs nothing and refuses a directory that
@@ -69,6 +69,7 @@ can discover it.
 | `srl check templates importmap` | Run only the named checks: `project`, `types`, `templates`, `importmap`, or `messages`. |
 | `srl check messages --write` | Add missing message keys to the default-locale bundle. |
 | `srl build --app web` | Produce minified, hash-named assets, checked templates, CSS, and an artifact report. |
+| `srl preview --artifact dist/web` | Serve a built artifact on this machine, with the headers a production host sends. `--render` renders a page per request. |
 | `srl prerender --artifact dist/web --out /srv/site --route /blog` | Render routes of a finished build again, so a prerendered page follows an edit without a deploy. `--record <file>` renders only the routes whose reads changed. |
 | `srl model --app web --json` | List discovered elements, globals, and applications. |
 | `srl language-server` | Start the language server over stdio for an editor client. |

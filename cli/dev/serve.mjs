@@ -69,7 +69,7 @@ import { inlineTailwindSource } from './tailwind-source.mjs';
 import { startUpdateSession } from './updates.mjs';
 import { REPO, selectedApp } from '../layout.mjs';
 import { forwarding, parseUpstream } from '../origin/forwarding.mjs';
-import { serveOrigin } from '../origin/index.mjs';
+import { reach, serveOrigin } from '../origin/index.mjs';
 import { MOUNTS as PACKAGE_MOUNTS } from '../package/interface.mjs';
 
 /** @import { Upstream } from '../origin/forwarding.mjs' */
@@ -288,15 +288,9 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     },
   });
 
-  // Any address but a loopback one reaches the network, and the banner says so. A
-  // wildcard bind still answers on localhost, and a single address answers only on
-  // itself.
-  const loopback = host === 'localhost' || host === '::1' || host.startsWith('127.');
-  const wildcard = host === '0.0.0.0' || host === '::';
-  const named = loopback || wildcard ? 'localhost' : host.includes(':') ? `[${host}]` : host;
-  const address = `http://${named}:${String(server.port)}`;
+  const { address, exposed } = reach(host, server.port);
   console.log('\n  %s', address);
-  if (!loopback) {
+  if (exposed) {
     console.log('  listening on %s, so other machines on this network can reach it', host);
   }
   for (const [prefix, dir] of server.mounts) {

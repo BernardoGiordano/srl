@@ -11,7 +11,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from 'no
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
 
 import { writeReport } from '../delivery/artifact-report.mjs';
@@ -101,6 +101,8 @@ after(async () => {
 });
 
 const ORIGIN = 'https://shop.example';
+
+const SRL = fileURLToPath(new URL('../bin/srl.mjs', import.meta.url));
 
 /** A navigation, as a browser sends one. */
 const PAGE = { accept: 'text/html,application/xhtml+xml', 'sec-fetch-mode': 'navigate' };
@@ -531,5 +533,67 @@ void test('a stopped server leaves no process behind', async () => {
     assert.deepEqual(await exited, [0, null]);
   } finally {
     child.kill('SIGKILL');
+  }
+});
+
+/**
+ * Run `srl preview` until it prints its address or ends.
+ *
+ * @param {string[]} args
+ */
+async function preview(args) {
+  const child = spawn(process.execPath, [SRL, 'preview', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const output = { stdout: '', stderr: '' };
+  child.stderr.on('data', (chunk) => { output.stderr += String(chunk); });
+  const exited = new Promise((done) => { child.on('close', done); });
+  const url = await new Promise((done) => {
+    child.stdout.on('data', (chunk) => {
+      output.stdout += String(chunk);
+      const address = /^ {2}(http:\S+)$/mu.exec(output.stdout)?.[1];
+      if (address !== undefined) done(address);
+    });
+    void exited.then(() => { done(null); });
+  });
+  return { url: /** @type {string | null} */ (url), output, exited, stop: () => child.kill('SIGINT') };
+}
+
+void test('srl preview serves an artifact on this machine until it is stopped', async () => {
+  const files = await preview(['--artifact', artifactRoot, '--port', '0']);
+  const pages = await preview([`--artifact=${artifactRoot}`, '--port=0', '--render', '--proxy', upstream]);
+  try {
+    await verifyHttpArtifact({ artifactRoot, origin: String(files.url) });
+    assert.deepEqual((await verifyHttpArtifact({ artifactRoot, origin: String(pages.url), rendered: true })).rendered, {
+      '/': 200,
+      '/__srl-verify/no-document': 404,
+    });
+    assert.match(String(files.url), /^http:\/\/localhost:\d+$/u);
+    assert.match(pages.output.stdout, /\/api\/ -> http:\/\/127\.0\.0\.1:\d+/u);
+  } finally {
+    files.stop();
+    pages.stop();
+  }
+  assert.deepEqual(await Promise.all([files.exited, pages.exited]), [0, 0]);
+});
+
+void test('srl preview says what it takes, and refuses what it does not know', async () => {
+  const help = await preview(['--help']);
+  assert.equal(await help.exited, 0);
+  assert.match(help.output.stdout, /^usage: srl preview --artifact <dir>/u);
+
+  /** @type {Array<[string[], RegExp]>} */
+  const refused = [
+    [[], /^usage: srl preview --artifact <dir>/u],
+    [['--artifact', artifactRoot, '--watch'], /--watch/u],
+    [['--artifact', artifactRoot, 'dist/web'], /dist\/web/u],
+    [['--artifact', artifactRoot, '--port'], /--port/u],
+    [['--artifact', artifactRoot, '--port', 'x'], /--port must be a number from 0 to 65535: x/u],
+    [['--artifact', artifactRoot, '--proxy', '/api'], /--proxy \/api is not <prefix>=<origin>/u],
+    [['--artifact', temporary], /there is no .*artifact\.json\. `srl build` writes an artifact/u],
+  ];
+  const answers = await Promise.all(refused.map(([args]) => preview(args)));
+  for (const [at, { url, output, exited }] of answers.entries()) {
+    const [args, message] = /** @type {[string[], RegExp]} */ (refused[at]);
+    assert.deepEqual([url, await exited], [null, 1], args.join(' '));
+    assert.match(output.stderr, message, args.join(' '));
   }
 });

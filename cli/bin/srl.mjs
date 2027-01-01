@@ -22,6 +22,7 @@
 import { fileURLToPath } from 'node:url';
 
 import { BUILD_HELP } from '../delivery/build-help.mjs';
+import { PREVIEW_HELP } from '../server/preview-help.mjs';
 
 /**
  * Subcommand -> the module that is the program, relative to `cli/`.
@@ -38,6 +39,7 @@ const COMMANDS = {
   generate: '../scaffold/generate.mjs',
   serve: '../dev/serve.mjs',
   build: '../delivery/build.mjs',
+  preview: '../server/preview.mjs',
   prerender: '../delivery/refresh-documents.mjs',
   templates: '../delivery/bundle-templates.mjs',
   importmap: '../package/interface.mjs',
@@ -136,6 +138,7 @@ Checks
 
 Delivery
   ${BUILD_HELP}
+  ${PREVIEW_HELP}
   prerender --artifact <dir> --out <dir> --route <route>...
         [--proxy <prefix>=<origin>]... [--record <file>]
         [--renderer chrome|node] [--concurrency <n>] [--json]

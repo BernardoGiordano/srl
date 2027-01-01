@@ -546,6 +546,21 @@ export function createOrigin(options) {
 }
 
 /**
+ * The URL a person opens for an origin bound to `host`, and whether other machines can
+ * reach it. A wildcard address also answers on localhost, and a single one only on itself.
+ *
+ * @param {string} host
+ * @param {number} port
+ * @returns {{ address: string, exposed: boolean }}
+ */
+export function reach(host, port) {
+  const loopback = host === 'localhost' || host === '::1' || host.startsWith('127.');
+  const wildcard = host === '0.0.0.0' || host === '::';
+  const named = loopback || wildcard ? 'localhost' : host.includes(':') ? `[${host}]` : host;
+  return { address: `http://${named}:${String(port)}`, exposed: !loopback };
+}
+
+/**
  * The same origin, bound to a port.
  *
  * The listen-and-close dance is the same everywhere. Bind, ask which port that was,
