@@ -163,10 +163,32 @@ the build and checks. The [delivery guide](https://github.com/BernardoGiordano/s
 describes template modes and artifact verification.
 
 The build renders no page unless you ask. `srl build --prerender /about` writes that
-route as HTML, `srl prerender` writes it again after an edit, and `createRenderer()` in
-`@srljs/cli/server/renderer.mjs` renders one for each request. The last is experimental in
-1.3. The [rendering guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/rendering.md)
+route as HTML, `srl prerender` writes it again after an edit, and `serveArtifact()` with
+`render: true` renders one for each request. The last is experimental in 1.3. The
+[rendering guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/rendering.md)
 says when each fits and when none does.
+
+## Serve a built artifact
+
+`srl preview --artifact dist/web` serves the artifact on your machine. In production,
+`serveArtifact()` is the same host in a Node server of your own. Each file goes out with the
+cache policy and the content security policy its `artifact.json` names.
+
+```js
+import { serveArtifact } from '@srljs/cli/server/host.mjs';
+
+const site = await serveArtifact({
+  artifactRoot: 'dist/web',
+  origin: 'https://example.com',
+  upstreams: ['/api/=http://127.0.0.1:8001'],
+  port: 8080,
+});
+
+process.once('SIGTERM', () => void site.close());
+```
+
+The [delivery guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/delivery.md#serving-the-artifact)
+lists its options and has the nginx rule for a host of files.
 
 ## Module APIs
 

@@ -59,8 +59,9 @@ try_files $uri $uri/index.html /index.csr.html /index.html;
   CSP and `Cache-Control`. nginx serves a file that `try_files` finds under the
   `location` that holds the rule. Only the last name reaches a
   `location = /index.html` block.
-- A test that serves `dist/<app>/public` is a host too. Give `serveOrigin()` the
-  path of `index.csr.html` as its `fallback`.
+- A test that serves `dist/<app>/public` is a host too. Serve the artifact with
+  [`serveArtifact()`](delivery.md#in-node), or give `serveOrigin()` the path of
+  `index.csr.html` as its `fallback`.
 
 `verify-http` checks that an unknown path gets the fallback, with its CSP. It
 also passes with the 1.2 rule until the application prerenders `/`, because the
@@ -180,6 +181,9 @@ both rules.
   with an empty outlet. Take `status` off an error page you prerender for your host.
 - Update a script that matches `its navigation failed.` in the build's output. The line now
   goes on with the cause.
+- Replace a Node server you wrote around `createRenderer()` with
+  [`serveArtifact()`](rendering.md#the-server). It also serves the files, sends their headers
+  and forwards the API.
 - Look for new `srl:takeover` marks if a beacon reads them. What a visitor does on a
   prerendered page before it is live now stays with its record, and each click or typed
   value that is dropped leaves a mark
@@ -189,13 +193,17 @@ both rules.
 
 None of this is needed to upgrade.
 
+`srl preview` serves a built artifact on your machine with the headers a production host
+sends, and [`serveArtifact()`](delivery.md#in-node) is that host for a Node server. A page's
+URL may now hold a dot, such as `/releases/1.3`, on both and on `srl serve`.
+
 A route can have its page ready before the application starts.
 [Rendering](rendering.md) says when to choose each way, and when to choose none.
 
 - [Prerendering](rendering.md#prerendered-documents) is stable. `srl build --prerender`
   writes a route's page at build time, and `srl prerender` writes it again after an edit.
 - [Rendering on a server](rendering.md#rendering-on-a-server) is experimental.
-  `createRenderer()` has run no production site yet, so its options, its responses and
+  No production site has run it yet, so its options, its responses and
   what it can render may change in a minor release. Pin both packages to an exact version
   if you use it, and read its [known limits](rendering.md#known-limits) first.
 

@@ -11,7 +11,7 @@ decides what a visitor sees until then. Each route can use its own mode.
 | Its data comes from | No data yet | The build | The last refresh | The request |
 | It follows the visitor's language and session | After the application starts | After the application starts | After the application starts | From the first response |
 | HTTP status | 200 for every URL | 200 for every URL | 200 for every URL | The route's own, and 404 for a URL that names nothing |
-| The host runs | A file server | A file server | A file server, and a command after each edit | A file server and a Node server |
+| The host runs | A file server | A file server | A file server, and a command after each edit | A Node server |
 | It costs | The visitor waits for JavaScript and data | Build time for each page | Build time, and a job that follows each edit | Server time for each view, with no shared cache |
 | In 1.3 | Stable | Stable | Stable | [Experimental](#what-experimental-means) |
 
@@ -29,46 +29,50 @@ Start with nothing ahead, and give a route another mode when it needs one.
 - **Rendered per request** fits a page whose first response must follow the visitor, or a
   site that must answer 404 for a URL that names nothing. It doesn't fit a page you can prerender,
   because it needs a server and is experimental. Run
-  [`createRenderer`](#rendering-on-a-server) in a Node server.
+  [`serveArtifact`](#rendering-on-a-server) with `render: true`.
 
-`srl serve` renders nothing ahead. To see a prerendered page, build the application and
-serve the artifact.
+`srl serve` renders nothing ahead. To see what a visitor gets, build the application and run
+[`srl preview`](delivery.md#on-your-machine), with `--render` for a page per request.
 
 ## Mixing modes on one host
 
 The host looks for a file, then for the route's document. What it does with any other URL
-depends on whether a Node server runs.
+depends on whether it renders pages.
 
 | Route | What answers |
 |---|---|
 | Prerendered, refreshed or not | Its document, such as `about/index.html` |
-| Any other, without a Node server | The fallback, `index.csr.html`, an empty page that starts the application |
-| Any other, with a Node server | The Node server |
+| Any other, on a host of files | The fallback, `index.csr.html`, an empty page that starts the application |
+| Any other, on a host that renders | A page rendered for the request |
 
-[Serving the artifact](delivery.md#serving-the-artifact) has the nginx rule for a host
-without a Node server. This one passes the remaining routes to a Node server on port 8080.
+`serveArtifact` is both hosts, in one Node server ([The server](#the-server)). It reads the
+disk for each request, so it needs no list of which route has which mode. Everyone gets the
+same document for a prerendered route, so leave a route out of `--prerender` when its first
+response must follow the visitor.
+
+nginx can serve the files and pass the rest to that server on port 8080. It then owes the
+headers that [Serving the artifact](delivery.md#in-nginx) lists.
 
 ```nginx
-location /api/ {
-    proxy_pass http://127.0.0.1:8001;
+location / {
+    try_files $uri $uri/index.html @render;
 }
 location = / {
     proxy_pass http://127.0.0.1:8080;
 }
-location / {
-    try_files $uri $uri/index.html @render;
+location ^~ /api/ {
+    proxy_pass http://127.0.0.1:8080;
 }
 location @render {
     proxy_pass http://127.0.0.1:8080;
 }
 ```
 
-- Remove the `location = /` block when you prerender `/`. Until then `index.html` is a copy
-  of the empty fallback, so a file server must not answer `/` with it.
-- Everyone gets the same document for a prerendered route. Leave a route to the Node server
-  when its first response must follow the visitor.
-- The files and the Node server must come from one build. Restart the server with each
-  deploy, because it reads the artifact once.
+- `/` goes to the server whether you prerender it or not. Until you do, `index.html` is a copy
+  of the empty fallback, and only the server can tell.
+- The files and the server must come from one build, so restart the server with each deploy.
+- When `srl prerender` writes into the directory nginx serves, give the server that directory
+  as `servedDir`, so it finds a new document for `/`.
 
 ## Prerendered documents
 
@@ -228,8 +232,9 @@ after a deploy renders every route, because the record names the build it descri
 [ADR-0155](../adr/0155-a-refresh-renders-only-what-its-reads-changed.md) records the rule.
 
 A refreshed document differs from the artifact, so check the host with
-`srl verify-http --refreshed` ([Serving the artifact](delivery.md#serving-the-artifact)).
-It checks the routes the build named, and no route that a refresh added.
+`srl verify-http --refreshed` ([Checking a host](delivery.md#checking-a-host)). It checks the
+routes the build named, and no route that a refresh added. The artifact never learns of such
+a route, and a host can't list its documents, so open that page yourself.
 
 ## Without Chrome
 
@@ -253,62 +258,49 @@ and data in the first response, with a real status.
 
 ### What experimental means
 
-`createRenderer` is experimental in 1.3, and no production site has run it yet. Its
-options, its responses and what it can render may change in a minor release. Pin
-`@srljs/core` and `@srljs/cli` to one exact version, and read [Upgrading](upgrading.md)
-before you take the next one. Read [Known limits](#known-limits) before you build on it.
+Rendering per request is experimental in 1.3. That is `serveArtifact` with `render: true`, and
+`createRenderer`, which it runs. No production site has run either yet. The options, the
+responses and what a page can render may change in a minor release. Pin `@srljs/core` and
+`@srljs/cli` to one exact version, and read [Upgrading](upgrading.md) before you take the
+next one. Read [Known limits](#known-limits) before you build on it.
 
-This concerns `createRenderer` alone. `srl build --prerender` and `srl prerender` are
-stable, with either renderer.
+Everything else here is stable, which is `srl build --prerender`, `srl prerender` with either
+renderer, and `serveArtifact` without `render`.
 
 ### The server
 
 ```js
-import { createServer } from 'node:http';
-import { createRenderer } from '@srljs/cli/server/renderer.mjs';
+import { serveArtifact } from '@srljs/cli/server/host.mjs';
 
-const SITE = 'https://example.com';
-
-const renderer = await createRenderer({
+const site = await serveArtifact({
   artifactRoot: 'dist/web',
+  origin: 'https://example.com',
   upstreams: ['/api/=http://127.0.0.1:8001'],
+  render: true,
+  port: 8080,
 });
 
-async function answer(request, response) {
-  const page = await renderer.respond(
-    new Request(`${SITE}${request.url}`, {
-      method: request.method,
-      headers: Object.entries(request.headers).filter(([, value]) => typeof value === 'string'),
-    }),
-  );
-  response.writeHead(page.status, Object.fromEntries(page.headers));
-  response.end(await page.text());
-}
-
-createServer((request, response) => {
-  answer(request, response).catch(() => {
-    if (!response.headersSent) response.writeHead(400);
-    response.end();
-  });
-}).listen(8080, '127.0.0.1');
-
-process.once('SIGTERM', async () => {
-  await renderer.close();
-  process.exit();
-});
+process.once('SIGTERM', () => void site.close());
 ```
 
-- It answers pages and nothing else. The host in front of it serves the files and forwards
-  `/api/` ([Mixing modes on one host](#mixing-modes-on-one-host)).
-- `SITE` is your public origin, which a page reads as `location.origin`. Don't build it from
-  the `Host` header, because a client can send any value there and the renderer keeps
-  templates in memory for each one.
-- The `catch` answers what can't become a `Request`, such as a `TRACE`. Without it, one such
-  request ends the process.
-- `renderer.close()` stops the thread and deletes the copy of the chunks it made in the
-  system's temporary directory.
-- The server needs the whole artifact, and `@srljs/cli` under `dependencies`. `srl new`
-  lists the package under `devDependencies`, which a production install leaves out.
+This is the whole server. It sends the files and the prerendered documents with their
+headers, forwards `/api/`, and renders a page for each other URL.
+[In Node](delivery.md#in-node) explains the options it shares with a host of files. With
+`render`, three more things matter.
+
+- `origin` is your public origin, which a page reads as `location.origin`. The server won't
+  start without it. It never reads the origin from a request, because a client can send any
+  `Host` and a proxy that ends TLS hides the scheme.
+- `timeout` is how many milliseconds a page may take to settle, 30000 unless given.
+- `site.close()` also stops the render thread, and deletes the copy of the chunks it made in
+  the system's temporary directory.
+
+To see the pages on your machine, run `srl preview --artifact dist/web --render`, with
+`--proxy` for the API.
+
+`createRenderer({ artifactRoot, upstreams, timeout })` from `@srljs/cli/server/renderer.mjs`
+is the renderer alone, for a server of your own. Its `respond(request)` takes a `Request` and
+returns a `Response`. It answers pages and nothing else, so your server does the rest.
 
 ### What a page reads and answers
 
@@ -329,8 +321,9 @@ process.once('SIGTERM', async () => {
   it stays on the visitor's origin, even behind a proxy that ends TLS.
 - The response is `private, no-store`, because it follows who asks. A method other than GET
   and HEAD is a 405.
-- A page has 30 seconds to settle, or the `timeout` that `createRenderer` takes in
-  milliseconds. One that doesn't is a 500.
+- A link preview or a crawler gets the page too, whether or not it asks for `text/html`. A
+  path that names a file type, such as `/logo.png`, is never a page.
+- A page that doesn't settle within the `timeout` is a 500.
 - A page stops working once it answers, fails or times out. Its timers stop, its reads
   abort, and it can start no others. A page that polls starts again in the browser.
 - An answered page leaves memory, so the thread's memory follows the pages it is rendering.
@@ -372,7 +365,7 @@ that page's URL, as in a browser.
 
 ### Known limits
 
-These hold for `createRenderer` in 1.3.
+These hold for rendering per request in 1.3.
 [ADR-0162](../adr/0162-a-thread-renders-pages-over-a-dom-of-its-own.md) records the
 renderer and the reasons.
 
@@ -391,5 +384,5 @@ renderer and the reasons.
 | One thread renders every page, so it uses one CPU core. Nothing limits how many requests wait. | Limit requests in the host in front. |
 | A page that never yields stops the others. All of them answer 500 two seconds after the `timeout`, and a new thread starts. | Set a shorter `timeout`. |
 | If the application's first load fails, every page answers 500 until the process restarts. A top-level read that gets no answer can cause it. | Ask for one page after each start, and restart the server when it answers 500. |
-| `verify-http` fails, because an unknown path gets a page in place of the fallback. | Run it before the server joins the host, while an unknown path still gets the fallback. |
-| The package has no types for the renderer, so a strict type check of your server reports errors inside `@srljs/cli`. | Leave the server's file out of `include` in `tsconfig.json`. |
+| A page goes on rendering when its visitor leaves. | Do nothing. Its answer is dropped. |
+| The package has no types for its server modules, so a strict type check of your server reports errors inside `@srljs/cli`. | Leave the server's file out of `include` in `tsconfig.json`. |

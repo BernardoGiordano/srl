@@ -233,20 +233,124 @@ npx srl build --worker retire
 A server answers from `public/`. Each route's document is where a directory index
 finds it, so `/` is `index.html` and `/about` is `about/index.html`. The fallback is
 `index.csr.html`, an empty page that starts the application on any URL. The host
-rewrites every navigation no file answers to it.
-
-```nginx
-location / {
-    try_files $uri $uri/index.html /index.csr.html;
-}
-```
+answers every navigation no file has with it.
 
 A build that doesn't prerender `/` writes a copy of the fallback to `index.html`. Don't
-rewrite unknown paths to `index.html`. Once `/` is prerendered, that would show the home
+answer unknown paths with `index.html`. Once `/` is prerendered, that would show the home
 page at every URL that has no document.
 [ADR-0158](../adr/0158-the-fallback-has-its-own-file.md) records the split, and
 [Upgrading](upgrading.md#the-hosts-rewrite) has a rule that also serves a release
 srl 1.2 built.
+
+A host owes each response what `artifact.json` says of it.
+
+| The request | The host sends |
+|---|---|
+| Any file | The `Cache-Control` that `cache` gives the file's class |
+| Every document, the fallback included | `Content-Security-Policy`, from `security.csp` |
+| A file that doesn't exist, such as `/assets/missing.js` or `/artifact.json` | 404 |
+
+### On your machine
+
+`srl preview` serves a built artifact by these rules, at `http://localhost:4173`.
+
+```bash
+npx srl preview --artifact dist/web --proxy /api/=http://127.0.0.1:8001
+```
+
+- `--proxy` is the flag `srl serve` takes, and `--port` and `--host` work as they do there.
+- `--render` renders a page for each URL no file has, as
+  [a server does](rendering.md#rendering-on-a-server). Without it such a URL gets the fallback.
+- `--remote-report <file>` also serves a Remote the application mounts. It takes the
+  `artifact.json` you gave the build.
+- `srl preview --help` lists the flags, and the command refuses one it doesn't know.
+
+### In Node
+
+`serveArtifact` is the same host for production. This is a whole server.
+
+```js
+import { serveArtifact } from '@srljs/cli/server/host.mjs';
+
+const site = await serveArtifact({
+  artifactRoot: 'dist/web',
+  origin: 'https://example.com',
+  upstreams: ['/api/=http://127.0.0.1:8001'],
+  port: 8080,
+});
+
+process.once('SIGTERM', () => void site.close());
+```
+
+| Option | What it is |
+|---|---|
+| `artifactRoot` | The whole artifact, with its `artifact.json`. |
+| `origin` | The site's public origin. The host answers for its hostname, for `localhost` and for an IP address, and refuses any other `Host` with a 403. |
+| `allowedHosts` | More hostnames it answers for, such as `['www.example.com']`. |
+| `upstreams` | Prefixes that go to a backend, as `--proxy` names them. Every method, cookie, stream and WebSocket passes unchanged, and only `Host` is rewritten. |
+| `servedDir` | The directory `srl prerender --out` writes, when you [refresh documents](rendering.md#after-an-edit). Without it the files come from the artifact's `public/`. |
+| `remotes` | The artifact of each Remote, which is served under its own base. |
+| `render`, `timeout` | [Rendering on a server](rendering.md#rendering-on-a-server), which is experimental. |
+| `port`, `host` | Where it listens. `host` is `127.0.0.1` unless given, so a container needs `0.0.0.0`. |
+| `grace` | How many milliseconds `close()` gives the answers under way, 5000 unless given. |
+
+- Put a proxy in front that ends TLS and compresses. The host speaks plain HTTP/1.1 and sends
+  every file as it is.
+- Restart it with each deploy, because it reads `artifact.json` once. A document
+  `srl prerender` writes is served without a restart.
+- It needs `@srljs/cli` under `dependencies`. `srl new` lists the package under
+  `devDependencies`, which a production install leaves out.
+- It answers a `Range` request with the whole file, which a video player may refuse. Serve
+  video from a backend or the proxy.
+- A backend reads `X-Forwarded-For` as the visitor sent it, unless the proxy in front writes
+  that header.
+
+The module is new in 1.3 and stable as shown. It is experimental with `render: true`.
+[ADR-0164](../adr/0164-one-module-hosts-an-artifact.md) records the host.
+
+### In nginx
+
+nginx knows nothing of the artifact, so its configuration repeats what `artifact.json` says.
+This rule sets all of it. Print the policy and put it in place of the sample's.
+
+```bash
+node -p "JSON.parse(fs.readFileSync('dist/web/artifact.json')).security.csp"
+```
+
+```nginx
+map $uri $artifact_cache {
+    ~^/assets/  "public, max-age=31536000, immutable";  # cache.immutable
+    default     "private, no-cache";                    # cache.revalidate
+}
+map $sent_http_content_type $artifact_csp {
+    ~^text/html  "default-src 'self'; …";               # security.csp
+}
+
+server {
+    root /srv/site;
+
+    location / {
+        try_files $uri $uri/index.html /index.csr.html;
+        add_header Cache-Control $artifact_cache;
+        add_header Content-Security-Policy $artifact_csp;
+    }
+    location ~ \.(?:js|json|md)$ {
+        try_files $uri =404;
+        add_header Cache-Control $artifact_cache;
+    }
+    location ^~ /api/ {
+        proxy_pass http://127.0.0.1:8001;
+    }
+}
+```
+
+- The policy holds the hash of the import map, so each build writes a new one. Write this
+  file in the deploy.
+- The second `location` keeps a missing module a 404. Without it the browser gets the
+  fallback's HTML in place of a script.
+- `^~` keeps an API path that ends in `.json` out of that `location`.
+
+### Checking a host
 
 `verify-http` compares a running host with the artifact. It checks each file's bytes and
 `Cache-Control`, the CSP on every document, that each route answers with its own
@@ -256,17 +360,14 @@ document, and that an unknown path answers with the fallback.
 npx srl verify-http dist/web https://example.com
 ```
 
-The rule above sets no headers, so the host needs three more things to pass.
-
-- Each file gets the `Cache-Control` that `artifact.json` gives its class under `cache`.
-- Every document gets the policy in `security.csp`.
-- A file that doesn't exist answers 404, such as `/assets/missing.js` or `/artifact.json`.
-
-A host that runs `srl prerender` after an edit serves documents the artifact never saw.
-Add `--refreshed` there. It admits a route's document that runs the build's scripts and
-pins and holds a render, and lists the routes that differ.
-[ADR-0159](../adr/0159-a-refreshed-document-is-verified-by-what-it-runs.md) records the
-rule.
+- `--refreshed` is for a host that runs `srl prerender` after an edit, whose documents the
+  artifact never saw. It admits a route's document that runs the build's scripts and pins and
+  holds a render, and lists the routes that differ.
+  [ADR-0159](../adr/0159-a-refreshed-document-is-verified-by-what-it-runs.md) records the
+  rule.
+- `--rendered` is for a host that renders pages. An unknown path must then answer with a page
+  of this build, and so must `/` unless you prerender it. The result prints their status, so
+  you see whether an unknown path is a 404.
 
 ## Prerendering and server rendering
 
