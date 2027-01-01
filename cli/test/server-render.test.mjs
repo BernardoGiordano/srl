@@ -596,16 +596,35 @@ void test('a page that has ended can start neither a timer nor a read', async ()
   }
 });
 
-void test('a page that reads again whatever comes leaves the thread to the others', async () => {
-  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream], timeout: 1_000 });
+void test('a page that reads again whatever comes leaves the thread to the others, then memory', async () => {
+  setFlagsFromString('--expose-gc');
+  const renderer = await createRenderer({
+    artifactRoot: join(temporary, 'artifact'),
+    upstreams: [upstream],
+    threads: 1,
+    timeout: 1_000,
+  });
   /** @param {string} path */
-  const status = async (path) => (await renderer.respond(new Request(`https://shop.example${path}`))).status;
+  const visit = async (path) => {
+    const response = await renderer.respond(new Request(`https://shop.example${path}`));
+    return { status: response.status, html: await response.text() };
+  };
+  /** The pages that memory holds. */
+  const alive = async () => String(shown((await visit('/alive')).html).name);
   try {
-    assert.equal(await status('/retry'), 200);
+    assert.equal((await visit('/retry')).status, 200);
     await delay(100);
     const read = ticks();
-    assert.equal(await status('/one'), 200);
+    assert.equal((await visit('/one')).status, 200);
     assert.equal(ticks() - read, 0, 'reads after the answer');
+
+    let held = await alive();
+    assert.ok(held.includes('/retry'), 'it still waits for a read');
+    for (let turn = 0; turn < 60 && held.includes('/retry'); turn += 1) {
+      await delay(100);
+      held = await alive();
+    }
+    assert.equal(held, '');
   } finally {
     await renderer.close();
   }

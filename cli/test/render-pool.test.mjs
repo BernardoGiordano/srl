@@ -34,6 +34,13 @@ const pages = {
   '/lazy': () => import('./lazy.js').then(() => 'lazy'),
   '/hoard': () => { hoard.push(Array.from({ length: 1e6 }, (_, at) => at + 0.5)); },
   '/litter': () => { Array.from({ length: 1e6 }, (_, at) => at + 0.5); },
+  '/microtask': () => new Promise(() => { queueMicrotask(() => { throw new Error('a microtask failed'); }); }),
+  '/channel': () => new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { port2.postMessage(1); setImmediate(() => { globalThis.turns = (globalThis.turns ?? 0) + 1; }); resolve(); };
+    port2.postMessage(1);
+  }),
+  '/turns': () => globalThis.turns,
 };
 globalThis[Symbol.for('srl.server')].serve({
   carry: () => {},
@@ -381,6 +388,24 @@ void test('a copy a cleaner took apart is written again for the next thread', as
     await assert.rejects(visit('/lazy'));
     await eventually(() => visit('/lazy'));
     assert.equal(api.times('load'), 2);
+  });
+});
+
+void test('what a page schedules fails that page and ends with it', async (t) => {
+  await withPool(t, {}, async ({ api, visit }) => {
+    await visit('/');
+    const release = api.hold('held');
+    const beside = visit('/held');
+    while (api.times('held') < 1) await delay(10);
+    await assert.rejects(visit('/microtask'), /a microtask failed/u);
+    release();
+    await beside;
+
+    await visit('/channel');
+    await delay(50);
+    const { said } = await visit('/turns');
+    await delay(50);
+    assert.equal((await visit('/turns')).said, said, 'neither a channel nor an immediate outlives its page');
   });
 });
 

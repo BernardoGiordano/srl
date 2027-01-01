@@ -60,6 +60,12 @@ import {
  */
 const LATE_READ_MS = 1_000;
 
+/**
+ * How many of those reads reject. One after them never settles, so code that reads again
+ * whatever comes stops there and leaves memory.
+ */
+const LATE_READS = 3;
+
 /** @type {AsyncLocalStorage<Page>} */
 const running = new AsyncLocalStorage();
 
@@ -71,6 +77,9 @@ const native = {
   setInterval: globalThis.setInterval,
   clearTimeout: globalThis.clearTimeout,
   clearInterval: globalThis.clearInterval,
+  setImmediate: globalThis.setImmediate,
+  queueMicrotask: globalThis.queueMicrotask,
+  MessageChannel: globalThis.MessageChannel,
 };
 
 /** @type {Set<Page>} */
@@ -157,6 +166,9 @@ export class Page {
 
   /** Whether the page read the wall clock. */
   clock = false;
+
+  /** How many reads it started after its end. */
+  lateReads = 0;
 
   site;
 
@@ -312,6 +324,42 @@ export class Page {
   }
 }
 
+/**
+ * Node has `setImmediate` where a browser has none, and schedulers prefer it.
+ *
+ * @param {(...args: unknown[]) => void} callback
+ * @param {...unknown} args
+ */
+function pageImmediate(callback, ...args) {
+  const page = visitorPage();
+  if (page === undefined) return native.setImmediate(callback, ...args);
+  return native.setImmediate(() => {
+    if (!page.ended.aborted) page.attempt(() => { callback(...args); });
+  });
+}
+
+/**
+ * A microtask's error reaches the process without the page that queued it.
+ *
+ * @param {() => void} callback
+ */
+function pageMicrotask(callback) {
+  const page = visitorPage();
+  native.queueMicrotask(page === undefined ? callback : () => { page.attempt(callback); });
+}
+
+/** A channel whose ports close with the page that made it, because an open port stays in memory. */
+class PageChannel extends native.MessageChannel {
+  constructor() {
+    super();
+    const page = visitorPage();
+    if (page === undefined) return;
+    const close = () => { this.port1.close(); };
+    if (page.ended.aborted) close();
+    else page.ended.addEventListener('abort', close, { once: true });
+  }
+}
+
 /** The page whose work is running, or the resting one. @returns {Page} */
 export function currentPage() {
   const page = running.getStore() ?? resting;
@@ -358,8 +406,9 @@ function visitorPage() {
 async function pageFetch(input, init) {
   const page = currentPage();
   if (page.ended.aborted) {
+    page.lateReads += 1;
     await new Promise((resolve) => {
-      native.setTimeout(resolve, LATE_READ_MS);
+      if (page.lateReads <= LATE_READS) native.setTimeout(resolve, LATE_READ_MS);
     });
     throw page.ended.reason;
   }
@@ -790,6 +839,9 @@ export function installGlobals(site, cell) {
     cancelIdleCallback: native.clearTimeout,
     setTimeout: setPageTimeout,
     setInterval: timers(native.setInterval),
+    setImmediate: pageImmediate,
+    queueMicrotask: pageMicrotask,
+    MessageChannel: PageChannel,
     reportError: (/** @type {unknown} */ error) => {
       currentPage().fail(error);
     },
