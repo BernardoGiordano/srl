@@ -402,8 +402,13 @@ void test('a read of a path that starts like a host stays on its origin, and so 
     await site.close();
   }
 
-  const [chrome] = await renderDocuments(['/stray'], { ...report, root, fallback }, { upstreams: [upstream] });
+  const [chrome] = await renderDocuments(
+    ['/stray'],
+    { ...report, root, fallback },
+    { upstreams: [upstream], recordReads: true },
+  );
   assert.equal(chrome?.error, null);
+  assert.deepEqual(chrome.record?.reads, [], 'its path is not under /api/, so no upstream read belongs to it');
   assert.deepEqual([...new Set(hinted(chrome.html).map(({ origin }) => origin))], ['https://shop.example']);
 });
 

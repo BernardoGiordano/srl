@@ -18,9 +18,10 @@
 
 import { STATUS_CODES, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { pipeline } from 'node:stream';
 
 import { printable } from '../diagnostics/index.mjs';
-import { admitsHost } from './index.mjs';
+import { admitsHost, requestUrl } from './index.mjs';
 
 /** @import { IncomingMessage, ServerResponse } from 'node:http' */
 /** @import { Duplex } from 'node:stream' */
@@ -132,7 +133,7 @@ export function forwarding(upstreams, options = {}) {
         refuseWrite(response);
         return Promise.resolve(true);
       }
-      forward(request, response, upstream.origin, log);
+      forward(request, response, url, upstream.origin, log);
       return Promise.resolve(true);
     },
 
@@ -143,7 +144,11 @@ export function forwarding(upstreams, options = {}) {
         refuseUpgrade(socket, 403);
         return;
       }
-      const url = new URL(request.url ?? '/', 'http://origin.invalid');
+      const url = requestUrl(request);
+      if (url === null) {
+        refuseUpgrade(socket, 400);
+        return;
+      }
       const upstream = upstreamFor(url.pathname, upstreams);
       if (upstream === null) {
         refuseUpgrade(socket, 404);
@@ -153,7 +158,7 @@ export function forwarding(upstreams, options = {}) {
         refuseUpgrade(socket, 405);
         return;
       }
-      forwardUpgrade(request, socket, head, upstream.origin, log, tunnels);
+      forwardUpgrade(request, socket, head, url, upstream.origin, log, tunnels);
     },
 
     // A joined socket has left the server's books, so closing the server would
@@ -180,6 +185,19 @@ function refuseWrite(response) {
 }
 
 /**
+ * The target an upstream is sent. It is the browser's own text, because a parsed URL
+ * spells some paths another way. A target that is a whole URL names this origin, so only
+ * its path goes on.
+ *
+ * @param {IncomingMessage} request
+ * @param {URL} url
+ * @returns {string}
+ */
+function targetOf(request, url) {
+  return request.url?.startsWith('/') === true ? request.url : `${url.pathname}${url.search}`;
+}
+
+/**
  * Forward one request upstream and stream the answer back, headers and status
  * untouched.
  *
@@ -189,14 +207,20 @@ function refuseWrite(response) {
  * Host is rewritten, because a backend may route on it. That hides the browser's
  * Host from the backend, so the origin admits the Host before this runs.
  *
- * The body is piped, not buffered, so an upload never sits in this process's memory.
+ * The body is piped, not buffered, so an upload never sits in this process's memory. The
+ * headers go out before the first byte of the answer's body, so an event stream opens
+ * before its first event.
+ *
+ * Each request has a connection of its own. An upstream may close an idle one just as the
+ * next request is written to it, and a write lost that way can't be sent again.
  *
  * @param {IncomingMessage} request
  * @param {ServerResponse} response
+ * @param {URL} url
  * @param {URL} origin
  * @param {Log} log
  */
-function forward(request, response, origin, log) {
+function forward(request, response, url, origin, log) {
   const send = origin.protocol === 'https:' ? httpsRequest : httpRequest;
 
   const upstream = send(
@@ -204,13 +228,16 @@ function forward(request, response, origin, log) {
       protocol: origin.protocol,
       hostname: origin.hostname,
       port: origin.port,
-      path: request.url,
+      path: targetOf(request, url),
       method: request.method,
       headers: { ...request.headers, host: origin.host },
+      agent: false,
     },
     (upstreamResponse) => {
       response.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.headers);
-      upstreamResponse.pipe(response);
+      response.flushHeaders();
+      // Whichever side stops early ends the other, so a cut answer never looks whole.
+      pipeline(upstreamResponse, response, () => undefined);
     },
   );
 
@@ -225,6 +252,9 @@ function forward(request, response, origin, log) {
   // process. It reads as one line naming the origin nothing answered on.
   upstream.on('error', (cause) => {
     if (response.destroyed) return;
+    // What is left of an upload is read and dropped, so the connection can go on.
+    request.unpipe(upstream);
+    request.resume();
     log('  502  %s  %s', printable(request.url ?? '/'), printable(String(cause)));
     if (!response.headersSent) {
       response.writeHead(502, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -287,18 +317,19 @@ function responseHead(message, dropped = [], extra = '') {
  * @param {IncomingMessage} request
  * @param {Duplex} socket
  * @param {Buffer} head bytes the browser sent after its request head
+ * @param {URL} url
  * @param {URL} origin
  * @param {Log} log
  * @param {Set<Duplex>} open the joined sockets, so closing can end them
  */
-function forwardUpgrade(request, socket, head, origin, log, open) {
+function forwardUpgrade(request, socket, head, url, origin, log, open) {
   const send = origin.protocol === 'https:' ? httpsRequest : httpRequest;
 
   const upstream = send({
     protocol: origin.protocol,
     hostname: origin.hostname,
     port: origin.port,
-    path: request.url,
+    path: targetOf(request, url),
     method: request.method,
     headers: { ...request.headers, host: origin.host },
   });

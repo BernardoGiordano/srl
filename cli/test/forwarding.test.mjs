@@ -156,6 +156,92 @@ void test('a read-only forwarding refuses an upgrade before the upstream sees it
   }
 });
 
+void test('a target that starts with // belongs to no prefix, and a whole URL to its path', async () => {
+  const api = await upstream();
+  const origin = await readOnlyOrigin(api.origin);
+  const { port } = new URL(origin.base);
+  /** @param {string} path @param {Record<string, string>} [headers] @returns {Promise<number | undefined>} */
+  const ask = (path, headers = {}) =>
+    new Promise((done, failed) => {
+      const asked = request({ host: '127.0.0.1', port, path, headers }, (response) => {
+        response.resume();
+        done(response.statusCode);
+      });
+      asked.on('error', failed).end();
+    });
+  try {
+    assert.equal(await ask('//host/api/posts'), 404);
+    assert.equal(await ask('http://other.example/api/posts?tag=x'), 200);
+    assert.deepEqual(api.seen, [{ method: 'GET', url: '/api/posts?tag=x' }]);
+
+    // Nothing catches what an upgrade listener throws, so a bad target must not throw.
+    const upgrade = { Connection: 'Upgrade', Upgrade: 'echo' };
+    assert.equal(await ask('//[', upgrade), 404);
+    assert.equal(await ask('*', upgrade), 400);
+  } finally {
+    await origin.close();
+    api.close();
+  }
+});
+
+void test('an upstream that stops mid-answer ends the answer, and one that closes an idle connection loses no request', async () => {
+  /** @type {WeakSet<object>} */
+  const used = new WeakSet();
+  const api = createServer((incoming, response) => {
+    if (incoming.url === '/api/cut') {
+      response.writeHead(200, { 'Content-Length': '100' }).write('the first bytes');
+      setTimeout(() => incoming.socket.destroy(), 20);
+      return;
+    }
+    // A connection is closed as its second request arrives, as an idle timeout does.
+    if (used.has(incoming.socket)) {
+      incoming.socket.destroy();
+      return;
+    }
+    used.add(incoming.socket);
+    response.end('read');
+  });
+  await new Promise((resolve) => {
+    api.listen(0, '127.0.0.1', () => { resolve(undefined); });
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (api.address());
+  const origin = await readOnlyOrigin(new URL(`http://127.0.0.1:${String(port)}`));
+  try {
+    const cut = await fetch(`${origin.base}/api/cut`, { signal: AbortSignal.timeout(2000) });
+    await assert.rejects(cut.text(), (error) => /** @type {Error} */ (error).name !== 'TimeoutError');
+
+    for (let count = 0; count < 3; count += 1) {
+      const answer = await fetch(`${origin.base}/api/one`);
+      assert.deepEqual([answer.status, await answer.text()], [200, 'read']);
+    }
+  } finally {
+    await origin.close();
+    api.closeAllConnections();
+    api.close();
+  }
+});
+
+void test('an event stream opens before its first event', async () => {
+  const api = createServer((_incoming, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    response.flushHeaders();
+  });
+  await new Promise((resolve) => {
+    api.listen(0, '127.0.0.1', () => { resolve(undefined); });
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (api.address());
+  const origin = await readOnlyOrigin(new URL(`http://127.0.0.1:${String(port)}`));
+  try {
+    const opened = await fetch(`${origin.base}/api/events`, { signal: AbortSignal.timeout(2000) });
+    assert.equal(opened.headers.get('content-type'), 'text/event-stream');
+    await opened.body?.cancel();
+  } finally {
+    await origin.close();
+    api.closeAllConnections();
+    api.close();
+  }
+});
+
 void test('a browser that hangs up mid-answer ends the upstream request', async () => {
   /** @type {(value?: unknown) => void} */
   let ended = () => undefined;

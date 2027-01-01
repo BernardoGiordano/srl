@@ -39,6 +39,10 @@ its own `route`.
   `upgrade` listener and a `close`.
 - The rule keeps ADR-0075's behaviour. The prefix stays in the path, status and headers
   come back untouched, only Host is rewritten, and a dead upstream is a 502.
+- Either side that stops midway ends the other, so a cut answer never looks whole. The
+  headers go out before the body, so an event stream opens before its first event.
+- Each request has a connection of its own. An upstream may close an idle one just as a
+  request is written to it, and a write lost that way can't be sent again.
 - `srl serve --proxy` forwards every method and upgrades (ADR-0134).
 - `srl build --proxy` takes the same value, repeatable, and needs `--prerender`.
   `prerenderStage(routes, { upstreams })` receives the list.
