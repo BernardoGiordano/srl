@@ -425,6 +425,9 @@ createServer(async (request, response) => {
   matches is a 404, a guard's redirect is a 302, and a page that fails is a 500 with the
   fallback.
 - The response is `private, no-store`, because it follows who asks.
+- A page has 30 seconds to settle, or the `timeout` that `createRenderer` takes in
+  milliseconds. One that doesn't is a 500.
+- An answered page leaves memory, so the thread's memory follows the pages it is rendering.
 - `renderer.close()` stops the thread.
 
 A server sees cookies and no `localStorage`. Keep the saved theme and language in cookies,

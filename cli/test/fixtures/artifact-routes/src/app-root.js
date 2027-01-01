@@ -2,6 +2,7 @@ import { SignalElement } from '@core/elements/signal-element.js';
 import { defineComponent } from '@core/elements/component.js';
 import { attachRouter, guard } from '@core/navigation/router.js';
 
+import { alive, watch } from './alive.js';
 import { NamedPage } from './named-page.js';
 import { OncePage } from './once-page.js';
 
@@ -25,13 +26,19 @@ const spin = () => {
   for (;;);
 };
 
+/** Yields, and never settles. */
+const hang = () => new Promise(() => {});
+
 /** An application whose every page shows one API read, `/` among them. */
 export class AppRoot extends SignalElement {
   onMount() {
+    watch(document.documentElement, this);
     void attachRouter(this, [
       { path: 'once', component: OncePage, canActivate: guard(admitted, '/one') },
       { path: 'gone', component: OncePage, status: 410 },
       { path: 'stuck', component: OncePage, resolve: { name: spin } },
+      { path: 'never', component: OncePage, resolve: { name: hang } },
+      { path: 'alive', component: NamedPage, resolve: { name: alive } },
       {
         path: 'session',
         load: () => import('./session-page.js').then((m) => m.SessionPage),

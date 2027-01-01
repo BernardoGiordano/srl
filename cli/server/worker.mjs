@@ -190,13 +190,9 @@ shared?.catch(() => undefined);
 async function render(request) {
   if (job.isolated) registry.reset();
   const page = new Page(request, site);
-  const timer = AbortSignal.timeout(job.timeout);
-  const late = new Promise((_resolve, reject) => {
-    timer.addEventListener('abort', () => {
-      reject(new Error(`no navigation settled within ${String(job.timeout)} ms`));
-    });
-  });
-  late.catch(() => undefined);
+  const late = setTimeout(() => {
+    page.fail(new Error(`no navigation settled within ${String(job.timeout)} ms`));
+  }, job.timeout);
   /** @type {(() => Promise<void>) | undefined} */
   let unload;
   try {
@@ -207,11 +203,13 @@ async function render(request) {
         return start(page, loaded.application);
       }),
       page.failed,
-      /** @type {Promise<never>} */ (late),
     ]);
   } catch (cause) {
     throw withNotes(cause, page);
   } finally {
+    // A timer holds its page until it fires.
+    clearTimeout(late);
+
     // Elements that leave stop their effects, so the page can be collected.
     page.run(() => page.root.querySelector('app-root')?.remove());
     page.close();

@@ -58,6 +58,9 @@ browser runs, lit included, over a DOM of its own.
   evaluates once and keeps what it read, so it must not read as the visitor whose page
   asked for it first. A resting page answers it, as the table below says. The page that
   asked still notes the chunk for its head.
+- An answered page leaves memory. The thread clears its timeout, stops its timers and
+  removes its elements, so memory follows the pages being rendered and not the ones
+  already answered.
 - A route may name a `status`, and the deepest one wins. A URL no route matches is a 404.
   A navigation that ends on another URL is a 302.
 - A page rendered for one visitor carries `lang`, `dir` and the theme on `<html>` and says
@@ -108,6 +111,9 @@ reads take.
   serves, as ADR-0152 says. A chunk that an earlier page loaded and a module kept gets no
   hint in a later page's head, and neither does a chunk that a shared module imports as it
   evaluates.
+- The library caches each template under its URL, which starts with the page's host. On
+  Node 22 the cached promise also holds the page that asked first, so one page per host
+  stays until the thread stops.
 - A shared module that needs a visitor to evaluate, such as one that throws when
   `/api/me` answers 401, fails for everyone. Node keeps a module that failed, so every
   page that imports it fails until a new thread starts, whatever made it fail.

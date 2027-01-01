@@ -12,6 +12,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before } from 'node:test';
+import { setFlagsFromString } from 'node:v8';
 
 import { fallbackDocument } from '../delivery/artifact-report.mjs';
 import { buildArtifact, fallbackStage } from '../delivery/build.mjs';
@@ -239,6 +240,60 @@ void test('a timer a module starts outlives the page that loaded it, and fails n
   try {
     assert.equal(await name('/warm'), 'cold');
     assert.equal(await name('/warm?wait'), 'warm');
+  } finally {
+    await renderer.close();
+  }
+});
+
+void test('a page leaves memory once it is answered', async () => {
+  // A thread started from here on has `gc`, which the page at /alive calls.
+  setFlagsFromString('--expose-gc');
+  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream] });
+  /** @param {string} path */
+  const visit = async (path) => {
+    const response = await renderer.respond(new Request(`https://shop.example${path}`));
+    return { status: response.status, html: await response.text() };
+  };
+  try {
+    // The template cache keeps the page that filled it, so the first page isn't counted.
+    await visit('/');
+
+    const paths = ['/one', '/two', '/session', '/gone', '/nowhere', '/once', '/three'];
+    const pages = await Promise.all([...paths, ...paths].map(visit));
+    const statuses = [200, 200, 200, 410, 404, 302, 500];
+    assert.deepEqual(pages.map(({ status }) => status), [...statuses, ...statuses]);
+
+    const { status, html } = await visit('/alive');
+    assert.equal(status, 200);
+    const held = String(shown(html).name).split(' ');
+    assert.deepEqual(held.filter((path) => paths.includes(path)), []);
+  } finally {
+    await renderer.close();
+  }
+});
+
+void test('a page that never settles fails at its timeout, and its thread goes on', async (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const artifact = { ...report, root: join(temporary, 'artifact'), fallback: fallbackDocument(report) };
+  const renderer = await createRenderer({ artifactRoot: artifact.root, upstreams: [upstream], timeout: 1_000 });
+  /** @param {string} path */
+  const visit = async (path) => {
+    const response = await renderer.respond(new Request(`https://shop.example${path}`));
+    return { status: response.status, html: await response.text() };
+  };
+  try {
+    const [hung, [prerendered]] = await Promise.all([
+      visit('/never'),
+      renderDocuments(['/never'], artifact, { renderer: 'node', upstreams: [upstream], timeout: 1_000 }),
+    ]);
+    assert.equal(hung.status, 500);
+    assert.deepEqual(
+      logged.mock.calls.map(({ arguments: [line] }) => String(line)),
+      ['render: /never: no navigation settled within 1000 ms.'],
+    );
+    assert.match(String(prerendered?.error), /^no navigation settled within 1000 ms\./u);
+
+    assert.equal((await visit('/two')).status, 200);
   } finally {
     await renderer.close();
   }
