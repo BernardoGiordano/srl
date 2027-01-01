@@ -124,6 +124,13 @@ The collection's `/components/style.css` and the palette are optional, for an
 application that renders none of the collection, and so is the manifest's `i18n`
 section. ADR-0138.
 
+A built document can't load a file only the development server has. The build fails when
+a script, stylesheet, image or inline script in any document names `/src/`, `/lib/` or
+the collection's stylesheets, and the message names the document and the path. A page's
+text, code samples and links may name them.
+[ADR-0159](../adr/0159-a-refreshed-document-is-verified-by-what-it-runs.md) records the
+rule.
+
 ## Entry document and worker
 
 The production build adds a manifest preload and modulepreload hints for the

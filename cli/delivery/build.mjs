@@ -45,6 +45,7 @@ import {
   writeReport,
 } from './artifact-report.mjs';
 import { styleText, withEntryHints } from './document-head.mjs';
+import { developmentMarkers, elementsOf } from './document-reader.mjs';
 import { parseConcurrency, parseRenderer, prerenderStage } from './prerender.mjs';
 import {
   admitOutput,
@@ -2164,6 +2165,8 @@ async function verifyImportMap(app, site, source) {
  * because a prerendered document holds its route's render there. A document loads the
  * stylesheet by linking it or by holding its text. ADR-0153.
  *
+ * The checks read elements, so a page may write anything in its text. ADR-0159.
+ *
  * @param {BuildApplication} app
  * @param {ArtifactSite} site
  * @param {readonly string[]} styled the Elements whose scoped rules the graph imported
@@ -2173,25 +2176,25 @@ async function verifyImportMap(app, site, source) {
  */
 async function verifyBrowserRoot(app, site, styled, collection) {
   const publicDir = join(site.root, PUBLIC);
-  const sources = await readDocuments(site);
-  for (const { path, fallback, html } of sources) {
-    const forbidden = [
-      'tailwind-browser',
-      'text/tailwindcss',
-      'data-artifact=',
-      '/src/',
-      '/lib/',
-      '/components/style.css',
-      '/components/theme-default.css',
-    ].filter((marker) => html.includes(marker));
-    if (forbidden.length > 0) {
-      throw artifactError(app, 'verify', `${path} retains ${forbidden.join(', ')}.`);
+  const sources = (await readDocuments(site)).map(({ path, fallback, html }) => ({
+    path,
+    fallback,
+    elements: elementsOf(html),
+  }));
+  for (const { path, fallback, elements } of sources) {
+    const retained = developmentMarkers(elements);
+    if (retained.length > 0) {
+      throw artifactError(app, 'verify', `${path} retains ${retained.join(', ')}.`);
     }
-    const root = fallback ? '<app-root></app-root>' : '<app-root';
-    if (!html.includes(root) || !html.includes('<noscript')) {
+    const root = elements.find(({ tagName }) => tagName === 'app-root');
+    const rooted = root !== undefined && (!fallback || (root.empty && root.attributes.size === 0));
+    if (!rooted || !elements.some(({ tagName }) => tagName === 'noscript')) {
       throw artifactError(app, 'verify', `${path} lost root or noscript markup.`);
     }
-    if ((html.match(/type="importmap"/gu) ?? []).length !== 1) {
+    const maps = elements.filter(
+      ({ tagName, attributes }) => tagName === 'script' && attributes.get('type') === 'importmap',
+    );
+    if (maps.length !== 1) {
       throw artifactError(app, 'verify', `${path} must contain one integrity import map.`);
     }
   }
@@ -2207,9 +2210,17 @@ async function verifyBrowserRoot(app, site, styled, collection) {
     throw artifactError(app, 'verify', `production stylesheet is not hash-named: ${relativeCss}`);
   }
   const css = await readFile(cssPath, 'utf8');
-  const inlined = `<style>${styleText(css)}</style>`;
-  for (const { path, html } of sources) {
-    if (!html.includes(`/${relativeCss}`) && !html.includes(inlined)) {
+  // The parser reads every line ending as a line feed.
+  const inlined = styleText(css).replace(/\r\n?/gu, '\n');
+  for (const { path, elements } of sources) {
+    const styled = elements.some(
+      ({ tagName, attributes, text }) =>
+        (tagName === 'style' && text === inlined) ||
+        (tagName === 'link' &&
+          attributes.get('rel') === 'stylesheet' &&
+          attributes.get('href') === `/${relativeCss}`),
+    );
+    if (!styled) {
       throw artifactError(app, 'verify', `${path} does not load ${relativeCss}.`);
     }
   }

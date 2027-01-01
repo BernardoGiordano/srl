@@ -14,13 +14,12 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { parse } from 'parse5';
-
 import { REPORT, fallbackDocument, isRemoteReport, readReport } from './artifact-report.mjs';
+import { elementsOf } from './document-reader.mjs';
 import { within } from './output-tree.mjs';
 
 /** @import { ArtifactDocument, ArtifactFile, ArtifactReport, ShellArtifactReport } from './artifact-report.mjs' */
-/** @import { HeadNode } from './document-head.mjs' */
+/** @import { DocumentElement } from './document-reader.mjs' */
 
 /** Paths no artifact may serve. */
 const HIDDEN = [REPORT, 'release.json', 'THIRD_PARTY_LICENSES.md', 'assets/not-a-module.js'];
@@ -137,36 +136,28 @@ async function admitRefreshed(artifactRoot, report) {
   return (html) => {
     const elements = elementsOf(html);
     if (scriptsOf(elements) !== scripts) return "its scripts are not the build's";
-    for (const { tagName, attrs = [] } of elements) {
-      const { rel, href = '', integrity } = Object.fromEntries(attrs.map(({ name, value }) => [name, value]));
-      if (tagName === 'link' && rel === 'modulepreload' && pins.get(href) !== integrity) {
+    for (const { tagName, attributes } of elements) {
+      const href = attributes.get('href') ?? '';
+      if (
+        tagName === 'link' &&
+        attributes.get('rel') === 'modulepreload' &&
+        pins.get(href) !== attributes.get('integrity')
+      ) {
         return `it preloads ${href} without the build's pin`;
       }
     }
     const root = elements.find(({ tagName }) => tagName === 'app-root');
-    return (root?.childNodes ?? []).length === 0 ? 'it holds no render' : null;
+    return root === undefined || root.empty ? 'it holds no render' : null;
   };
 }
 
-/** @param {readonly HeadNode[]} elements every script's attributes and text, in order */
+/** @param {readonly DocumentElement[]} elements every script's attributes and text, in order */
 function scriptsOf(elements) {
   return JSON.stringify(
     elements
       .filter(({ tagName }) => tagName === 'script')
-      .map(({ attrs, childNodes }) => [attrs, (childNodes ?? []).map(({ value }) => value)]),
+      .map(({ attributes, text }) => [[...attributes], text]),
   );
-}
-
-/**
- * Every element of a document, in order.
- *
- * @param {string} html
- * @returns {HeadNode[]}
- */
-function elementsOf(html) {
-  /** @param {HeadNode} node @returns {HeadNode[]} */
-  const below = (node) => [...(node.tagName === undefined ? [] : [node]), ...(node.childNodes ?? []).flatMap(below)];
-  return below(/** @type {HeadNode} */ (/** @type {unknown} */ (parse(html))));
 }
 
 /**

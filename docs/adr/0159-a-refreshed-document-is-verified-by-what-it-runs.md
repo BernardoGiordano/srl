@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-24
-- Affects: `cli/delivery/verify-http.mjs`, `cli/bin/srl.mjs`
+- Affects: `cli/delivery/verify-http.mjs`, `cli/delivery/document-reader.mjs`, `cli/delivery/build.mjs`, `cli/bin/srl.mjs`
 
 ## Context
 
@@ -22,6 +22,11 @@ Four alternatives lost.
 - **Admit a refreshed document without a flag.** Most hosts never refresh, and there a
   document that differs is an error.
 
+The build had the opposite fault. It searched each document's HTML for `/src/`, `/lib/`
+and five other marks of a development document, so a page that wrote about its own
+source failed the build. The home page `srl new` writes does. A refresh accepted the same
+text, so an edit that went live broke the next deploy.
+
 ## Decision
 
 `srl verify-http <artifact-dir> <origin> --refreshed` admits a route's document whose
@@ -37,11 +42,31 @@ bytes differ when the same build could have rendered it.
 
 This replaces ADR-0151's consequence that a refreshed host can't be verified.
 
+`document-reader.mjs` lists a document's elements for both `verify-http` and the build,
+including those inside a `<template>` or a `<noscript>`. Neither searches the HTML. The
+build refuses a document that still carries something from development.
+
+- A script, a stylesheet, an image or another file the browser would fetch from `/src/`,
+  `/lib/`, `/components/style.css` or `/components/theme-default.css`. The reader looks
+  at URL attributes, `srcset`, `@import` and `url()`.
+- An inline script, import map or event handler that names one of those paths.
+- The browser Tailwind build or its `text/tailwindcss` input.
+- A `data-artifact` attribute.
+
+The build looks for the root, the `<noscript>`, the import map and the stylesheet among
+the same elements, so text can't stand in for them.
+
 ## Consequences
 
 - A deployment that refreshes can be checked at any time, not only after a deploy.
 - The check proves which code a refreshed document runs. It doesn't prove its text, its
   title or its data.
 - A document added by a refresh isn't in the report, so nothing checks it.
+- A page's text, links, `alt`, `<meta>` tags and JSON-LD may name any path. So may a
+  custom element's attributes, because the browser fetches nothing for them.
+- Another origin's `/src/` or `/lib/` passes the build. Only a loopback address counts as
+  the development server's.
+- `verify-http --refreshed` doesn't look for development files, and neither does `srl
+  prerender`. An edit that adds `<img src="/src/a.png">` goes live and fails the next build.
 - The command reads the fallback from the artifact, so it needs the artifact's `public/`
   as well as its report.

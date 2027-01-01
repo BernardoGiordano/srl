@@ -68,7 +68,7 @@ A shell report carries `documents`, a list of `{ path, route, fallback }`.
 - A host that serves `/login` with the fallback instead of `public/login/index.html`
   fails `verify-http`.
 - Only the fallback must hold an empty `<app-root>`. Any other document must still
-  hold `<app-root` and `<noscript>`.
+  hold an `<app-root>` and a `<noscript>`.
 - The precache holds one document however many routes are prerendered (ADR-0154).
 - Reopen this if a page needs a different import map or a route that is not a plain
   path.

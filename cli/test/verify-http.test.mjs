@@ -173,6 +173,11 @@ void test('a document rendered after the build passes only when it runs what the
   const cases = [
     ['another build', edited.replace('{"imports":{}}', '{"imports":{"a":"/a.js"}}'), /its scripts are not the build's/u],
     ['an added script', edited.replace('new<', 'new<script src="/media/x.js"></script><'), /its scripts are not the build's/u],
+    [
+      'a script in a shadow root',
+      edited.replace('new<', 'new<template shadowrootmode="open"><script src="/media/x.js"></script></template><'),
+      /its scripts are not the build's/u,
+    ],
     ['another pin', edited.replace(pin, `sha384-${'B'.repeat(64)}`), /preloads \/assets\/entry-abcd1234\.js without the build's pin/u],
     ['the fallback', BODIES['public/index.csr.html'], /it holds no render/u],
   ];

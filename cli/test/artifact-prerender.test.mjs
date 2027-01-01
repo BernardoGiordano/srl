@@ -47,19 +47,26 @@ function hintsOf(html) {
 }
 
 /**
- * A stage that writes `/about` from the fallback, with `render` in its root.
+ * A stage that writes `/about` as `rewrite` makes it from the fallback.
  *
- * @param {string} render
+ * @param {(shell: string) => string} rewrite
  * @returns {DocumentStage}
  */
-function aboutStage(render) {
+function rewrittenStage(rewrite) {
   return async ({ root, fallback }) => {
     const shell = await readFile(within(root, fallback.path), 'utf8');
     const about = { path: 'public/about/index.html', route: '/about', fallback: /** @type {const} */ (false) };
-    await writeWithin(root, about.path, shell.replace('<app-root></app-root>', render));
+    await writeWithin(root, about.path, rewrite(shell));
     return [fallback, about];
   };
 }
+
+/**
+ * A stage that writes `/about` from the fallback, with `render` in its root.
+ *
+ * @param {string} render
+ */
+const aboutStage = (render) => rewrittenStage((shell) => shell.replace('<app-root></app-root>', () => render));
 
 /**
  * Build a fixture from a copy, because a build refuses modules under a test directory.
@@ -150,6 +157,84 @@ void test('a document stage the seal cannot admit fails the build', async () => 
     await assert.rejects(
       build(prerenderStage(['/api/site'], { upstreams: [parseUpstream('/api/=http://127.0.0.1:9')] })),
       /\/api\/site is forwarded to http:\/\/127\.0\.0\.1:9, so it has no document/u,
+    );
+  });
+});
+
+/** What a development document loads, as a page that explains srl would print it. */
+const DEVELOPMENT_MARKUP = [
+  '<link rel="stylesheet" href="/components/style.css">',
+  '<link rel="stylesheet" href="/components/theme-default.css">',
+  '<script src="/lib/vendor/tailwind-browser.js"></script>',
+  '<style type="text/tailwindcss" data-artifact="source-only"></style>',
+  '<script type="importmap"></script>',
+  '<script type="module" src="/src/main.js"></script>',
+  '<app-root></app-root>',
+].join('\n');
+
+/** @param {string} text */
+const escaped = (text) => text.replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;');
+
+void test('a page may write about development files in its text, its title and its links', async () => {
+  const api = await namingUpstream({ '/api/': DEVELOPMENT_MARKUP });
+  try {
+    await withFixture('artifact-routes', async (build, outDir) => {
+      await build(prerenderStage(['/'], { upstreams: [api.upstream] }));
+      const home = await readFile(join(outDir, 'public', 'index.html'), 'utf8');
+      assert.match(home, /<title[^>]*>[^<]*src="\/src\/main\.js"/u);
+      assert.match(home, /<h1>[^]*data-artifact="source-only"[^]*<\/h1>/u);
+    });
+  } finally {
+    api.close();
+  }
+  await withPlainFixture(async (build) => {
+    await build(
+      aboutStage(
+        `<app-root><pre><code>${escaped(DEVELOPMENT_MARKUP)}</code></pre>` +
+          '<a href="https://git.example.test/app/src/main.js" title="web/src/main.js">source</a></app-root>',
+      ),
+    );
+  });
+});
+
+void test('a document that loads a development file fails the build', async () => {
+  await withPlainFixture(async (build) => {
+    await assert.rejects(
+      build(
+        aboutStage(
+          '<app-root><template><script type="module" src="/src/main.js"></script></template>' +
+            '<script src="/lib/vendor/tailwind-browser.js"></script>' +
+            '<style type="text/tailwindcss"></style><p data-artifact="source-only"></p>' +
+            '<link rel="stylesheet" href="/components/style.css">' +
+            '<link rel="stylesheet" href="/components/theme-default.css"></app-root>',
+        ),
+      ),
+      /public\/about\/index\.html retains tailwind-browser, text\/tailwindcss, data-artifact, \/src\/, \/lib\/, \/components\/style\.css, \/components\/theme-default\.css\./u,
+    );
+  });
+});
+
+void test("a page's text stands in for no markup the build requires", async () => {
+  await withPlainFixture(async (build) => {
+    await assert.rejects(
+      build(
+        rewrittenStage((shell) =>
+          shell
+            .replace(/<link rel="stylesheet"[^>]*href="(\/assets\/[^"]+)"[^>]*>/u, '<meta name="description" content="$1">')
+            .replace('<app-root></app-root>', '<app-root>about</app-root>'),
+        ),
+      ),
+      /public\/about\/index\.html does not load assets\/[^ ]+\.css/u,
+    );
+    await assert.rejects(
+      build(
+        rewrittenStage((shell) =>
+          shell
+            .replace(/<noscript>.*<\/noscript>/u, '')
+            .replace('<app-root></app-root>', '<app-root><p title="<noscript>">about</p></app-root>'),
+        ),
+      ),
+      /public\/about\/index\.html lost root or noscript markup/u,
     );
   });
 });
