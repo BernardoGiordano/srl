@@ -232,7 +232,9 @@ location / {
 A build that doesn't prerender `/` writes a copy of the fallback to `index.html`. Don't
 rewrite unknown paths to `index.html`. Once `/` is prerendered, that would show the home
 page at every URL that has no document.
-[ADR-0158](../adr/0158-the-fallback-has-its-own-file.md) records the split.
+[ADR-0158](../adr/0158-the-fallback-has-its-own-file.md) records the split, and
+[Upgrading](upgrading.md#the-hosts-rewrite) has a rule that also serves a release
+srl 1.2 built.
 
 `verify-http` compares a running host with the artifact. It checks each file's bytes and
 `Cache-Control`, the CSP on every document, that each route answers with its own

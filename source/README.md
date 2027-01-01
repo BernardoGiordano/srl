@@ -14,6 +14,10 @@ A separate production build is available through [`@srljs/cli`](https://www.npmj
 npm install @srljs/core
 ```
 
+For a project on an earlier release, the
+[upgrade guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/upgrading.md)
+lists what the application and its host change.
+
 ### Direct browser loading
 
 Serve these package directories from the same origin as your application.

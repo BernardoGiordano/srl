@@ -22,6 +22,7 @@ to them by repository URL. ADR-0121 explains the arrangement.
 | First steps and project overview | Root `README.md` |
 | Package entry point | `source/README.md` or `cli/README.md` |
 | Feature behavior and examples | The relevant page in `docs/guide/` |
+| A change an application or its host has to react to | The release's section in `docs/guide/upgrading.md` |
 | Facts derived from source | Generated blocks in `docs/reference/` |
 | Template syntax and its rules | `dialect.js`, which generates `docs/reference/template-dialect.md` |
 | What a diagnostic code means | `cli/diagnostics/catalog.mjs`, which generates `docs/reference/diagnostic-codes.md` |

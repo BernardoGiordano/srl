@@ -1,0 +1,204 @@
+# Upgrading
+
+This page lists what an application and its host change between releases, newest
+first. Each release starts with the steps every application takes. The sections
+after them say who they concern, so you can skip the others.
+
+## From 1.2 to 1.3
+
+An application that changes nothing but the version takes these steps. They are
+the same from every 1.2 release.
+
+1. Install both packages at the same version and run the checks.
+
+   ```bash
+   npm install --save-exact @srljs/core@1.3 @srljs/cli@1.3
+   npx srl check
+   ```
+
+2. Name `/index.csr.html` in [the host's rewrite](#the-hosts-rewrite).
+3. Build the application again, and every Remote it mounts
+   ([Artifacts and Remotes](#artifacts-and-remotes)).
+4. Deploy, and compare the host with the artifact.
+
+   ```bash
+   npx srl verify-http dist/web https://example.com
+   ```
+
+The source and the scripts need no change unless one of these describes them.
+
+- A script passes arguments to `srl build` ([The build command](#the-build-command)).
+- The application calls `registerServiceWorker()`
+  ([The service worker](#the-service-worker)).
+- Its code or its tests do something that [Application code](#application-code)
+  lists.
+
+### The host's rewrite
+
+This concerns every host that serves a built artifact. A host that serves the
+source files without a build keeps its rewrite to `/index.html`, and takes the
+new package's `lib/` and `components/` directories together.
+
+The build writes its fallback to `index.csr.html`. That is the empty page that
+starts the application on any URL. `index.html` now answers `/` alone, so that
+`/` can be prerendered.
+
+```nginx
+# 1.2
+try_files $uri /index.html;
+
+# 1.3
+try_files $uri $uri/index.html /index.csr.html /index.html;
+```
+
+- The last name serves a release that 1.2 built, which has no `index.csr.html`.
+  You can change the rule before the first 1.3 deploy, and a rollback keeps
+  working. Without that name nginx answers 500 on every deep link of a 1.2
+  release. Drop it when you no longer keep one.
+- Send `/index.csr.html` with the headers you send with `/index.html`, such as the
+  CSP and `Cache-Control`. nginx serves a file that `try_files` finds under the
+  `location` that holds the rule. Only the last name reaches a
+  `location = /index.html` block.
+- A test that serves `dist/<app>/public` is a host too. Give `serveOrigin()` the
+  path of `index.csr.html` as its `fallback`.
+
+`verify-http` checks that an unknown path gets the fallback, with its CSP. It
+also passes with the 1.2 rule until the application prerenders `/`, because the
+build copies the fallback to `index.html` until then. After that the 1.2 rule
+shows the home page at every unknown URL, and `verify-http` fails.
+[ADR-0158](../adr/0158-the-fallback-has-its-own-file.md) records the split.
+
+### Artifacts and Remotes
+
+This concerns every built artifact, because `artifact.json` is now version 2. A
+1.3 tool refuses another version, names the file and says to build again. The
+tools are `srl release`, `srl remote-release prepare`, `srl verify-http`,
+`srl prerender`, `createRenderer()` and the build's `--remote-report` and
+`--compose-from`.
+
+- Build every application again. Nothing converts an old artifact.
+- Build every Remote again, and give its new report to the shell's build. A 1.3
+  shell refuses a Remote that 1.2 built, and a 1.2 shell refuses one that 1.3
+  built, so upgrade a shell and its Remotes together.
+- Leave the releases a host keeps as they are. `srl activate`, `srl retention`,
+  `srl verify-release` and the same steps of `srl remote-release` read
+  `release.json`, which didn't change. `composeArtifact()` reads it too, so a
+  shell can still go back to a Remote release that 1.2 published.
+
+### The build command
+
+This concerns a script or a CI job that runs `srl build`.
+
+1.2 ignored an argument it didn't know and built anyway. 1.3 exits 1 and writes
+nothing when it meets a flag it doesn't know, a flag with no value, or an
+argument that belongs to no flag. When a flag repeats, the last value counts,
+where 1.2 took the first. `srl verify-http` refuses unknown arguments too.
+
+Run each command once to check it. The message names the argument, and
+`srl build --help` lists [the flags](delivery.md#the-builds-flags).
+
+### The service worker
+
+This concerns an application that calls `registerServiceWorker()`. Its visitors
+do nothing. The new worker installs at their next visit and takes over once every
+tab of the application has closed, as any update does.
+
+Registration waits for the first view. 1.2 registered as soon as it was called.
+1.3 waits until the page has loaded, `startApplication()` has ended and an
+attached router has settled its first navigation.
+
+- Call it after `startApplication()`, never inside a startup hook. A hook that
+  awaits it waits for startup while startup waits for the hook, so the page
+  stays blank.
+- Code that awaits the call now runs later, after the first view.
+- An application that attaches its router after its first render, such as behind
+  a lazy import, registers before that router's first navigation. Give `after` a
+  promise to wait for instead.
+
+The worker keeps the pages a visitor opens. It stores each HTML page that a
+navigation loads from the origin, under its path, and answers with it offline.
+1.2 stored the application's `index.html` and no other page.
+
+- Send `Cache-Control: no-store` with every private page a backend renders on the
+  same origin. The worker doesn't store such a page, and it would store one that
+  says `no-cache`.
+- A later release's worker deletes the kept pages when it takes over, and keeps
+  them again as visitors open them.
+
+To check, open a few pages and look at the cache named `srl:<app>:…` in the
+browser's developer tools.
+[ADR-0154](../adr/0154-the-worker-keeps-the-pages-a-visitor-opens.md) records
+both rules.
+
+### Application code
+
+| Change | Who it concerns | What to do | How to check |
+|---|---|---|---|
+| `currentPath`, `queryParams` and `resolvedTheme` read the page on their first use. 1.2 read it at import. | Code that rewrites the URL before a router starts and then reads `queryParams`, such as a `configure` hook that removes `?code=`. | Read the value, then rewrite the URL. | Open a link that carries the parameter. |
+| `currentPath`, `routeParams` and `queryParams` change after a lazy route's module has loaded. 1.2 changed them before. | Links marked by `currentPath`, and effects that follow the route. | Show `isNavigating` while a page loads. It turns true at the click. | Slow the network down and click a link to a lazy route. |
+| A change of the system's theme reaches `<html>` only after something has read `resolvedTheme` or set a theme. 1.2 always passed it on. | An application that never calls `configureTheme()` and uses `data-theme` or `themechange`. The palette follows the system in CSS either way. | Call `configureTheme()` in the `configure` hook. | Switch the system's theme and read `data-theme` on `<html>`. |
+| The checks read a template as the browser does. | A template whose markup the browser moves, such as a `<div>` inside a `<p *for>`. A binding in the moved part is now an error, and the build fails on it. | Write markup the browser keeps in place. | Run `npx srl check templates`. |
+| The router adds a hidden `<x-route-announcer>` to `<body>`. An element that a route or an outlet fills carries `data-mounts-view`. | A test that compares markup or counts the children of `<body>`. | Update what the test expects. | Run the tests. |
+| `resetInjector()` is gone from `@core/foundation/inject.js`. | A test that imports it. | Call `freshScope()` from `@srljs/core/testing/harness.js`. It also clears the manifest, the locale and the theme. | Run the tests. |
+| A saved preference holds no `savedAt`. | A storage adapter that parses the values it stores. | Stop reading it. | Save a preference and read the stored value. |
+| The library is larger, and the small modules an application starts with share one chunk named `startup`. | A size budget, or a rule that matches chunk names. | Raise the budget. In a project `srl new` wrote, the library's chunk grew from 36 to 42 KB with gzip. | Compare `totals` in the two `artifact.json` files. |
+
+### Going back to 1.2
+
+- Keep `/index.html` as the last name in [the host's rewrite](#the-hosts-rewrite).
+- Select the kept release with `srl activate`. Building it again takes the 1.2
+  packages.
+- Verify it with the CLI that built it, because 1.3 refuses its report.
+
+  ```bash
+  npx @srljs/cli@1.2.4 verify-http <artifact> https://example.com
+  ```
+
+- Leave the service worker alone. A visitor who has the 1.3 worker gets the 1.2
+  worker as an ordinary update.
+
+### From a 1.3 prerelease
+
+- Build every artifact again, Remotes included. The prereleases also wrote
+  version 1, and its shape changed between them.
+- Ship the new `@srljs/cli` and the new artifact in one deploy to a server that
+  runs `srl prerender` or `createRenderer()`. Each release refuses the other's
+  artifact, so a rollback takes both back.
+- Keep the host's rewrite if you run `1.3.0-ssr.6`. Before that release the
+  fallback was `index.html`, so change [the rewrite](#the-hosts-rewrite).
+- Run your build command once. [The build command](#the-build-command) became
+  strict after `1.3.0-ssr.6`.
+
+### What 1.3 adds
+
+None of this is needed to upgrade.
+
+[Prerendered documents](delivery.md#prerendered-documents) and
+[rendering on a server](delivery.md#rendering-on-a-server) are in the delivery
+guide.
+
+`createCookieStorage()` keeps the theme and the language in cookies, so a server
+can read them. Moving to it resets what each visitor saved, because it never
+reads the values that `localStorage` holds for those two. Fall back to them to
+keep them.
+
+```js
+import { configurePreferences, createCookieStorage, startApplication } from '@srljs/core';
+
+await startApplication({
+  configure: () => {
+    const cookies = createCookieStorage();
+    configurePreferences({
+      storage: {
+        ...cookies,
+        getItem: (key) => cookies.getItem(key) ?? globalThis.localStorage?.getItem(key) ?? null,
+      },
+    });
+  },
+  // …
+});
+```
+
+A server sees only the cookie, so its pages use the default theme until the
+visitor chooses one again. To check, save a theme with the old version, deploy,
+and load a page.

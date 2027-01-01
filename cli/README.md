@@ -48,6 +48,11 @@ The CLI accepts Angular's short forms. `srl g c user-card` is
 `npx --no-install` uses the installed binary and will not download another
 version.
 
+For a project on an earlier release, the
+[upgrade guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/upgrading.md)
+lists what the application and its host change. Upgrade both packages together and
+build every artifact again.
+
 ## Commands
 
 Run commands from the project root. Pass `--app <directory>` when the

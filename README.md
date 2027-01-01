@@ -54,6 +54,9 @@ component <tag>` adds a component. The server loads the source files directly
 and updates open pages when they change. The [CLI guide](cli/README.md) covers
 checks, production builds, and deployment requirements.
 
+For a project on an earlier release, the [upgrade guide](docs/guide/upgrading.md)
+lists what the application and its host change.
+
 You can also run this repository's example without installing packages.
 
 ```bash
