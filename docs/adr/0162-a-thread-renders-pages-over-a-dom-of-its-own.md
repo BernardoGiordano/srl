@@ -34,8 +34,9 @@ Six alternatives lost.
 
 ## Decision
 
-`cli/server/` renders an artifact's pages in a worker thread. It runs the chunks the
-browser runs, lit included, over a DOM of its own.
+`cli/server/` renders an artifact's pages in worker threads. Each runs the chunks the
+browser runs, lit included, over a DOM of its own. A pool decides how many there are and
+what happens when one fails ([ADR-0165](0165-a-pool-owns-the-threads-that-render.md)).
 
 - `dom.mjs` holds the tree, custom elements with their reactions, templates, events and
   HTML in and out. parse5 reads the HTML. A selector it doesn't know throws. Nothing is
@@ -52,8 +53,8 @@ browser runs, lit included, over a DOM of its own.
   of Chrome. Each route loads the modules anew, as a browser does for each document, and a
   new thread takes over every 20 routes. Chrome stays the default.
 - `createRenderer({ artifactRoot, upstreams })` answers a `Request` with a `Response`. Its
-  pages share one copy of the modules. A page that takes too long loses its thread, and a
-  page that fails answers 500 with the fallback, which the browser can still start.
+  pages share one copy of the modules in each thread. A page that fails answers 500 with the
+  fallback, which the browser can still start.
 - A shared module evaluates outside any page, the entry and every lazy chunk alike. It
   evaluates once and keeps what it read, so it must not read as the visitor whose page
   asked for it first. A resting page answers it, as the table below says. The page that
@@ -66,7 +67,8 @@ browser runs, lit included, over a DOM of its own.
   and a read it starts later rejects without being sent. These errors stay with the page
   that ended. They fail no open page and don't reach the server's log.
 - A late read waits a second before it rejects. Code that catches the error and reads
-  again at once would otherwise never yield, and every open page would lose the thread.
+  again at once would otherwise never yield, and every open page would lose the thread. The
+  fourth one never settles, so such code stops there.
 - A page answers with the status its navigation ended with. A URL that names nothing is a
   404 with the application's not-found page
   ([ADR-0163](0163-a-navigation-says-how-it-ended.md)).
@@ -126,18 +128,12 @@ reads take.
   serves, as ADR-0152 says. A chunk that an earlier page loaded and a module kept gets no
   hint in a later page's head, and neither does a chunk that a shared module imports as it
   evaluates.
-- The library caches each template under its URL, which starts with the page's host. On
-  Node 22 the cached promise also holds the page that asked first, so one page per host
-  stays until the thread stops.
-- Code that waits only on promises can't be stopped. A page that catches every error and
-  reads again goes round once a second, sends nothing and stays in memory. Node's own
-  `setImmediate` and `MessageChannel` aren't the page's, so work they schedule goes on too.
 - A read that a page starts and keeps in a module-level variable aborts with that page,
   and every later page that awaits it gets the error. `scoped()` gives each page its own,
   and a read at the module's top level belongs to no page.
 - A shared module that needs a visitor to evaluate, such as one that throws when
-  `/api/me` answers 401, fails for everyone. Node keeps a module that failed, so every
-  page that imports it fails until a new thread starts, whatever made it fail.
+  `/api/me` answers 401, fails for everyone. Node keeps a module that failed, so the pool
+  replaces the thread, and the new one fails the same way.
 - Node can't check a takeover (ADR-0161), and it takes no `route` hook.
 - A Remote doesn't render on a server. Its route shows what the shell draws around it.
 - Two renders of one page still read its data twice, on the server and at takeover.

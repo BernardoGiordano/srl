@@ -135,6 +135,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0162](0162-a-thread-renders-pages-over-a-dom-of-its-own.md) | A thread renders pages over a DOM of its own | accepted | `cli/server/dom.mjs`, `cli/server/page.mjs`, `cli/server/worker.mjs`, `cli/server/renderer.mjs`, `cli/delivery/prerender.mjs`, `source/lib/core/application/runtime.js`, `source/lib/core/navigation/router.js`, `source/lib/core/preferences/persistence.js` |
 | [ADR-0163](0163-a-navigation-says-how-it-ended.md) | A navigation says how it ended | accepted | `source/lib/core/navigation/router.js`, `source/lib/core/navigation/head.js`, `source/lib/core/navigation/types.d.ts`, `cli/delivery/prerender.mjs`, `cli/delivery/refresh-documents.mjs`, `cli/server/worker.mjs`, `cli/server/renderer.mjs` |
 | [ADR-0164](0164-one-module-hosts-an-artifact.md) | One module hosts an artifact | accepted | `cli/server/host.mjs`, `cli/server/preview.mjs`, `cli/origin/index.mjs`, `cli/origin/forwarding.mjs`, `cli/delivery/verify-http.mjs`, `cli/test/support/artifact-origin.mjs`, `tools/benchmark/origin.mjs` |
+| [ADR-0165](0165-a-pool-owns-the-threads-that-render.md) | A pool owns the threads that render | accepted | `cli/server/pool.mjs`, `cli/server/chunk-copy.mjs`, `cli/server/worker.mjs`, `cli/server/page.mjs`, `cli/server/renderer.mjs`, `cli/server/host.mjs`, `cli/delivery/prerender.mjs`, `source/lib/core/template/template.js`, `source/lib/core/foundation/scope.js`, `source/lib/core/appearance/theme.js` |
 
 <!-- /generated:adr-index -->
 

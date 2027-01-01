@@ -6,14 +6,14 @@
  *   const renderer = await createRenderer({ artifactRoot: 'dist/web', upstreams: ['/api/=http://127.0.0.1:8001'] });
  *   const response = await renderer.respond(request);
  *
- * The pages render in a thread of their own. The browser globals they need stay out of
- * the server's process, and a page that never yields stops only the thread, which is then
- * replaced.
+ * The pages render in threads of their own, which `pool.mjs` runs. The browser globals
+ * they need stay out of the server's process, and a page that never yields stops only its
+ * thread. ADR-0165.
  */
 
-import { readFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import { availableParallelism, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
-import { Worker } from 'node:worker_threads';
 
 import { rootRelative } from '@srljs/core/lib/core/foundation/paths.js';
 
@@ -21,96 +21,30 @@ import { PUBLIC, RENDERED_CACHE, fallbackDocument, isRemoteReport, readReport } 
 import { within } from '../delivery/output-tree.mjs';
 import { answered, composeDocument, emittedStylesheets } from '../delivery/prerender.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
+import { PoolBusyError, renderPool } from './pool.mjs';
 
 /** @import { ShellArtifactReport } from '../delivery/artifact-report.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 /** @import { PageRequest } from './page.mjs' */
-/** @import { PageRender, RenderJob } from './worker.mjs' */
+/** @import { PageRender } from './worker.mjs' */
 
 /** How long a page may take to settle. */
 const PAGE_TIMEOUT_MS = 30_000;
 
-/** How much longer a thread that doesn't answer may live, since a page can block it. */
-const GRACE_MS = 2_000;
+/** The most threads a renderer starts by itself. */
+const MAX_THREADS = 4;
 
-/** How many pages a thread renders before a new one replaces it, when each loads its modules anew. */
-const PAGES_PER_THREAD = 20;
+/** How many pages may wait for a thread, which is under a second's work for one. */
+const QUEUE = 128;
+
+/** How many MB of heap a thread may use. */
+const THREAD_MEMORY_MB = 256;
+
+/** How many seconds a visitor is asked to wait when too many others do. */
+const RETRY_AFTER_S = 5;
 
 /** Request headers a page's reads repeat, so an upstream answers the visitor. */
 const VISITOR_HEADERS = ['accept-language', 'authorization', 'cookie', 'sec-ch-prefers-color-scheme'];
-
-/**
- * A thread that renders pages, started when the first one is asked for.
- *
- * @param {Omit<RenderJob, 'upstreams'> & { upstreams: readonly Upstream[] }} job
- */
-export function renderThread(job) {
-  /** @type {{ worker: Worker, rendered: number, directory: string | null, waiting: Map<number, { resolve: (render: PageRender) => void, reject: (error: Error) => void }> } | null} */
-  let thread = null;
-  let ids = 0;
-
-  /** @param {Error} reason */
-  const stop = async (reason) => {
-    const stopped = thread;
-    thread = null;
-    if (stopped === null) return;
-    for (const { reject } of stopped.waiting.values()) reject(reason);
-    await stopped.worker.terminate();
-    if (stopped.directory !== null) await rm(stopped.directory, { recursive: true, force: true });
-  };
-
-  const open = () => {
-    const worker = new Worker(new URL('./worker.mjs', import.meta.url), {
-      workerData: { ...job, upstreams: job.upstreams.map(({ prefix, origin }) => ({ prefix, origin: origin.href })) },
-      env: { NODE_ENV: 'production' },
-    });
-    // The thread alone doesn't keep the process alive. A render does, by its timer.
-    worker.unref();
-    /** @type {NonNullable<typeof thread>} */
-    const opened = { worker, rendered: 0, directory: null, waiting: new Map() };
-    worker.on('message', (/** @type {{ ready?: string, id: number, result?: PageRender, error?: string }} */ message) => {
-      if (message.ready !== undefined) {
-        opened.directory = message.ready;
-        return;
-      }
-      const waiting = opened.waiting.get(message.id);
-      opened.waiting.delete(message.id);
-      if (message.result !== undefined) waiting?.resolve(message.result);
-      else waiting?.reject(new Error(message.error));
-    });
-    worker.on('error', (error) => {
-      for (const { reject } of opened.waiting.values()) reject(error instanceof Error ? error : new Error(String(error)));
-      if (thread === opened) thread = null;
-    });
-    return opened;
-  };
-
-  return {
-    /** @param {PageRequest} request @returns {Promise<PageRender>} */
-    render: async (request) => {
-      if (job.isolated && thread !== null && thread.rendered >= PAGES_PER_THREAD && thread.waiting.size === 0) {
-        await stop(new Error('the thread was replaced'));
-      }
-      thread ??= open();
-      const { worker, waiting } = thread;
-      thread.rendered += 1;
-      ids += 1;
-      const id = ids;
-      const late = setTimeout(() => {
-        void stop(new Error(`the page did not answer within ${String(job.timeout + GRACE_MS)} ms`));
-      }, job.timeout + GRACE_MS);
-      try {
-        return await new Promise((resolve, reject) => {
-          waiting.set(id, { resolve, reject });
-          worker.postMessage({ id, request });
-        });
-      } finally {
-        clearTimeout(late);
-      }
-    },
-    close: () => stop(new Error('the renderer closed')),
-  };
-}
 
 /**
  * A renderer for one artifact.
@@ -118,25 +52,41 @@ export function renderThread(job) {
  * `upstreams` take the `<prefix>=<origin>` a build's `--proxy` takes. Pages read them with
  * the visitor's cookie and language, and can't write to them. ADR-0149.
  *
- * @param {{ artifactRoot: string, upstreams?: readonly (string | Upstream)[], timeout?: number }} options
+ * `threads` is how many threads may render, `queue` how many pages may wait for one, and
+ * `memory` how many MB of heap each thread may use. ADR-0165.
+ *
+ * @param {{ artifactRoot: string, upstreams?: readonly (string | Upstream)[], timeout?: number | undefined } & RenderLimits} options
  */
-export async function createRenderer({ artifactRoot, upstreams = [], timeout = PAGE_TIMEOUT_MS }) {
+export async function createRenderer({
+  artifactRoot,
+  upstreams = [],
+  timeout = PAGE_TIMEOUT_MS,
+  threads = defaultThreads(),
+  queue = QUEUE,
+  memory = THREAD_MEMORY_MB,
+}) {
+  for (const [name, value] of Object.entries({ timeout, threads, queue, memory })) {
+    if (!Number.isInteger(value) || value < 1) throw new Error(`render: ${name} must be a whole number above 0: ${String(value)}`);
+  }
   const root = resolve(artifactRoot);
   const { report } = await readReport(root);
   if (isRemoteReport(report)) throw new Error(`render: ${root} is a Remote's artifact, which has no documents.`);
   const publicDir = join(root, PUBLIC);
   const shell = await readFile(within(root, fallbackDocument(report).path), 'utf8');
   const stylesheets = await emittedStylesheets(publicDir, report.security);
-  const thread = renderThread({
-    publicDir,
-    shell,
-    entry: report.entry,
-    chunks: report.chunks.map(({ path, imports }) => ({ path, imports })),
-    upstreams: upstreams.map((upstream) => (typeof upstream === 'string' ? parseUpstream(upstream) : upstream)),
-    isolated: false,
-    recordReads: false,
-    timeout,
-  });
+  const pool = renderPool(
+    {
+      publicDir,
+      shell,
+      entry: report.entry,
+      chunks: report.chunks.map(({ path, imports }) => ({ path, imports })),
+      upstreams: upstreams.map((upstream) => (typeof upstream === 'string' ? parseUpstream(upstream) : upstream)),
+      isolated: false,
+      recordReads: false,
+      timeout,
+    },
+    { threads, queue, memory },
+  );
   return {
     /**
      * Answer a navigation with its page.
@@ -144,19 +94,34 @@ export async function createRenderer({ artifactRoot, upstreams = [], timeout = P
      * The status is the one the navigation ended with, and a URL that names nothing is a
      * 404 with the application's own page. A navigation that ends on another path or query
      * is a redirect. A page that fails is the fallback with a 500, which the browser can
-     * still start. The reason goes to the log and never into the response. ADR-0163.
+     * still start. So is a page no thread had room for, with a 503 and a `Retry-After`. The
+     * reason goes to the log and never into the response. ADR-0163.
+     *
+     * Once the request's signal aborts, its page ends and the call rejects as `fetch` does.
      *
      * @param {Request} request
      * @returns {Promise<Response>}
      */
-    respond: (request) => respond(request, { report, shell, stylesheets, render: thread.render }),
-    close: thread.close,
+    respond: (request) => respond(request, { report, shell, stylesheets, render: pool.render }),
+    close: pool.close,
   };
+}
+
+/** @typedef {{ threads?: number | undefined, queue?: number | undefined, memory?: number | undefined }} RenderLimits */
+
+/**
+ * One thread for each core, up to four, and no more than one for each GB of memory. Each
+ * holds the application, and the API often runs on the same machine.
+ */
+function defaultThreads() {
+  const limit = process.constrainedMemory();
+  const memory = limit > 0 ? Math.min(limit, totalmem()) : totalmem();
+  return Math.max(1, Math.min(MAX_THREADS, availableParallelism(), Math.round(memory / 1024 ** 3)));
 }
 
 /**
  * @param {Request} request
- * @param {{ report: ShellArtifactReport, shell: string, stylesheets: ReadonlyMap<string, string>, render: (request: PageRequest) => Promise<PageRender> }} site
+ * @param {{ report: ShellArtifactReport, shell: string, stylesheets: ReadonlyMap<string, string>, render: (request: PageRequest, signal: AbortSignal) => Promise<PageRender> }} site
  * @returns {Promise<Response>}
  */
 async function respond(request, { report, shell, stylesheets, render }) {
@@ -168,8 +133,9 @@ async function respond(request, { report, shell, stylesheets, render }) {
     Vary: 'Accept-Language, Cookie, Sec-CH-Prefers-Color-Scheme',
     'Accept-CH': 'Sec-CH-Prefers-Color-Scheme',
   };
-  /** @param {string} html @param {number} status */
-  const page = (html, status) => new Response(request.method === 'HEAD' ? null : html, { status, headers });
+  /** @param {string} html @param {number} status @param {Record<string, string>} [more] */
+  const page = (html, status, more) =>
+    new Response(request.method === 'HEAD' ? null : html, { status, headers: { ...headers, ...more } });
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
   }
@@ -177,15 +143,18 @@ async function respond(request, { report, shell, stylesheets, render }) {
   /** @type {PageRender} */
   let rendered;
   try {
-    rendered = await render({
-      url: asked.href,
-      headers: Object.fromEntries(
-        VISITOR_HEADERS.flatMap((name) => {
-          const value = request.headers.get(name);
-          return value === null ? [] : [[name, value]];
-        }),
-      ),
-    });
+    rendered = await render(
+      {
+        url: asked.href,
+        headers: Object.fromEntries(
+          VISITOR_HEADERS.flatMap((name) => {
+            const value = request.headers.get(name);
+            return value === null ? [] : [[name, value]];
+          }),
+        ),
+      },
+      request.signal,
+    );
     const ended = new URL(rendered.url);
 
     // A browser never sends the hash, so a redirect that moved only the hash would repeat.
@@ -200,7 +169,9 @@ async function respond(request, { report, shell, stylesheets, render }) {
     if (reason !== null) console.error(`render: ${asked.pathname}: ${answered(status, reason)}.`);
     return page(composeDocument(shell, report, { root, head, reads, stylesheets, attributes }), status);
   } catch (error) {
+    request.signal.throwIfAborted();
     console.error(`render: ${asked.pathname}: ${error instanceof Error ? error.message : String(error)}`);
+    if (error instanceof PoolBusyError) return page(shell, 503, { 'Retry-After': String(RETRY_AFTER_S) });
     return page(shell, 500);
   }
 }

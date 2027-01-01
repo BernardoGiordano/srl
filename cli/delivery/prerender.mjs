@@ -393,14 +393,14 @@ async function renderRoutes(routes, { concurrency, ...site }) {
 function renderInNode({ entry, chunks }) {
   return async (routes, { publicDir, shell, lang, upstreams, recordReads, timeout, compose }) => {
     // Loaded here, because the server's modules import this one.
-    const { renderThread } = await import('../server/renderer.mjs');
-    const thread = renderThread({ publicDir, shell, entry, chunks, upstreams, isolated: true, recordReads, timeout });
+    const { renderPool } = await import('../server/pool.mjs');
+    const pool = renderPool({ publicDir, shell, entry, chunks, upstreams, isolated: true, recordReads, timeout });
     /** @type {RouteRender[]} */
     const renders = [];
     try {
       for (const route of routes) {
         try {
-          const { url, status, reason, root, head, reads, record } = await thread.render({
+          const { url, status, reason, root, head, reads, record } = await pool.render({
             url: `http://${HOST}${route}`,
             headers: lang === null ? {} : { 'accept-language': lang },
           });
@@ -416,7 +416,7 @@ function renderInNode({ entry, chunks }) {
         }
       }
     } finally {
-      await thread.close();
+      await pool.close();
     }
     return renders;
   };

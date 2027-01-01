@@ -20,6 +20,7 @@ import { upstreamFor } from '../origin/forwarding.mjs';
 import { contentType } from '../package/interface.mjs';
 import { recordedHeaders } from '../delivery/render-record.mjs';
 import { within } from '../delivery/output-tree.mjs';
+import { MODULE_ORIGIN } from './chunk-copy.mjs';
 import {
   ServerComment,
   ServerDocumentNode,
@@ -44,9 +45,6 @@ import {
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 /** @import { RouteRead } from '../delivery/document-head.mjs' */
 /** @import { Ask, RecordedRead } from '../delivery/render-record.mjs' */
-
-/** The origin the built modules are named under, whichever page asks for them. */
-export const MODULE_ORIGIN = 'http://srl.localhost';
 
 /**
  * What every page of one artifact shares.
@@ -77,6 +75,13 @@ const native = {
 
 /** @type {Set<Page>} */
 const open = new Set();
+
+/**
+ * Where the number of the page that runs is written, so the pool can tell which one held a
+ * thread that stopped. It is the last one that used a global, which is close enough for a
+ * first guess.
+ */
+let ran = new Int32Array(new SharedArrayBuffer(4));
 
 /** A key-value store with the interface of `localStorage`. */
 class PageStorage {
@@ -155,6 +160,9 @@ export class Page {
 
   site;
 
+  /** The pool's number for it, and 0 for the resting page. @readonly */
+  id;
+
   /** @type {Set<NodeJS.Timeout>} */
   #timers = new Set();
 
@@ -177,8 +185,10 @@ export class Page {
   /**
    * @param {PageRequest} request
    * @param {Site} site
+   * @param {number} [id]
    */
-  constructor(request, site) {
+  constructor(request, site, id = 0) {
+    this.id = id;
     this.url = new URL(request.url);
     this.headers = request.headers;
     this.site = site;
@@ -196,7 +206,15 @@ export class Page {
    * @returns {T}
    */
   run(body) {
-    return running.run(this, body);
+    return running.run(this, () => {
+      this.runs();
+      return body();
+    });
+  }
+
+  /** Note that this page's code runs now. */
+  runs() {
+    Atomics.store(ran, 0, this.id);
   }
 
   /** Keep a read for the document's head. The resting page has no document. @param {RouteRead} read */
@@ -276,21 +294,29 @@ export class Page {
   timer(start, callback, delay, args) {
     const timer = start(() => {
       if (start === native.setTimeout) this.#timers.delete(timer);
-      try {
-        callback(...args);
-      } catch (error) {
-        this.fail(error);
-      }
+      this.attempt(() => { callback(...args); });
     }, delay);
     if (this.ended.aborted) native.clearTimeout(timer);
     else this.#timers.add(timer);
     return timer;
   }
+
+  /** Run a callback of the page, whose error fails it. @param {() => void} callback */
+  attempt(callback) {
+    this.runs();
+    try {
+      callback();
+    } catch (error) {
+      this.fail(error);
+    }
+  }
 }
 
 /** The page whose work is running, or the resting one. @returns {Page} */
 export function currentPage() {
-  return running.getStore() ?? resting;
+  const page = running.getStore() ?? resting;
+  page.runs();
+  return page;
 }
 
 /** @type {Page} */
@@ -368,6 +394,7 @@ async function pageFetch(input, init) {
     });
     const { status, statusText, headers: sent } = answer.response;
     if (request.method === 'GET') page.keepRead({ href, as: 'fetch', vary: sent.get('vary') });
+    page.runs();
     return new Response(answer.body.byteLength === 0 ? null : answer.body, { status, statusText, headers: sent });
   } catch (error) {
     signal.throwIfAborted();
@@ -678,8 +705,10 @@ function pageProperty(name, property) {
  * modules loads.
  *
  * @param {Site} site
+ * @param {Int32Array<SharedArrayBuffer>} cell Where the number of the page that runs goes
  */
-export function installGlobals(site) {
+export function installGlobals(site, cell) {
+  ran = cell;
   resting = new Page({ url: `${MODULE_ORIGIN}/`, headers: {} }, site);
   open.delete(resting);
 

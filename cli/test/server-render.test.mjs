@@ -492,7 +492,7 @@ void test('what a module starts outlives the page that loaded it, and fails none
 void test('a page leaves memory once it is answered', async () => {
   // A thread started from here on has `gc`, which the page at /alive calls.
   setFlagsFromString('--expose-gc');
-  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream] });
+  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream], threads: 1 });
   /** @param {string} path */
   const visit = async (path) => {
     const response = await renderer.respond(new Request(`https://shop.example${path}`));
@@ -533,14 +533,13 @@ async function endsWithItsPage(t, paths, expected, timeout) {
   setFlagsFromString('--expose-gc');
   // The thread's own log arrives here too.
   const log = t.mock.method(process.stderr, 'write', () => true);
-  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream], timeout });
+  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream], threads: 1, timeout });
   /** @param {string} path */
   const visit = async (path) => {
     const response = await renderer.respond(new Request(`https://shop.example${path}`));
     return { status: response.status, html: await response.text() };
   };
   try {
-    // The template cache keeps the page that filled it, so the first page isn't counted.
     await visit('/');
     seen.length = 0;
     aborted.length = 0;
@@ -661,7 +660,8 @@ void test('a page that never settles fails at its timeout, and its thread goes o
   }
 });
 
-void test('a page that never yields costs its thread and nothing else', async () => {
+void test('a page that never yields costs its thread and nothing else', async (t) => {
+  t.mock.method(console, 'error', () => {});
   const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream], timeout: 1_000 });
   /** @param {string} path */
   const status = async (path) => (await renderer.respond(new Request(`https://shop.example${path}`))).status;
