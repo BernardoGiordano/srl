@@ -232,9 +232,15 @@ async function precache() {
   await Promise.all(responses.map(([url, response]) => cache.put(url, response)));
 }
 
+// A path of this origin as a request. One that begins with "//" would name another
+// host, and the URL parser drops the "/." that keeps it a path.
+function rootRelative(path) {
+  return path.startsWith('//') ? '/.' + path : path;
+}
+
 // The key a page is kept under. A trailing slash names the same page.
 function pageKey(pathname) {
-  return pathname.length > 1 ? pathname.replace(/\\/$/, '') : pathname;
+  return rootRelative(pathname.length > 1 ? pathname.replace(/\\/$/, '') : pathname);
 }
 
 // Keeps a document a navigation brought, so the page opens offline later. Only a
@@ -258,7 +264,7 @@ async function keepOpenPages() {
       const url = new URL(client.url);
       if (url.origin !== self.location.origin) return;
       try {
-        const response = await fetch(new Request(url.pathname + url.search, { headers: { Accept: 'text/html' } }));
+        const response = await fetch(new Request(rootRelative(url.pathname + url.search), { headers: { Accept: 'text/html' } }));
         await keep(url.pathname, response);
       } catch {
         // No offline copy of this page.

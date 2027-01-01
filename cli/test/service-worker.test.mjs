@@ -369,6 +369,17 @@ void test('the install keeps the pages open when it runs', async () => {
   assert.ok(!worker.stored().has('/broken'), 'a page that failed to arrive is stored');
 });
 
+void test('a page whose path looks like a host is asked from this origin and kept under it', async () => {
+  const page = 'https://example.test//evil.example/phish?a=1';
+  const worker = loaded(serviceWorkerSource(facts()), [], { windows: [page] });
+
+  await worker.fire('install');
+
+  const asked = worker.fetched.slice(precacheList(facts()).length).map(({ url }) => new URL(url, 'https://example.test').href);
+  assert.deepEqual(asked, [page]);
+  assert.ok(worker.stored().has('//evil.example/phish'), [...worker.stored()].join(' '));
+});
+
 void test('activation turns on navigation preload', async () => {
   const { preloading } = await activated(serviceWorkerSource(facts()), []);
 

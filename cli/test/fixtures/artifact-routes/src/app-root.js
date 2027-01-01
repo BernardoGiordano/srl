@@ -19,6 +19,9 @@ const named = (path) => async ({ signal }) => {
   return response.text();
 };
 
+/** Reads a path of this origin whose pathname, `//evil.example/api/x`, starts like a host. */
+const stray = async () => (await fetch('/.//evil.example/api/x')).text();
+
 /** Whether the API admits this visit. */
 const admitted = async () => (await (await fetch('/api/admitted')).text()) === 'yes';
 
@@ -51,6 +54,9 @@ export class AppRoot extends SignalElement {
     watch(document.documentElement, this);
     void attachRouter(this, [
       { path: 'once', component: OncePage, canActivate: guard(admitted, '/one') },
+      { path: 'login', component: OncePage, canActivate: ({ query }) => query.get('next') ?? true },
+      { path: 'top', component: OncePage, canActivate: () => location.hash === '#top' || '/top#top' },
+      { path: 'stray', component: NamedPage, resolve: { name: stray } },
       { path: 'gone', component: OncePage, status: 410 },
       { path: 'stuck', component: OncePage, resolve: { name: spin } },
       { path: 'never', component: OncePage, resolve: { name: hang } },

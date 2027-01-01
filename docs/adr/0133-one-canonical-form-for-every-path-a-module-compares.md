@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-07
-- Affects: `source/lib/core/foundation/paths.js`, `source/lib/core/remotes/manifest-policy.js`, `source/lib/core/navigation/router.js`, `source/lib/host/remote-host.js`, `source/lib/core/http/client.js`, `cli/delivery/release-target.mjs`
+- Affects: `source/lib/core/foundation/paths.js`, `source/lib/core/remotes/manifest-policy.js`, `source/lib/core/navigation/router.js`, `source/lib/host/remote-host.js`, `source/lib/core/http/client.js`, `cli/delivery/release-target.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/service-worker.mjs`, `cli/server/page.mjs`, `cli/server/renderer.mjs`
 
 ## Context
 
@@ -56,6 +56,9 @@ so Node tools and `manifest-policy.js` load it by relative path.
   admitted, so the comparison is a string comparison.
 - `destination(href, origin)` names a route or an external http or https URL, and
   refuses every other scheme. The URL travels whole.
+- `rootRelative(url)` writes a URL's path and query as text, for a header or a request that
+  names no origin. It puts `/.` before a pathname that begins with `//`, as the URL
+  standard does for a URL without a host, and the parser drops it again.
 
 The callers follow it.
 
@@ -70,6 +73,10 @@ The callers follow it.
 - `ApiClient` resolves its base once and rejects a request URL that leaves the base's
   origin or path.
 - `validateAbsolutePath` refuses a release root that `admitPath` refuses.
+- `rootRelative` writes the server renderer's `Location`, a server page's request to an
+  upstream, and the reads that become a document's hints and its render record. The
+  service worker is a classic script, so it repeats the rule for the pages it asks for and
+  keeps.
 
 ## Consequences
 

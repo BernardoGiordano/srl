@@ -14,6 +14,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile } from 'node:fs/promises';
 
+import { rootRelative } from '@srljs/core/lib/core/foundation/paths.js';
+
 import { upstreamFor } from '../origin/forwarding.mjs';
 import { contentType } from '../package/interface.mjs';
 import { recordedHeaders } from '../delivery/render-record.mjs';
@@ -342,7 +344,7 @@ async function pageFetch(input, init) {
   const request = new Request(url, input instanceof Request ? new Request(input, init) : withoutPin(init));
   // The resting page has no end to follow, and `any` holds memory until its sources abort.
   const signal = page === resting ? request.signal : AbortSignal.any([request.signal, page.ended]);
-  const href = `${url.pathname}${url.search}`;
+  const href = rootRelative(url);
   const upstream = upstreamFor(url.pathname, page.site.upstreams);
   if (upstream === null) return fileResponse(page, url.pathname, signal);
   if (request.method !== 'GET' && request.method !== 'HEAD') {

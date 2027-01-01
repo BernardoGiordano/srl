@@ -20,6 +20,7 @@ import { buildArtifact, fallbackStage } from '../delivery/build.mjs';
 import { renderDocuments } from '../delivery/prerender.mjs';
 import { REPO } from '../layout.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
+import { send, serveOrigin } from '../origin/index.mjs';
 import {
   ServerElement,
   ServerHTMLElement,
@@ -174,6 +175,106 @@ void test('each request gets its own page, status and redirect', async () => {
   } finally {
     await renderer.close();
   }
+});
+
+void test('a redirect keeps the visitor on the origin they asked, with its query and hash', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream] });
+
+  /**
+   * Visit as a browser does, through a proxy that ends TLS and names the server another way.
+   *
+   * @param {string} href
+   */
+  const visit = async (href) => {
+    const { pathname, search } = new URL(href);
+    const response = await renderer.respond(new Request(`http://inside.example:8080${pathname}${search}`));
+    const location = response.headers.get('location');
+    return { status: response.status, to: location === null ? null : new URL(location, href) };
+  };
+  /** @param {string} next */
+  const login = (next) => visit(`https://shop.example/login?next=${encodeURIComponent(next)}`);
+
+  try {
+    /** Where each `next` leads, as the router reads it. @type {Record<string, string>} */
+    const leads = {
+      '/one': '/one',
+      '/login#top': '/login#top',
+      '/one?tab=2&next=//evil.example#//evil.example': '/one?tab=2&next=//evil.example#//evil.example',
+      '/.//evil.example/phish': '//evil.example/phish',
+      '/.//evil.example/phish?a=1#top': '//evil.example/phish?a=1#top',
+      '/..//evil.example/phish': '//evil.example/phish',
+      '/%2e//evil.example/phish': '//evil.example/phish',
+      '/.///evil.example/phish': '///evil.example/phish',
+      '/.\\/evil.example/phish': '//evil.example/phish',
+      '.\\\\evil.example/phish': '//evil.example/phish',
+      'http://inside.example:8080//evil.example/phish': '//evil.example/phish',
+      '/%2Fevil.example/phish': '/%2Fevil.example/phish',
+      '/%2F/evil.example/phish': '/%2F/evil.example/phish',
+      '/%5Cevil.example/phish': '/%5Cevil.example/phish',
+    };
+    /** @type {Record<string, string | undefined>} */
+    const arrived = {};
+    for (const next of Object.keys(leads)) {
+      const { status, to } = await login(next);
+      assert.equal(status, 302, next);
+      arrived[next] = to?.href;
+    }
+    assert.deepEqual(
+      arrived,
+      Object.fromEntries(Object.entries(leads).map(([next, path]) => [next, `https://shop.example${path}`])),
+    );
+    for (const href of Object.values(arrived)) {
+      assert.notEqual((await visit(String(href))).status, 302, `${String(href)} redirects no further`);
+    }
+
+    for (const next of ['//evil.example', '///evil.example', '/\\evil.example', '\\\\evil.example', 'https://evil.example/']) {
+      assert.deepEqual(await login(next), { status: 500, to: null }, `${next} names another origin`);
+    }
+
+    // The browser never sends a hash, so a redirect to one would come straight back.
+    assert.deepEqual(await visit('https://shop.example/top'), { status: 200, to: null }, 'only the hash moved');
+    assert.deepEqual(await visit('https://shop.example/login'), { status: 200, to: null }, 'nothing moved');
+  } finally {
+    await renderer.close();
+  }
+});
+
+void test('a read of a path that starts like a host stays on its origin, and so does its hint', async () => {
+  const root = join(temporary, 'artifact');
+  const fallback = fallbackDocument(report);
+  const address = 'https://shop.example/stray';
+  /** @param {string | undefined} html Where its preload hints lead. */
+  const hinted = (html) =>
+    [...String(html).matchAll(/<link rel="preload" href="([^"]+)"/gu)].map(([, href]) => new URL(String(href), address));
+
+  /** @type {Array<{ url: string | undefined, cookie: string | undefined }>} */
+  const reads = [];
+  // One upstream serves the whole site, files included.
+  const site = await serveOrigin({
+    mounts: [['/', join(root, 'public')]],
+    route: ({ url, headers }, response) => {
+      if (url?.startsWith('//') !== true) return Promise.resolve(false);
+      reads.push({ url, cookie: headers.cookie });
+      send(response, { type: 'text/plain', body: Buffer.from('read'), headers: { Vary: 'Cookie' } });
+      return Promise.resolve(true);
+    },
+  });
+  const renderer = await createRenderer({ artifactRoot: root, upstreams: [`/=${site.url}`] });
+  try {
+    const response = await renderer.respond(new Request(address, { headers: { cookie: 'visitor=ada' } }));
+    const html = await response.text();
+    assert.deepEqual(reads, [{ url: '//evil.example/api/x', cookie: 'visitor=ada' }]);
+    assert.equal(shown(html).name, 'read');
+    assert.ok(hinted(html).some(({ href }) => href === 'https://shop.example//evil.example/api/x'), html);
+  } finally {
+    await renderer.close();
+    await site.close();
+  }
+
+  const [chrome] = await renderDocuments(['/stray'], { ...report, root, fallback }, { upstreams: [upstream] });
+  assert.equal(chrome?.error, null);
+  assert.deepEqual([...new Set(hinted(chrome.html).map(({ origin }) => origin))], ['https://shop.example']);
 });
 
 /**

@@ -15,6 +15,8 @@ import { readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
+import { rootRelative } from '@srljs/core/lib/core/foundation/paths.js';
+
 import { PUBLIC, fallbackDocument, isRemoteReport, readReport } from '../delivery/artifact-report.mjs';
 import { within } from '../delivery/output-tree.mjs';
 import { composeDocument, emittedStylesheets } from '../delivery/prerender.mjs';
@@ -140,8 +142,8 @@ export async function createRenderer({ artifactRoot, upstreams = [], timeout = P
      * Answer a navigation with its page.
      *
      * The status is the one the matched route names, or 200, and 404 when none matches. A
-     * navigation that ends on another URL is a redirect. A page that fails is the
-     * fallback with a 500, which the browser can still start.
+     * navigation that ends on another path or query is a redirect. A page that fails is
+     * the fallback with a 500, which the browser can still start.
      *
      * @param {Request} request
      * @returns {Promise<Response>}
@@ -184,10 +186,16 @@ async function respond(request, { report, shell, stylesheets, render }) {
         }),
       ),
     });
-    const { pathname, search } = new URL(rendered.url);
-    if (`${pathname}${search}` !== `${asked.pathname}${asked.search}`) {
-      return new Response(null, { status: 302, headers: { ...headers, Location: `${pathname}${search}` } });
+    const ended = new URL(rendered.url);
+
+    // A browser never sends the hash, so a redirect that moved only the hash would repeat.
+    if (rootRelative(ended) !== rootRelative(asked)) {
+      // It names no origin, because behind a proxy `request.url` can hold one the visitor
+      // doesn't use.
+      const location = `${rootRelative(ended)}${ended.hash}`;
+      return new Response(null, { status: 302, headers: { ...headers, Location: location } });
     }
+
     const { root, head, reads, attributes } = rendered;
     return page(composeDocument(shell, report, { root, head, reads, stylesheets, attributes }), rendered.status);
   } catch (error) {

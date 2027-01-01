@@ -30,6 +30,8 @@ import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { format } from 'node:util';
 
+import { rootRelative } from '@srljs/core/lib/core/foundation/paths.js';
+
 import { formatLine, warning } from '../diagnostics/index.mjs';
 import { forwarding, upstreamFor } from '../origin/forwarding.mjs';
 import { send, serveOrigin } from '../origin/index.mjs';
@@ -487,7 +489,7 @@ async function routeOrigin({ publicDir, shell, documents, fallbackFile, csp, res
     ) {
       return;
     }
-    const href = `${url.pathname}${url.search}`;
+    const href = rootRelative(url);
     const headers = recordedHeaders(request.headers);
     const key = JSON.stringify([href, headers]);
     let read = recorded.get(key);
@@ -655,7 +657,7 @@ function readOf(response, origin) {
   if (request.method() !== 'GET' || url.origin !== origin || url.pathname === SETTLED_URL) return null;
   if (type !== 'script' && type !== 'fetch' && type !== 'xhr') return null;
   return {
-    href: `${url.pathname}${url.search}`,
+    href: rootRelative(url),
     as: type === 'script' ? 'script' : 'fetch',
     vary: response.headers().vary ?? null,
   };

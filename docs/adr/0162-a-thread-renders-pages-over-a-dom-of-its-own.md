@@ -68,7 +68,14 @@ browser runs, lit included, over a DOM of its own.
 - A late read waits a second before it rejects. Code that catches the error and reads
   again at once would otherwise never yield, and every open page would lose the thread.
 - A route may name a `status`, and the deepest one wins. A URL no route matches is a 404.
-  A navigation that ends on another URL is a 302.
+- A navigation that ends on another path or query is a 302. Its `Location` is the path,
+  query and hash the router ended on, written by `rootRelative` (ADR-0133), so a browser
+  resolves it to the origin it asked. It names no origin, because the renderer knows only
+  `request.url`, which the host builds. Behind a proxy that ends TLS, that URL can hold
+  the wrong scheme or an inner host name.
+- A navigation that moves only the hash is no redirect. A browser never sends the hash, so
+  it would ask for the same page again without end. The router moves the hash in the
+  browser.
 - A page rendered for one visitor carries `lang`, `dir` and the theme on `<html>` and says
   `private, no-store`.
 - `createCookieStorage()` keeps the saved theme and language in cookies, so the server

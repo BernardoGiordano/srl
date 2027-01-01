@@ -424,6 +424,8 @@ createServer(async (request, response) => {
 - The status is the one the matched route names with `status`, or 200. A URL no route
   matches is a 404, a guard's redirect is a 302, and a page that fails is a 500 with the
   fallback.
+- A redirect's `Location` is a path with its query and hash. It names no scheme or host, so
+  it stays on the visitor's origin, even behind a proxy that ends TLS.
 - The response is `private, no-store`, because it follows who asks.
 - A page has 30 seconds to settle, or the `timeout` that `createRenderer` takes in
   milliseconds. One that doesn't is a 500.
