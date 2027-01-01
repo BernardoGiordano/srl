@@ -138,6 +138,22 @@ function ask(url, path, { method = 'GET', body, headers = {} } = {}) {
 }
 
 /**
+ * A socket the API's echo is joined to.
+ *
+ * @param {string} url
+ * @returns {Promise<import('node:stream').Duplex>}
+ */
+function openSocket(url) {
+  const { hostname, port } = new URL(url);
+  return new Promise((done, failed) => {
+    const sent = request({ hostname, port, path: '/api/socket', headers: { connection: 'Upgrade', upgrade: 'echo' } });
+    sent.on('upgrade', (_response, socket) => { done(socket); });
+    sent.on('response', () => { failed(new Error('the host did not upgrade')); });
+    sent.on('error', failed).end();
+  });
+}
+
+/**
  * Serve the artifact and close it again.
  *
  * @param {Partial<HostOptions>} options
@@ -304,19 +320,11 @@ void test('an upstream gets every method, cookie and stream under its prefix', a
     assert.equal(new TextDecoder().decode((await reader.read()).value), 'data: 1\n\n');
     await reader.cancel();
 
-    const { hostname, port } = new URL(url);
-    const echoed = await new Promise((done, failed) => {
-      const sent = request({ hostname, port, path: '/api/socket', headers: { connection: 'Upgrade', upgrade: 'echo' } });
-      sent.on('upgrade', (_response, socket) => {
-        socket.once('data', (chunk) => {
-          done(String(chunk));
-          socket.destroy();
-        });
-        socket.write('over the socket');
-      });
-      sent.on('error', failed).end();
-    });
-    assert.equal(echoed, 'over the socket');
+    const socket = await openSocket(url);
+    const echoed = new Promise((done) => { socket.once('data', done); });
+    socket.write('over the socket');
+    assert.equal(String(await echoed), 'over the socket');
+    socket.destroy();
 
     assert.equal((await get('/dead/x', { method: 'POST', body: 'x' })).status, 502);
     assert.equal(logged.mock.callCount(), 1);
@@ -445,6 +453,8 @@ void test('a host that closes finishes what is under way and ends what never wou
   try {
     const events = await fetch(`${site.url}/api/events`);
     const streamed = events.text().then(() => 'ended', () => 'cut');
+    const socket = await openSocket(site.url);
+    const left = new Promise((done) => { socket.on('error', () => undefined).on('close', () => { done('closed'); }); });
     const kept = ask(site.url, '/two', { headers: { ...PAGE, connection: 'keep-alive' } });
     const read = ask(site.url, '/api/one');
     await new Promise((done) => { setTimeout(done, 50); });
@@ -455,6 +465,7 @@ void test('a host that closes finishes what is under way and ends what never wou
     assert.equal((await kept).status, 200);
     assert.equal((await read).status, 200);
     assert.equal(await streamed, 'cut');
+    assert.equal(await left, 'closed');
     await closed;
     assert.ok(Date.now() - started < 3_000);
   } finally {
