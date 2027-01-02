@@ -16,9 +16,10 @@
  */
 
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 
+import { commandLine } from '../commands/index.mjs';
+import { COMMANDS } from '../commands/table.mjs';
 import { error, outputFormat, report } from '../diagnostics/index.mjs';
 import { MANIFEST } from '../package/interface.mjs';
 import { applicationFacts, applicationFiles } from './application.mjs';
@@ -38,7 +39,7 @@ import { NAME, applicationNameProblem, occupied, writeFiles } from './files.mjs'
  */
 
 /** The application a new project starts with, unless `--app` names another. */
-export const DEFAULT_APP = 'web';
+export const DEFAULT_APP = COMMANDS.new.flags.app.default;
 
 /**
  * The project, as paths relative to its root and the bytes at each.
@@ -252,20 +253,13 @@ export async function emitProject(parent, options = {}) {
  * Guarded, so importing this module stays free of output and exit codes.
  */
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-) {
-  const args = process.argv.slice(2);
-  const flag = args.indexOf('--app');
-  const app = flag === -1 ? undefined : (args[flag + 1] ?? '');
-  const name = args.find(
-    (argument, index) => !argument.startsWith('-') && (flag === -1 || index !== flag + 1),
-  );
+const line = commandLine(import.meta, 'new');
+if (line !== null) {
+  const { project: name, app } = line;
   const project = name ?? '<project>';
   process.exit(
     report(await emitProject(process.cwd(), { name, app }), {
-      format: outputFormat(),
+      format: outputFormat(line),
       summary: [
         `A project in ${project}/. Next:`,
         '',

@@ -53,6 +53,8 @@ import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 
+import { commandLine } from '../../cli/commands/index.mjs';
+import { COMMANDS } from '../../cli/commands/table.mjs';
 import { error, hasErrors, info, outputFormat, report } from '../../cli/diagnostics/index.mjs';
 import { exists, walk } from '../../cli/layout.mjs';
 import { linkTarget, relativeLinks } from '../delivery/package-docs.mjs';
@@ -720,7 +722,16 @@ export async function checkPackagedInstall(options = {}) {
   return found;
 }
 
-process.exitCode = report(await checkPackagedInstall({ keep: process.argv.includes('--keep') }), {
-  format: outputFormat(),
-  summary: 'Both tarballs install, scaffold a project, and check and build it end to end.',
+const line = commandLine(import.meta, {
+  summary: 'Pack both packages, install them, and run what they scaffold.',
+  flags: {
+    keep: { type: 'switch', help: 'Leave the installed project in place.' },
+    json: COMMANDS.check.flags.json,
+  },
 });
+if (line !== null) {
+  process.exitCode = report(await checkPackagedInstall({ keep: line.keep }), {
+    format: outputFormat(line),
+    summary: 'Both tarballs install, scaffold a project, and check and build it end to end.',
+  });
+}

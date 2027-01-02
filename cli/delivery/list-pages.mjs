@@ -13,12 +13,11 @@
  */
 
 import { resolve } from 'node:path';
-import { parseArgs } from 'node:util';
 
-import { parseUpstream } from '../origin/forwarding.mjs';
+import { commandLine } from '../commands/index.mjs';
 import { fallbackDocument, isRemoteReport, readReport } from './artifact-report.mjs';
 import { wholeLists } from './page-list.mjs';
-import { documentRenderer, parseRenderer } from './prerender.mjs';
+import { documentRenderer } from './prerender.mjs';
 
 /** @import { ListedPage } from './page-list.mjs' */
 /** @import { PrerenderOptions } from './prerender.mjs' */
@@ -47,27 +46,13 @@ export async function listPages({ artifactRoot, renderer = 'node', ...options })
   }
 }
 
-const USAGE = 'usage: srl pages --artifact <dir> [--proxy <prefix>=<origin>]... [--renderer chrome|node] [--json]';
-
 /* Guarded CLI adapter. */
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
+const line = commandLine(import.meta, 'pages');
+if (line !== null) {
   try {
-    const { values } = parseArgs({
-      options: {
-        artifact: { type: 'string' },
-        proxy: { type: 'string', multiple: true, default: [] },
-        renderer: { type: 'string' },
-        json: { type: 'boolean', default: false },
-      },
-    });
-    if (values.artifact === undefined) throw new Error(USAGE);
-    const renderer = parseRenderer(values.renderer);
-    const pages = await listPages({
-      artifactRoot: values.artifact,
-      upstreams: values.proxy.map(parseUpstream),
-      ...(renderer === undefined ? {} : { renderer }),
-    });
-    if (values.json) console.log(JSON.stringify(pages));
+    const { artifact, proxy, renderer } = line;
+    const pages = await listPages({ artifactRoot: artifact, upstreams: proxy, renderer });
+    if (line.json) console.log(JSON.stringify(pages));
     else for (const { route } of pages) console.log(route);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);

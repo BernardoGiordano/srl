@@ -355,26 +355,3 @@ export function admitListed(routes, refusalOf) {
   const without = new Set(refused.map(({ route }) => route));
   return { admitted: routes.filter((route) => !without.has(route)), refused };
 }
-
-/**
- * A `--concurrency` value as a count, or undefined when the flag is absent.
- *
- * @param {string | undefined} value
- * @returns {number | undefined}
- */
-export function parseConcurrency(value) {
-  if (value === undefined) return undefined;
-  if (!/^[1-9]\d?$/u.test(value)) throw new Error(`--concurrency must be a number from 1 to 99: ${value}`);
-  return Number(value);
-}
-
-/**
- * A `--renderer` value, or undefined when the flag is absent.
- *
- * @param {string | undefined} value
- * @returns {'chrome' | 'node' | undefined}
- */
-export function parseRenderer(value) {
-  if (value === undefined || value === 'chrome' || value === 'node') return value;
-  throw new Error(`--renderer must be chrome or node: ${value}`);
-}

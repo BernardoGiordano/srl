@@ -2,8 +2,8 @@
 
 import { readlink, rename, symlink } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
+import { commandLine } from '../commands/index.mjs';
 import { verifyPublishedRelease } from './verify-release.mjs';
 
 /**
@@ -46,13 +46,10 @@ export async function activateReleasePointer(options) {
   return { current: id, previous };
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+const line = commandLine(import.meta, 'activate');
+if (line !== null) {
   try {
-    const root = process.argv[2];
-    const id = process.argv[3];
-    if (root === undefined || id === undefined) {
-      throw new Error('usage: node activate-release.mjs <release-root> <release-id>');
-    }
+    const { 'release-root': root, 'release-id': id } = line;
     process.stdout.write(`${JSON.stringify(await activateReleasePointer({ root, id }))}\n`);
   } catch (cause) {
     console.error(cause instanceof Error ? cause.message : cause);

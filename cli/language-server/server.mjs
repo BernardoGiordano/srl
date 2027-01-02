@@ -21,6 +21,7 @@
 
 import { pathToFileURL } from 'node:url';
 
+import { commandLine } from '../commands/index.mjs';
 import { REPO } from '../layout.mjs';
 import { LiveAnalysis } from './analysis.mjs';
 import { SrlLanguageService } from './service.mjs';
@@ -53,20 +54,6 @@ class RpcError extends Error {
     this.code = code;
   }
 }
-
-process.stdin.on('data', (chunk) => {
-  buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
-  readMessages();
-});
-process.stdin.on('end', () => process.exit(shutdown ? 0 : 1));
-process.stdin.resume();
-
-process.on('uncaughtException', (cause) => {
-  process.stderr.write(`srl language server: ${cause instanceof Error ? cause.stack : String(cause)}\n`);
-});
-process.on('unhandledRejection', (cause) => {
-  process.stderr.write(`srl language server: ${cause instanceof Error ? cause.stack : String(cause)}\n`);
-});
 
 function readMessages() {
   for (;;) {
@@ -298,3 +285,18 @@ function write(message) {
   process.stdout.write(body);
 }
 
+if (commandLine(import.meta, 'language-server') !== null) {
+  process.stdin.on('data', (chunk) => {
+    buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
+    readMessages();
+  });
+  process.stdin.on('end', () => process.exit(shutdown ? 0 : 1));
+  process.stdin.resume();
+
+  process.on('uncaughtException', (cause) => {
+    process.stderr.write(`srl language server: ${cause instanceof Error ? cause.stack : String(cause)}\n`);
+  });
+  process.on('unhandledRejection', (cause) => {
+    process.stderr.write(`srl language server: ${cause instanceof Error ? cause.stack : String(cause)}\n`);
+  });
+}

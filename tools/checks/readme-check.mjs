@@ -37,6 +37,8 @@
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
+import { commandLine } from '../../cli/commands/index.mjs';
+import { COMMANDS } from '../../cli/commands/table.mjs';
 import { catalogEntries } from '../../cli/diagnostics/catalog.mjs';
 import { error, info, outputFormat, report } from '../../cli/diagnostics/index.mjs';
 import { apps, readText, repoPath, REPO } from '../../cli/layout.mjs';
@@ -321,14 +323,19 @@ export async function checkReadme(options = {}) {
   return { diagnostics, drifted, text: null };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const write = process.argv.includes('--write');
-  const index = process.argv.indexOf('--file');
-  const file = index === -1 ? undefined : process.argv[index + 1];
-
+const line = commandLine(import.meta, {
+  summary: 'Compare the generated reference pages with what generates them.',
+  flags: {
+    write: { type: 'switch', help: 'Rewrite the generated sections that drifted.' },
+    file: { type: 'text', value: '<path>', help: 'Check this copy of one page, which its file name picks.' },
+    json: COMMANDS.check.flags.json,
+  },
+});
+if (line !== null) {
+  const { file, write } = line;
   const { diagnostics } = await checkReadme({ file, write });
   process.exitCode = report(diagnostics, {
-    format: outputFormat(),
+    format: outputFormat(line),
     summary: `The generated sections of ${file ?? 'docs/reference/'} match what generates them.`,
   });
 }

@@ -647,14 +647,10 @@ void test('srl preview serves an artifact on this machine until it is stopped', 
   assert.deepEqual(await Promise.all([files.exited, pages.exited]), [0, 0]);
 });
 
-void test('srl preview says what it takes, and refuses what it does not know', async () => {
-  const help = await preview(['--help']);
-  assert.equal(await help.exited, 0);
-  assert.match(help.output.stdout, /^usage: srl preview --artifact <dir>/u);
-
+void test('srl preview serves nothing when it refuses its command line or finds no artifact', async () => {
   /** @type {Array<[string[], RegExp]>} */
   const refused = [
-    [[], /^usage: srl preview --artifact <dir>/u],
+    [[], /--artifact <dir> is missing/u],
     [['--artifact', artifactRoot, '--watch'], /--watch/u],
     [['--artifact', artifactRoot, 'dist/web'], /dist\/web/u],
     [['--artifact', artifactRoot, '--port'], /--port/u],

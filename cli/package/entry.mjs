@@ -18,9 +18,9 @@
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
-import { relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { relative, sep } from 'node:path';
 
+import { commandLine } from '../commands/index.mjs';
 import { walk } from '../layout.mjs';
 import { barrelSource, moduleDoor } from './door.mjs';
 import { BUNDLES, PACKAGE, SPECIFIER_DIRS } from './interface.mjs';
@@ -117,10 +117,14 @@ export async function entryText(bundle) {
   );
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const line = commandLine(import.meta, {
+  summary: 'Print the entry module behind each bundle, for the import map.',
+  flags: { write: { type: 'switch', help: 'Write each one to its place in the library instead.' } },
+});
+if (line !== null) {
   for (const bundle of entryBundles()) {
     const text = await entryText(bundle);
-    if (process.argv.includes('--write')) {
+    if (line.write) {
       await writeFile(bundle.entry, text);
       console.log('wrote %s', bundle.entry);
     } else {

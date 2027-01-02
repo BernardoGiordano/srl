@@ -25,6 +25,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { commandLine } from '../commands/index.mjs';
+
 const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
 
 /**
@@ -525,9 +527,10 @@ export async function importMapText() {
  * importing this module stays free of output and exit codes.
  */
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const line = commandLine(import.meta, 'importmap');
+if (line !== null) {
   const text = await importMapText();
-  if (process.argv.includes('--write')) {
+  if (line.write) {
     await writeFile(IMPORT_MAP_FILE, text);
     console.log('wrote %s', IMPORT_MAP_FILE);
   } else {

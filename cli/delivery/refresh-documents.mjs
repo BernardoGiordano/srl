@@ -37,9 +37,8 @@
 import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { parseArgs } from 'node:util';
 
-import { parseUpstream } from '../origin/forwarding.mjs';
+import { commandLine } from '../commands/index.mjs';
 import {
   PUBLIC,
   documentPath,
@@ -55,8 +54,6 @@ import { documentLanguage } from './page-render.mjs';
 import {
   admitListed,
   documentRenderer,
-  parseConcurrency,
-  parseRenderer,
   requireAdmitted,
   routeAdmission,
 } from './prerender.mjs';
@@ -284,46 +281,26 @@ async function withdraw(served, file, { home, ofBuild }) {
   return true;
 }
 
-const USAGE =
-  'usage: srl prerender --artifact <dir> --out <served directory> (--route <route>... | --pages) ' +
-  '[--proxy <prefix>=<origin>]... [--record <file>] [--renderer chrome|node] [--concurrency <n>] [--json]';
-
 /* Guarded CLI adapter. */
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
+const line = commandLine(import.meta, 'prerender');
+if (line !== null) {
   try {
-    const { values } = parseArgs({
-      options: {
-        artifact: { type: 'string' },
-        out: { type: 'string' },
-        route: { type: 'string', multiple: true, default: [] },
-        pages: { type: 'boolean', default: false },
-        proxy: { type: 'string', multiple: true, default: [] },
-        record: { type: 'string' },
-        concurrency: { type: 'string' },
-        renderer: { type: 'string' },
-        json: { type: 'boolean', default: false },
-      },
-    });
-    if (values.artifact === undefined || values.out === undefined || (values.route.length === 0 && !values.pages)) {
-      throw new Error(USAGE);
-    }
-    const concurrency = parseConcurrency(values.concurrency);
-    const renderer = parseRenderer(values.renderer);
+    const { artifact, out, route: routes, pages, proxy, record, concurrency, renderer } = line;
     const refreshed = await refreshDocuments({
-      artifactRoot: values.artifact,
-      servedDir: values.out,
-      routes: values.route,
-      pages: values.pages,
-      upstreams: values.proxy.map(parseUpstream),
-      ...(values.record === undefined ? {} : { record: resolve(values.record) }),
-      ...(concurrency === undefined ? {} : { concurrency }),
-      ...(renderer === undefined ? {} : { renderer }),
+      artifactRoot: artifact,
+      servedDir: out,
+      routes,
+      pages,
+      upstreams: proxy,
+      ...(record === undefined ? {} : { record: resolve(record) }),
+      concurrency,
+      renderer,
     });
-    if (values.json) {
+    if (line.json) {
       console.log(JSON.stringify(refreshed));
     } else {
       for (const { route, file, rendered, withdrawn, reason, error } of refreshed) {
-        const why = values.record === undefined || reason === null ? '' : ` (${reason})`;
+        const why = record === undefined || reason === null ? '' : ` (${reason})`;
         if (error !== null) console.error(`prerender: ${route}: ${error}`);
         else if (withdrawn) console.log(`${route} withdrawn${why}`);
         else if (rendered) console.log(`${route} -> ${String(file)}${why}`);

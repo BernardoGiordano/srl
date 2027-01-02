@@ -98,6 +98,8 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
+import { commandLine } from '../../cli/commands/index.mjs';
+import { COMMANDS } from '../../cli/commands/table.mjs';
 import { error, info, outputFormat, report, warning } from '../../cli/diagnostics/index.mjs';
 import { REPO, apps, exists, readText, walk } from '../../cli/layout.mjs';
 import { messageFindings, readMessages } from '../../cli/message-catalog/index.mjs';
@@ -1721,9 +1723,13 @@ function parseJsonc(text) {
  * `dist/` that has not been built.
  */
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const line = commandLine(import.meta, {
+  summary: 'Check dependencies, layering, templates, messages and package pages.',
+  flags: { json: COMMANDS.check.flags.json },
+});
+if (line !== null) {
   process.exitCode = report(await verifyDependencies(), {
-    format: outputFormat(),
+    format: outputFormat(line),
     summary: 'All dependency, layering, template and message checks passed.',
   });
 }

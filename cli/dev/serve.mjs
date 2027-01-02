@@ -9,14 +9,10 @@
  * declines rather than failing when it cannot, so a clone with no `node_modules`
  * still gets a server, one round trip per template slower.
  *
- *   node cli/dev/serve.mjs [--app <name>] [--port 8000] [--no-watch] [--open]
- *                          [--host <address>] [--allowed-host <hostname>]...
- *                          [--proxy <prefix>=<origin>]...
+ *   node cli/dev/serve.mjs --app example --proxy /api/=http://127.0.0.1:8001
  *
- * `--app` names a directory in the repository root, the application to serve at /.
- * Required when the repository holds more than one, and unnecessary when it holds
- * one. Everything else about the layout is fixed, because the URLs are baked into
- * each application's import map and into the deployment.
+ * Everything about the layout but the application is fixed, because the URLs are baked
+ * into each application's import map and into the deployment.
  *
  * The mounts, the traversal refusal, the directory index and the history fallback
  * live in `cli/origin/index.mjs`, which the benchmark origin and the artifact test
@@ -60,15 +56,15 @@
  */
 
 import { readFile, stat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
+import { commandLine } from '../commands/index.mjs';
 import { templateAnnouncer } from '../delivery/source-manifest.mjs';
 import { printable } from '../diagnostics/index.mjs';
 import { inlineTailwindSource } from './tailwind-source.mjs';
 import { startUpdateSession } from './updates.mjs';
 import { REPO, selectedApp } from '../layout.mjs';
-import { forwarding, parseUpstream } from '../origin/forwarding.mjs';
+import { forwarding } from '../origin/forwarding.mjs';
 import { reach, serveOrigin } from '../origin/index.mjs';
 import { MOUNTS as PACKAGE_MOUNTS } from '../package/interface.mjs';
 
@@ -204,69 +200,11 @@ export async function serveApplication(options) {
  * port and no exit codes.
  */
 
-/**
- * @param {string} name
- * @param {string | undefined} fallback
- * @returns {string | undefined}
- */
-function flag(name, fallback) {
-  const index = process.argv.indexOf(`--${name}`);
-  if (index === -1) return fallback;
-  return process.argv[index + 1] ?? fallback;
-}
-
-/**
- * Every value given for a repeatable flag, in the order given. `--proxy` and
- * `--allowed-host` repeat, because an application can have more than one backend
- * and the alternative, one flag holding a comma-separated list, puts a second parser
- * in a string whose contents are already URLs.
- *
- * @param {string} name
- * @returns {string[]}
- */
-function flags(name) {
-  /** @type {string[]} */
-  const values = [];
-  for (let index = 0; index < process.argv.length; index += 1) {
-    if (process.argv[index] !== `--${name}`) continue;
-    const value = process.argv[index + 1];
-    if (value !== undefined && !value.startsWith('--')) values.push(value);
-  }
-  return values;
-}
-
-/**
- * `--proxy /api/=http://127.0.0.1:8001`, repeatable.
- *
- * An application with a backend needs it on this origin rather than a second one.
- * A session cookie is returned only to the origin that set it, so a dev server that
- * cannot forward /api/ leaves two options and both develop the application against an
- * arrangement it does not ship. One is a CORS and third-party-cookie dance that
- * production never performs. The other is a hand-written server beside this one that
- * re-implements the mounts in order to add ten lines of proxy.
- *
- * Routes only, no rewriting. In production the same prefixes are a location block in
- * nginx, and a flag that could rewrite paths would be a second routing table to keep
- * in step with that one.
- *
- * @returns {Upstream[]}
- */
-function proxiesFromArgv() {
-  try {
-    return flags('proxy').map(parseUpstream);
-  } catch (cause) {
-    console.error('\n  %s\n', cause instanceof Error ? cause.message : String(cause));
-    process.exit(1);
-  }
-}
-
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const app = await selectedApp();
-  const port = Number(flag('port', '8000'));
-  const watching = !process.argv.includes('--no-watch');
-  const proxies = proxiesFromArgv();
-  const host = flag('host', '127.0.0.1') ?? '127.0.0.1';
-  const allowedHosts = flags('allowed-host');
+const line = commandLine(import.meta, 'serve');
+if (line !== null) {
+  const { port, host, 'allowed-host': allowedHosts, proxy: proxies } = line;
+  const app = await selectedApp(line.app);
+  const watching = !line['no-watch'];
 
   try {
     await stat(join(app.dir, 'index.html'));
@@ -301,7 +239,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   }
   console.log('  %s\n', watching ? 'watching for changes' : 'watch disabled');
 
-  if (process.argv.includes('--open')) {
+  if (line.open) {
     const opener =
       process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
     void import('node:child_process').then(({ spawn }) => {

@@ -375,11 +375,7 @@ async function build(args) {
   return { code, stderr };
 }
 
-void test('srl build refuses --proxy without --prerender, and a malformed --proxy', async () => {
-  const alone = await build(['--proxy', '/api/=http://127.0.0.1:8001']);
-  assert.equal(alone.code, 1);
-  assert.match(alone.stderr, /--proxy forwards a prerender's reads, so it needs --prerender/u);
-
+void test('srl build refuses a malformed --proxy', async () => {
   const malformed = await build(['--prerender', '/login', '--proxy', '/api']);
   assert.equal(malformed.code, 1);
   assert.match(malformed.stderr, /--proxy \/api is not <prefix>=<origin>/u);

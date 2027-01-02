@@ -20,7 +20,7 @@
  * one-request trade lives there. Nothing here minifies, because nothing here
  * verifies, and the proof that makes minification safe is the build's (ADR-0070).
  *
- *   node cli/delivery/bundle-templates.mjs [--app example]
+ *   node cli/delivery/bundle-templates.mjs --app example
  *
  * Then set `"templateBundle": "/templates.json"` in that application's
  * app.manifest.json, and pin the file in its import map with the digest this prints.
@@ -39,11 +39,9 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { commandLine } from '../commands/index.mjs';
 import { selectedApp } from '../layout.mjs';
 import { readProject, shippedTemplates } from '../project-model/index.mjs';
-
-const app = await selectedApp();
-const OUTPUT = join(app.dir, 'templates.json');
 
 /**
  * Which templates an application ships is a project fact, not a directory listing:
@@ -54,44 +52,51 @@ const OUTPUT = join(app.dir, 'templates.json');
  * is what seedTemplates resolves against document.baseURI to match. The model builds them
  * with the same mount table the dev server and the deployment use, so a shared
  * component's template is keyed /components/… and not by its path on disk.
+ *
+ * @param {{ name: string, dir: string }} app
  */
-const model = await readProject(app);
+async function writeBundle(app) {
+  const model = await readProject(app);
 
-/** @type {Record<string, string>} */
-const bundle = {};
-let bytes = 0;
+  /** @type {Record<string, string>} */
+  const bundle = {};
+  let bytes = 0;
 
-for (const template of shippedTemplates(model)) {
-  const url = String(template.url);
-  const contents = await readFile(template.path, 'utf8');
-  bundle[url] = contents;
-  bytes += Buffer.byteLength(contents);
+  for (const template of shippedTemplates(model)) {
+    const url = String(template.url);
+    const contents = await readFile(template.path, 'utf8');
+    bundle[url] = contents;
+    bytes += Buffer.byteLength(contents);
+    console.log(
+      '  %s %s bytes%s',
+      url.padEnd(52),
+      String(Buffer.byteLength(contents)).padStart(6),
+      template.claimedBy === null ? '  (claimed by no definition)' : '',
+    );
+  }
+
+  const count = Object.keys(bundle).length;
+  if (count === 0) {
+    console.error('No .html templates found for %s.', app.name);
+    process.exit(1);
+  }
+
+  const source = `${JSON.stringify(bundle)}\n`;
+  await writeFile(join(app.dir, 'templates.json'), source);
+  const pin = `sha384-${createHash('sha384').update(source).digest('base64')}`;
   console.log(
-    '  %s %s bytes%s',
-    url.padEnd(52),
-    String(Buffer.byteLength(contents)).padStart(6),
-    template.claimedBy === null ? '  (claimed by no definition)' : '',
+    '\n  %d template(s), %d bytes of markup -> %s/templates.json\n' +
+      '  Set "templateBundle": "/templates.json" in %s/app.manifest.json to use it, and pin\n' +
+      '  it in the integrity block of %s/index.html\'s import map:\n\n' +
+      '    "/templates.json": "%s"',
+    count,
+    bytes,
+    app.name,
+    app.name,
+    app.name,
+    pin,
   );
 }
 
-const count = Object.keys(bundle).length;
-if (count === 0) {
-  console.error('No .html templates found for %s.', app.name);
-  process.exit(1);
-}
-
-const source = `${JSON.stringify(bundle)}\n`;
-await writeFile(OUTPUT, source);
-const pin = `sha384-${createHash('sha384').update(source).digest('base64')}`;
-console.log(
-  '\n  %d template(s), %d bytes of markup -> %s/templates.json\n' +
-    '  Set "templateBundle": "/templates.json" in %s/app.manifest.json to use it, and pin\n' +
-    '  it in the integrity block of %s/index.html\'s import map:\n\n' +
-    '    "/templates.json": "%s"',
-  count,
-  bytes,
-  app.name,
-  app.name,
-  app.name,
-  pin,
-);
+const line = commandLine(import.meta, 'templates');
+if (line !== null) await writeBundle(await selectedApp(line.app));

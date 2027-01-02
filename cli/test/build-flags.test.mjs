@@ -11,10 +11,11 @@ import { hasErrors } from '../diagnostics/index.mjs';
 import { emitProject } from '../scaffold/project.mjs';
 
 /**
- * How `srl build` reads its command line.
+ * What `srl build` does with its command line.
  *
  * Every case runs the installed command in a committed `srl new` project that builds.
  * A flag the command drops therefore ends in a finished build, which the case sees.
+ * `commands.test.mjs` holds the rules every command shares.
  */
 
 const run = promisify(execFile);
@@ -22,22 +23,6 @@ const REPO = fileURLToPath(new URL('../..', import.meta.url));
 
 /** The packages whose modules a page runs. A build refuses one from outside its project. */
 const SHIPPED = ['lit', 'lit-element', 'lit-html', '@lit', '@preact'];
-
-/** Every flag that takes a value, and what the command says when the value is missing. */
-const MISSING = {
-  '--app': /usage: --app <name>/u,
-  '--out': /usage: npm run build -- --app <app> \[--remote <name>\] \[--out <directory>\]/u,
-  '--remote': /usage: npm run build -- --app <app> --remote <name> \[--out <directory>\]/u,
-  '--templates': /usage: --templates split\|split-lazy\|bundle/u,
-  '--worker': /usage: --worker cache\|retire/u,
-  '--base': /usage: --base \/remotes\/<name>\/<version>\//u,
-  '--prerender': /usage: --prerender <route>, once per route/u,
-  '--proxy': /usage: --proxy <prefix>=<origin>, once per prefix/u,
-  '--concurrency': /usage: --concurrency <n>, from 1 to 99/u,
-  '--renderer': /usage: --renderer chrome\|node/u,
-  '--remote-report': /usage: --remote-report <artifact\.json>/u,
-  '--compose-from': /usage: npm run build -- --app <app> --compose-from <shell-artifact> --out <directory>/u,
-};
 
 let temporary = '';
 let project = '';
@@ -126,64 +111,37 @@ async function assertRefused(cases) {
   await assertNothingWritten();
 }
 
-void test('srl build refuses a flag it does not know, and names it', async () => {
+void test('srl build refuses what it does not take before it builds anything', async () => {
+  const composed = ['--compose-from=dist/web', `--out=${join(temporary, 'composed')}`];
   await assertRefused([
-    [['--prerendr', '/'], /'--prerendr'/u],
-    [['--app', 'web', '--prerendr=/'], /'--prerendr'/u],
-    [['-x'], /'-x'/u],
-    [['--force=yes'], /'--force'/u],
+    [['--prerendr', '/'], /there is no flag --prerendr\. Did you mean --prerender\?/u],
+    [['--app', 'web', '--prerendr=/'], /there is no flag --prerendr/u],
+    [['--force=yes'], /--force takes no value/u],
+    [['web'], /"web" belongs to no flag/u],
+    [['--prerender', '/', '/about'], /"\/about" belongs to no flag/u],
+    [['--prerender'], /--prerender needs a value, as in --prerender <route>/u],
+    [['--out', '--force'], /--out needs a value, as in --out <dir>/u],
+    [['--base=/remotes/nope/1/'], /--base needs --remote/u],
+    [['--remote=nope', '--worker=cache'], /--remote can't go with --worker/u],
+    [['--remote=nope', '--remote-report=nope.json'], /--remote can't go with --remote-report/u],
+    [['--remote=nope', '--pages'], /--remote can't go with --pages/u],
+    [['--concurrency=2'], /--concurrency needs --prerender or --pages/u],
+    [['--renderer=node'], /--renderer needs --prerender or --pages/u],
+    [['--proxy=/api/=http://127.0.0.1:9'], /--proxy needs --prerender or --pages/u],
+    [[...composed, '--templates=bundle'], /--compose-from can't go with --templates/u],
+    [[...composed, '--worker=retire'], /--compose-from can't go with --worker/u],
   ]);
 });
 
-void test('srl build refuses a stray argument, and names it', async () => {
+void test('srl build passes each value on to what reads it', async () => {
+  // Each value is refused by the part of the build that reads it, which quotes it.
   await assertRefused([
-    [['web'], /'web'/u],
-    [['--prerender', '/', '/about'], /'\/about'/u],
+    [['--app=nope'], /No application "nope"/u],
+    [['--remote=nope'], /nope/u],
+    [['--base=/nope', '--remote=nope'], /publication base must be .*: \/nope/u],
+    [['--remote-report=nope.json'], /nope\.json/u],
+    [['--compose-from=nope', `--out=${join(temporary, 'composed')}`], /nope/u],
   ]);
-});
-
-void test('srl build refuses a value flag with no value, and a flag is no value', async () => {
-  await assertRefused(Object.entries(MISSING).map(([flag, usage]) => [[flag, '--force'], usage]));
-  await assertRefused([
-    [['--prerender'], MISSING['--prerender']],
-    [['--prerender='], MISSING['--prerender']],
-  ]);
-});
-
-void test('srl build --help prints every flag it takes, and builds nothing', async () => {
-  const [long, short, among] = await Promise.all([
-    build('--help'),
-    build('-h'),
-    build('--app', 'web', '--help'),
-  ]);
-  assert.equal(long.code, 0);
-  assert.equal(long.stderr, '');
-  assert.match(long.stdout, /^usage: srl build \[--app <name>\]/u);
-  for (const flag of [...Object.keys(MISSING), '--force', '--pages']) {
-    assert.ok(long.stdout.includes(`[${flag}`), `the help names ${flag}`);
-  }
-  assert.deepEqual(short, long);
-  assert.deepEqual(among, long);
-  await assertNothingWritten();
-});
-
-void test('srl build takes --flag value and --flag=value alike', async () => {
-  // The command refuses each value by quoting it, which shows that it was read.
-  /** @type {Array<[flag: string, value: string, message: RegExp, ...rest: string[]]>} */
-  const cases = [
-    ['--app', 'nope', /No application "nope"/u],
-    ['--templates', 'nope', /template delivery must be one of .*: nope/u],
-    ['--worker', 'nope', /--worker must be cache or retire, got nope/u],
-    ['--concurrency', 'nope', /--concurrency must be a number from 1 to 99: nope/u],
-    ['--renderer', 'nope', /--renderer must be chrome or node: nope/u],
-    ['--proxy', '/nope', /--proxy \/nope is not <prefix>=<origin>/u, '--prerender=/'],
-    ['--remote', 'nope', /nope/u],
-    ['--base', '/nope', /publication base must be .*: \/nope/u, '--remote=nope'],
-    ['--remote-report', 'nope.json', /nope\.json/u],
-    ['--compose-from', 'nope', /nope/u, `--out=${join(temporary, 'composed')}`],
-  ];
-  await assertRefused(cases.map(([flag, value, message, ...rest]) => [[flag, value, ...rest], message]));
-  await assertRefused(cases.map(([flag, value, message, ...rest]) => [[`${flag}=${value}`, ...rest], message]));
 });
 
 void test('srl build ships a rendered page for --prerender=/ and for each route after it', async () => {
@@ -211,10 +169,6 @@ void test('srl build renders the pages an application lists only when --pages as
   await assert.rejects(readdir(join(temporary, 'plain', 'public', 'about')), { code: 'ENOENT' });
   const about = await readFile(join(temporary, 'listed', 'public', 'about', 'index.html'), 'utf8');
   assert.doesNotMatch(about, /<app-root><\/app-root>/u);
-  await assertRefused([
-    [['--remote=nope', '--pages'], /--pages belongs to a shell build/u],
-    [['--proxy=/api/=http://127.0.0.1:9'], /--proxy .* needs --prerender or --pages/u],
-  ]);
 });
 
 void test('srl build writes nothing when a route it is given matches no page', async () => {

@@ -14,7 +14,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { access, readFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { parseArgs, promisify } from 'node:util';
+import { promisify } from 'node:util';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 
 import { parse, parseFragment, serialize } from 'parse5';
@@ -25,9 +25,9 @@ import { scopeStylesheet } from '@srljs/core/lib/core/elements/style-scope.js';
 import { PROBE_CONTROL_PIN, PROBE_CONTROL_URL, PROBE_EMPTY_URL, PROBE_PIN, PROBE_SPECIFIER, PROBE_URL } from '@srljs/core/lib/core/foundation/pins.js';
 import { admitManifest } from '@srljs/core/lib/core/remotes/manifest-policy.js';
 import { checkProject } from '../checks/index.mjs';
+import { commandLine } from '../commands/index.mjs';
 import { errors, formatText } from '../diagnostics/index.mjs';
 import { REPO, readText, selectedApp, walk } from '../layout.mjs';
-import { parseUpstream } from '../origin/forwarding.mjs';
 import { ENTRY_SPECIFIERS, extractImportMap, PACKAGE, PROBE_CSP, urlToFile } from '../package/interface.mjs';
 import { readProject } from '../project-model/index.mjs';
 import {
@@ -45,10 +45,9 @@ import {
   readReport,
   writeReport,
 } from './artifact-report.mjs';
-import { BUILD_HELP } from './build-help.mjs';
 import { styleText, withEntryHints } from './document-head.mjs';
 import { developmentMarkers, elementsOf } from './document-reader.mjs';
-import { parseConcurrency, parseRenderer, prerenderStage } from './prerender.mjs';
+import { prerenderStage } from './prerender.mjs';
 import {
   admitOutput,
   copyWithin,
@@ -3163,96 +3162,22 @@ async function releaseFromEnvironment(app) {
   };
 }
 
-/** What the command says when a flag that takes a value has none. */
-const VALUE_USAGE = {
-  app: 'usage: --app <name>',
-  out: 'usage: npm run build -- --app <app> [--remote <name>] [--out <directory>]',
-  remote: 'usage: npm run build -- --app <app> --remote <name> [--out <directory>]',
-  templates: 'usage: --templates split|split-lazy|bundle',
-  worker: 'usage: --worker cache|retire',
-  base: 'usage: --base /remotes/<name>/<version>/',
-  prerender: 'usage: --prerender <route>, once per route',
-  proxy: 'usage: --proxy <prefix>=<origin>, once per prefix',
-  concurrency: 'usage: --concurrency <n>, from 1 to 99',
-  renderer: 'usage: --renderer chrome|node',
-  'remote-report': `usage: --remote-report <${REPORT}>`,
-  'compose-from':
-    'usage: npm run build -- --app <app> --compose-from <shell-artifact> --out <directory> --remote-report <release.json> ...',
-};
-
-/**
- * The command line's flags. An unknown flag, a stray argument or a missing value throws.
- *
- * `parseArgs` has its own words for a missing value, so the tokens are read first and
- * each flag answers with its usage. A next argument that starts with `-` is a flag.
- *
- * @param {string[]} args
- */
-function readFlags(args) {
-  const options = /** @satisfies {import('node:util').ParseArgsOptionsConfig} */ ({
-    app: { type: 'string' },
-    out: { type: 'string' },
-    force: { type: 'boolean', default: false },
-    remote: { type: 'string' },
-    templates: { type: 'string' },
-    worker: { type: 'string' },
-    base: { type: 'string' },
-    prerender: { type: 'string', multiple: true, default: [] },
-    pages: { type: 'boolean', default: false },
-    proxy: { type: 'string', multiple: true, default: [] },
-    concurrency: { type: 'string' },
-    renderer: { type: 'string' },
-    'remote-report': { type: 'string', multiple: true, default: [] },
-    'compose-from': { type: 'string' },
-    help: { type: 'boolean', short: 'h', default: false },
-  });
-  for (const token of parseArgs({ args, options, strict: false, tokens: true }).tokens) {
-    if (token.kind !== 'option' || !Object.hasOwn(VALUE_USAGE, token.name)) continue;
-    const { value = '', inlineValue } = token;
-    if (value === '' || (inlineValue !== true && value.startsWith('-'))) {
-      throw new Error(VALUE_USAGE[/** @type {keyof typeof VALUE_USAGE} */ (token.name)]);
-    }
-  }
-  return parseArgs({ args, options }).values;
-}
-
 /* Guarded CLI adapter. Shell and Remote builds cross separate interfaces. */
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
+const line = commandLine(import.meta, 'build');
+if (line !== null) {
   try {
-    const flags = readFlags(process.argv.slice(2));
-    if (flags.help) {
-      process.stdout.write(`usage: srl ${BUILD_HELP}\n`);
-      process.exit(0);
-    }
-    const { out: output, remote: remoteName, base, force, prerender, pages, proxy: proxies } = flags;
-    const prerenders = prerender.length > 0 || pages;
-    const { templates: delivery, worker, 'compose-from': composeFrom } = flags;
-    const app = await selectedApp(flags.app);
+    const { out: output, force, templates, worker, remote: remoteName, base, 'compose-from': composeFrom } = line;
+    const { prerender, pages, proxy: upstreams, renderer, concurrency } = line;
+    const app = await selectedApp(line.app);
     const release = await releaseFromEnvironment(app);
-    if (proxies.length > 0 && !prerenders) {
-      throw new Error("--proxy forwards a prerender's reads, so it needs --prerender or --pages.");
-    }
-    const upstreams = proxies.map(parseUpstream);
-    const concurrency = parseConcurrency(flags.concurrency);
-    const renderer = parseRenderer(flags.renderer);
     const remoteReports = [];
-    for (const path of flags['remote-report']) {
+    for (const path of line['remote-report']) {
       const source = resolve(path);
       const report = parseReport(await readFile(source), source);
       if (!isRemoteReport(report)) {
         throw new Error(`--remote-report expects a Remote's report, not a shell's: ${source}`);
       }
       remoteReports.push({ ...report, root: dirname(source) });
-    }
-    if (composeFrom !== undefined && output === undefined) {
-      throw new Error(VALUE_USAGE['compose-from']);
-    }
-    if (composeFrom !== undefined && remoteName !== undefined) {
-      throw new Error('--compose-from cannot be combined with --remote.');
-    }
-    if (prerenders && (composeFrom !== undefined || remoteName !== undefined)) {
-      const flag = pages ? '--pages' : '--prerender';
-      throw new Error(`${flag} belongs to a shell build, so it cannot be combined with --remote or --compose-from.`);
     }
     const report =
       composeFrom !== undefined
@@ -3270,17 +3195,17 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
             force,
             release,
             remotes: remoteReports,
-            templates: /** @type {TemplateDelivery | undefined} */ (delivery),
-            worker: /** @type {WorkerMode | undefined} */ (worker),
+            templates,
+            worker,
             documents:
-              !prerenders
-                ? fallbackStage
-                : prerenderStage(prerender, {
+              prerender.length > 0 || pages
+                ? prerenderStage(prerender, {
                     pages,
                     upstreams,
+                    renderer,
                     ...(concurrency === undefined ? {} : { concurrency }),
-                    ...(renderer === undefined ? {} : { renderer }),
-                  }),
+                  })
+                : fallbackStage,
           })
         : await buildRemoteArtifact({
             app,
@@ -3289,7 +3214,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
             force,
             base,
             release,
-            templates: /** @type {TemplateDelivery | undefined} */ (delivery),
+            templates,
           });
     const totals = report.totals;
     console.log(

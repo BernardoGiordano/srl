@@ -19,7 +19,6 @@
 
 import { readFile } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import {
   camelCase,
@@ -40,6 +39,8 @@ import {
   strictOperator,
 } from '@srljs/core/lib/core/template/dialect.js';
 import { ExpressionError, parseExpression } from '@srljs/core/lib/core/template/expression-parser.js';
+import { commandLine } from '../commands/index.mjs';
+import { COMMANDS } from '../commands/table.mjs';
 import { error, info, outputFormat, report, warning } from '../diagnostics/index.mjs';
 import { apps, REPO } from '../layout.mjs';
 import { readProject } from '../project-model/index.mjs';
@@ -1638,14 +1639,13 @@ async function checkApplication(app, readModel) {
 }
 
 /**
- * The applications `--app` names, or every one.
+ * The application that is asked for, or every one.
  *
+ * @param {string | undefined} requested
  * @returns {Promise<{ selected: Application[], diagnostics: Diagnostic[] }>}
  */
-async function selection() {
+async function selection(requested) {
   const all = await apps();
-  const appIndex = process.argv.indexOf('--app');
-  const requested = appIndex === -1 ? undefined : process.argv[appIndex + 1];
   const selected = requested === undefined ? all : all.filter((app) => app.name === requested);
   if (selected.length > 0) return { selected, diagnostics: [] };
   return {
@@ -1662,16 +1662,16 @@ async function selection() {
 /**
  * Every template in the given applications, as findings.
  *
- * `apps` defaults to the applications the command line selects. `readModel` defaults to
- * reading each project model afresh, and `srl check` passes one that reads each
+ * `apps` defaults to the one `app` names, and to every application without it. `readModel`
+ * defaults to reading each project model afresh, and `srl check` passes one that reads each
  * application once for every check.
  *
- * @param {{ apps?: Application[], readModel?: ReadModel }} [options]
+ * @param {{ app?: string | undefined, apps?: Application[], readModel?: ReadModel }} [options]
  * @returns {Promise<Diagnostic[]>}
  */
 export async function checkTemplates(options = {}) {
   const { selected, diagnostics } =
-    options.apps === undefined ? await selection() : { selected: options.apps, diagnostics: [] };
+    options.apps === undefined ? await selection(options.app) : { selected: options.apps, diagnostics: [] };
   if (diagnostics.length > 0) return diagnostics;
   const readModel = options.readModel ?? readProject;
 
@@ -1692,9 +1692,13 @@ export async function checkTemplates(options = {}) {
   return found;
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = report(await checkTemplates(), {
-    format: outputFormat(),
+const line = commandLine(import.meta, {
+  summary: 'Typecheck every template.',
+  flags: { app: COMMANDS.check.flags.app, json: COMMANDS.check.flags.json },
+});
+if (line !== null) {
+  process.exitCode = report(await checkTemplates({ app: line.app }), {
+    format: outputFormat(line),
     title: 'Template typecheck',
     summary: 'All templates passed static type checking.',
   });

@@ -255,11 +255,11 @@ export function formatText(diagnostics, options = {}) {
  * One flag, and it is the same flag on every check, which is what findings-as-values
  * buys. `--json` costs each check nothing.
  *
- * @param {readonly string[]} [argv]
+ * @param {{ json: boolean }} line
  * @returns {'text' | 'json'}
  */
-export function outputFormat(argv = process.argv) {
-  return argv.includes('--json') ? 'json' : 'text';
+export function outputFormat({ json }) {
+  return json ? 'json' : 'text';
 }
 
 /**
@@ -282,7 +282,7 @@ export function report(diagnostics, options = {}) {
   const out = options.out ?? ((text) => process.stdout.write(text));
   const err = options.err ?? ((text) => process.stderr.write(text));
 
-  if ((options.format ?? outputFormat()) === 'json') {
+  if (options.format === 'json') {
     out(formatJson(diagnostics));
   } else {
     const text = formatText(diagnostics, options);

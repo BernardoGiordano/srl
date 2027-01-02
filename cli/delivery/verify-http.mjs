@@ -18,9 +18,8 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
 
+import { commandLine } from '../commands/index.mjs';
 import {
   REPORT,
   RENDERED_CACHE,
@@ -327,51 +326,23 @@ async function verifyBody(response, file, pathname, admit) {
  * The routes on the application's list. The renderers load only here, because every other
  * check needs none.
  *
- * @param {string} artifactRoot
- * @param {{ proxy: readonly string[], renderer?: string | undefined }} flags
+ * @param {Parameters<typeof import('./list-pages.mjs').listPages>[0]} options
  */
-async function askedPages(artifactRoot, { proxy, renderer }) {
-  const [{ listPages }, { parseUpstream }, { parseRenderer }] = await Promise.all([
-    import('./list-pages.mjs'),
-    import('../origin/forwarding.mjs'),
-    import('./prerender.mjs'),
-  ]);
-  const named = parseRenderer(renderer);
-  const pages = await listPages({
-    artifactRoot,
-    upstreams: proxy.map(parseUpstream),
-    ...(named === undefined ? {} : { renderer: named }),
-  });
-  return pages.map(({ route }) => route);
+async function askedPages(options) {
+  const { listPages } = await import('./list-pages.mjs');
+  return (await listPages(options)).map(({ route }) => route);
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+const line = commandLine(import.meta, 'verify-http');
+if (line !== null) {
   try {
-    const { values, positionals } = parseArgs({
-      options: {
-        refreshed: { type: 'boolean', default: false },
-        rendered: { type: 'boolean', default: false },
-        pages: { type: 'boolean', default: false },
-        proxy: { type: 'string', multiple: true, default: [] },
-        renderer: { type: 'string' },
-      },
-      allowPositionals: true,
-    });
-    const [artifactRoot, origin] = positionals;
-    if (artifactRoot === undefined || origin === undefined || positionals.length > 2) {
-      throw new Error(
-        'usage: srl verify-http <artifact-directory> <origin> [--refreshed [--pages [--proxy <prefix>=<origin>]... ' +
-          '[--renderer chrome|node]]] [--rendered]',
-      );
-    }
-    if (values.pages && !values.refreshed) throw new Error('--pages checks the pages a refresh wrote, so it needs --refreshed.');
-    const { refreshed, rendered } = values;
+    const { 'artifact-dir': artifactRoot, origin, refreshed, rendered, pages, proxy, renderer } = line;
     const result = await verifyHttpArtifact({
       artifactRoot,
       origin,
       refreshed,
       rendered,
-      ...(values.pages ? { pages: await askedPages(artifactRoot, values) } : {}),
+      ...(pages ? { pages: await askedPages({ artifactRoot, upstreams: proxy, renderer }) } : {}),
     });
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (cause) {

@@ -17,6 +17,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { commandLine } from './commands/index.mjs';
 import { MOUNTS } from './package/interface.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -142,20 +143,18 @@ export async function apps() {
 }
 
 /**
- * The application named by `--app`, or by `APP`, or the only one there is.
+ * The application a command was asked for, or the one `APP` names, or the only one there is.
  *
  * No default name, because a tool that falls back to one application silently
  * builds, measures or deploys the wrong thing the day a second one exists. A
  * repository with one application still needs no flag, since with one candidate
  * there is nothing to choose.
  *
- * @param {string} [named] the `--app` value, from a command that parses its own flags.
- *   Without it, the command line is searched for one.
+ * @param {string} [named] the `--app` value, when there is one
  * @returns {Promise<{ name: string, dir: string }>}
  */
 export async function selectedApp(named) {
-  const index = process.argv.indexOf('--app');
-  const wanted = named ?? (index === -1 ? process.env.APP : process.argv[index + 1]);
+  const wanted = named ?? process.env.APP;
   const all = await apps();
   const names = all.map((app) => app.name).join(', ');
 
@@ -221,13 +220,5 @@ export function readText(path) {
  * module stays free of output and exit codes.
  */
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv.includes('--deploy-pairs')) {
-    console.log(deployPairs());
-  } else if (process.argv.includes('--apps')) {
-    console.log((await apps()).map((app) => app.name).join('\n'));
-  } else {
-    console.error('usage: node cli/layout.mjs [--deploy-pairs | --apps]');
-    process.exit(1);
-  }
-}
+const line = commandLine(import.meta, 'layout');
+if (line !== null) console.log(line.apps ? (await apps()).map((app) => app.name).join('\n') : deployPairs());

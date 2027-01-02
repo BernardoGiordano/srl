@@ -12,10 +12,10 @@
  * number is stable and TypeScript rewords the sentence beside it. ADR-0072.
  */
 
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
+import { commandLine } from '../commands/index.mjs';
+import { COMMANDS } from '../commands/table.mjs';
 import { error, info, outputFormat, report, warning } from '../diagnostics/index.mjs';
 import { readTsconfig } from './tsconfig.mjs';
 
@@ -72,12 +72,13 @@ export function checkTypes() {
  * Guarded, so importing this module stays free of output and exit codes.
  */
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-) {
+const line = commandLine(import.meta, {
+  summary: 'Typecheck what `tsconfig.json` includes.',
+  flags: { json: COMMANDS.check.flags.json },
+});
+if (line !== null) {
   process.exitCode = report(checkTypes(), {
-    format: outputFormat(),
+    format: outputFormat(line),
     summary: 'Every file tsconfig.json includes typechecks.',
   });
 }
