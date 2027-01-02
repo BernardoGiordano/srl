@@ -130,7 +130,7 @@ void test('a page rendered in Node is the document Chrome renders', async () => 
   }
   assert.match(String(node[1]?.html), /<h1><!--\?lit\$\d+\$-->\/api\/one for nobody<\/h1>/u);
   assert.match(String(node[3]?.error), /^it redirected to \/one/u);
-  assert.match(String(node[4]?.error), /^its navigation failed, because \/api\/three answered 502\..*No upstream answered: \/api\/three/u);
+  assert.match(String(node[4]?.error), /^its navigation failed, because \/api\/three answered 502\..*No upstream answered: 502 \/api\/three/u);
 
   // Each page loads its own modules there, so a module's own read is the page's.
   assert.deepEqual(shown(String(node[5]?.html)), {
@@ -375,14 +375,14 @@ void test('a read of a path that starts like a host stays on its origin, and so 
   const hinted = (html) =>
     [...String(html).matchAll(/<link rel="preload" href="([^"]+)"/gu)].map(([, href]) => new URL(String(href), address));
 
-  /** @type {Array<{ url: string | undefined, cookie: string | undefined }>} */
+  /** @type {Array<{ url: string | undefined, visitor: string | undefined }>} */
   const reads = [];
   // One upstream serves the whole site, files included.
   const site = await serveOrigin({
     mounts: [['/', join(root, 'public')]],
     route: ({ url, headers }, response) => {
       if (url?.startsWith('//') !== true) return Promise.resolve(false);
-      reads.push({ url, cookie: headers.cookie });
+      reads.push({ url, visitor: headers.cookie?.match(/visitor=\w+/u)?.[0] });
       send(response, { type: 'text/plain', body: Buffer.from('read'), headers: { Vary: 'Cookie' } });
       return Promise.resolve(true);
     },
@@ -391,7 +391,7 @@ void test('a read of a path that starts like a host stays on its origin, and so 
   try {
     const response = await renderer.respond(new Request(address, { headers: { cookie: 'visitor=ada' } }));
     const html = await response.text();
-    assert.deepEqual(reads, [{ url: '//evil.example/api/x', cookie: 'visitor=ada' }]);
+    assert.deepEqual(reads, [{ url: '//evil.example/api/x', visitor: 'visitor=ada' }]);
     assert.equal(shown(html).name, 'read');
     assert.ok(hinted(html).some(({ href }) => href === 'https://shop.example//evil.example/api/x'), html);
   } finally {

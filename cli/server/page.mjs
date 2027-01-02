@@ -13,15 +13,17 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile } from 'node:fs/promises';
+import { format } from 'node:util';
 
 import { rootRelative } from '@srljs/core/lib/core/foundation/paths.js';
 
-import { upstreamFor } from '../origin/forwarding.mjs';
+import { forwardRead, upstreamFor } from '../origin/forwarding.mjs';
 import { contentType } from '../package/interface.mjs';
-import { recordedHeaders } from '../delivery/render-record.mjs';
+import { isPageRead, recordedHeaders } from '../delivery/render-record.mjs';
 import { within } from '../delivery/output-tree.mjs';
 import { PageLeftError } from '../delivery/page-render.mjs';
 import { MODULE_ORIGIN } from './chunk-copy.mjs';
+import { CookieJar } from './cookies.mjs';
 import {
   ServerComment,
   ServerDocumentNode,
@@ -65,6 +67,12 @@ const LATE_READ_MS = 1_000;
  * whatever comes stops there and leaves memory.
  */
 const LATE_READS = 3;
+
+/** How many redirects a read follows, which is the browser's own limit. */
+const MOST_REDIRECTS = 20;
+
+/** The statuses whose `Location` a read follows. */
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
 /** @type {AsyncLocalStorage<Page>} */
 const running = new AsyncLocalStorage();
@@ -143,6 +151,7 @@ export class Page {
   started = false;
 
   documentEvents = new ServerEventTarget();
+  cookies;
   localStorage = new PageStorage();
   sessionStorage = new PageStorage();
 
@@ -203,6 +212,7 @@ export class Page {
     this.id = id;
     this.url = new URL(request.url);
     this.headers = request.headers;
+    this.cookies = new CookieJar(request.headers.cookie);
     this.site = site;
     this.root = documentOf(site.shell);
     this.root.beyond = [this.documentEvents, this.window];
@@ -232,6 +242,12 @@ export class Page {
   /** Keep a read for the document's head. The resting page has no document. @param {RouteRead} read */
   keepRead(read) {
     if (this !== resting) this.reads.push(read);
+  }
+
+  /** An upstream didn't answer a read. @param {string} line */
+  unanswered(line) {
+    if (this === resting) this.fail(new Error(`no upstream answered ${line}`));
+    else this.unreachable.push(line);
   }
 
   /** @param {unknown} error */
@@ -391,11 +407,12 @@ function visitorPage() {
 /* ── Requests ──────────────────────────────────────────────────────────── */
 
 /**
- * A page's `fetch`. A path under an upstream's prefix goes there, and any other path is
- * a file of the build. ADR-0149.
+ * A page's `fetch`. A path under an upstream's prefix goes there by the one forwarding
+ * rule, and any other path is a file of the build. ADR-0149.
  *
- * A render only reads, so a write gets a 405 and no upstream sees it. Nothing beyond the
- * page's own origin answers, because a server must not fetch what a page happens to name.
+ * Nothing beyond the page's own origin answers, because a server must not fetch what a page
+ * happens to name. That holds for each redirect too, which is followed here as a browser
+ * follows it.
  *
  * A read ends with its page, and one that starts later rejects without being sent.
  *
@@ -412,46 +429,86 @@ async function pageFetch(input, init) {
     });
     throw page.ended.reason;
   }
-  const url = new URL(input instanceof Request ? input.url : String(input), page.url);
-  if (url.origin !== page.url.origin && url.origin !== MODULE_ORIGIN) {
-    throw new TypeError(`A page rendered on a server reads only its own origin, and asked for ${url.origin}.`);
-  }
+  let url = ownUrl(page, new URL(input instanceof Request ? input.url : String(input), page.url));
   const request = new Request(url, input instanceof Request ? new Request(input, init) : withoutPin(init));
   // The resting page has no end to follow, and `any` holds memory until its sources abort.
   const signal = page === resting ? request.signal : AbortSignal.any([request.signal, page.ended]);
-  const href = rootRelative(url);
-  const upstream = upstreamFor(url.pathname, page.site.upstreams);
-  if (upstream === null) return fileResponse(page, url.pathname, signal);
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
-    return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
-  }
 
+  for (let redirects = 0; ; redirects += 1) {
+    const response = await answerTo(page, url, request, signal);
+    const location = REDIRECTS.has(response.status) ? response.headers.get('location') : null;
+    if (location === null) return asFetched(response, { url: url.href, redirected: redirects > 0 });
+    if (request.redirect === 'manual') {
+      return asFetched(new Response(null), { type: 'opaqueredirect', url: url.href, status: 0, ok: false });
+    }
+    if (request.redirect === 'error') throw new TypeError(`${rootRelative(url)} redirects, and this read follows no redirect.`);
+    if (redirects === MOST_REDIRECTS) throw new TypeError(`${rootRelative(url)} redirects too many times.`);
+    url = ownUrl(page, new URL(location, url));
+  }
+}
+
+/** @param {Page} page @param {URL} url */
+function ownUrl(page, url) {
+  if (url.origin === page.url.origin || url.origin === MODULE_ORIGIN) return url;
+  throw new TypeError(`A page rendered on a server reads only its own origin, and asked for ${url.origin}.`);
+}
+
+/** A response as `fetch` returns one, which a script can't construct. @param {Response} response @param {object} facts */
+function asFetched(response, facts) {
+  return Object.defineProperties(
+    response,
+    Object.fromEntries(Object.entries({ type: 'basic', ...facts }).map(([name, value]) => [name, { value, configurable: true }])),
+  );
+}
+
+/**
+ * What one request is answered with, before any redirect is followed.
+ *
+ * @param {Page} page
+ * @param {URL} url
+ * @param {Request} request
+ * @param {AbortSignal} signal
+ * @returns {Promise<Response>}
+ */
+async function answerTo(page, url, request, signal) {
+  if (upstreamFor(url.pathname, page.site.upstreams) === null) return fileResponse(page, url.pathname, request.method, signal);
+
+  const href = rootRelative(url);
   const headers = new Headers(request.headers);
   if (!headers.has('accept')) headers.set('accept', '*/*');
-  for (const [name, value] of Object.entries(page.headers)) if (!headers.has(name)) headers.set(name, value);
-  await recordRead(page, href, headers);
-  try {
-    // Read to its end outside the page, because Node's networking reads the clock and
-    // starts timers that aren't the page's.
-    const answer = await running.exit(async () => {
-      const response = await native.fetch(new URL(href, upstream.origin), {
-        method: request.method,
-        headers,
-        signal,
-      });
-      return { response, body: await response.arrayBuffer() };
-    });
-    const { status, statusText, headers: sent } = answer.response;
-    if (request.method === 'GET') page.keepRead({ href, as: 'fetch', vary: sent.get('vary') });
-    page.runs();
-    return new Response(answer.body.byteLength === 0 ? null : answer.body, { status, statusText, headers: sent });
-  } catch (error) {
-    signal.throwIfAborted();
-    const unanswered = `${href} (${error instanceof Error ? error.message : String(error)})`;
-    if (page === resting) page.fail(new Error(`no upstream answered ${unanswered}`));
-    else page.unreachable.push(unanswered);
-    return new Response('The upstream did not answer', { status: 502 });
+  // A browser sends its own cookies and no others.
+  headers.delete('cookie');
+  const named = request.credentials !== 'omit';
+  for (const [name, value] of Object.entries(page.headers)) {
+    if (name !== 'cookie' && !headers.has(name) && (named || name !== 'authorization')) headers.set(name, value);
   }
+  await recordRead(page, request.method, href, headers, signal);
+  const cookie = page.cookies.header(url.pathname);
+  if (named && cookie !== '') headers.set('cookie', cookie);
+
+  // Outside the page, because Node's networking reads the clock and starts timers that
+  // aren't the page's.
+  const answer = await running.exit(() =>
+    forwardRead(
+      page.site.upstreams,
+      { href, method: request.method, headers, signal },
+      { fetch: native.fetch, log: (line, ...values) => { page.unanswered(format(line, ...values).trim().replace(/\s+/gu, ' ')); } },
+    ),
+  );
+  page.runs();
+  const { status, statusText, headers: sent, body } = /** @type {NonNullable<typeof answer>} */ (answer);
+  if (request.method === 'GET') page.keepRead({ href, as: 'fetch', vary: sent.get('vary') });
+  if (named && page !== resting) for (const line of sent.getSetCookie()) page.cookies.receive(line, url, wallClock());
+  const shown = new Headers(sent);
+  // No script of a browser reads this header.
+  shown.delete('set-cookie');
+  const empty = typeof body !== 'string' && body.byteLength === 0;
+  return new Response(empty ? null : body, { status, statusText, headers: shown });
+}
+
+/** The time of day, which the page doesn't count as its own read of the clock. */
+function wallClock() {
+  return native.performance.timeOrigin + native.performance.now();
 }
 
 /** The build proved every file when it wrote it. @param {RequestInit} [init] */
@@ -460,16 +517,19 @@ function withoutPin(init = {}) {
   return rest;
 }
 
-/** @param {Page} page @param {string} pathname @param {AbortSignal} signal */
-async function fileResponse(page, pathname, signal) {
+/** @param {Page} page @param {string} pathname @param {string} method @param {AbortSignal} signal */
+async function fileResponse(page, pathname, method, signal) {
+  if (method !== 'GET' && method !== 'HEAD') {
+    return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'Content-Type': 'text/plain' } });
+  }
   try {
     const file = within(page.site.publicDir, decodeURIComponent(pathname).slice(1));
     const body = await readFile(file, { signal });
-    page.keepRead({ href: pathname, as: 'fetch', vary: null });
-    return new Response(body, { headers: { 'Content-Type': contentType(file) } });
+    if (method === 'GET') page.keepRead({ href: pathname, as: 'fetch', vary: null });
+    return new Response(method === 'GET' ? body : null, { headers: { 'Content-Type': contentType(file) } });
   } catch {
     signal.throwIfAborted();
-    return new Response('Not found', { status: 404 });
+    return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
   }
 }
 
@@ -478,20 +538,28 @@ async function fileResponse(page, pathname, signal) {
  * the record holds is never newer than the page's. ADR-0155.
  *
  * @param {Page} page
+ * @param {string} method
  * @param {string} href
  * @param {Headers} sent
+ * @param {AbortSignal} signal
  */
-async function recordRead(page, href, sent) {
+async function recordRead(page, method, href, sent, signal) {
   const { ask } = page.site;
-  if (ask === null) return;
-  const headers = recordedHeaders(Object.fromEntries(sent));
+  const asked = Object.fromEntries(sent);
+  if (ask === null || !isPageRead(method, asked)) return;
+  const headers = recordedHeaders(asked);
   const key = JSON.stringify([href, headers]);
   let read = page.recorded.get(key);
   if (read === undefined) {
     read = running.exit(() => ask({ href, headers }).then((digest) => ({ href, headers, digest })));
     page.recorded.set(key, read);
   }
-  await read;
+  // A read the page gives up rejects at once, and the record still learns its answer.
+  const given = new Promise((resolve) => {
+    signal.addEventListener('abort', resolve, { once: true });
+  });
+  await Promise.race([read, given]);
+  signal.throwIfAborted();
 }
 
 /* ── Globals ───────────────────────────────────────────────────────────── */
@@ -561,11 +629,13 @@ class PageDocument extends ServerDocumentNode {
 
   /** The visitor's cookies, so a preference kept in one shows in the first render. */
   get cookie() {
-    return currentPage().headers.cookie ?? '';
+    const page = currentPage();
+    return page.cookies.readable(page.url.pathname);
   }
 
-  set cookie(_cookie) {
-    // The browser writes it again when the page is live.
+  set cookie(line) {
+    const page = currentPage();
+    page.cookies.write(String(line), page.url, wallClock());
   }
 
   get activeElement() {

@@ -2,16 +2,19 @@
  * The forwarding rule. A URL prefix goes to an upstream instead of the mounts.
  * ADR-0149.
  *
- * Two adapters use it, and each enters it through its own `route`, so the origin's
- * interface stays proxy-free (ADR-0075).
+ * It is entered in two ways. `forwarding` gives an origin a `route` of its own, so the
+ * origin's interface stays proxy-free (ADR-0075). `forwardRead` answers code that holds no
+ * socket.
  *
  *   srl serve --proxy           every method, and upgrades. ADR-0134.
  *   srl build --proxy           a prerender's reads, GET and HEAD only, so a page that
  *                               counts a visit or saves a draft writes nothing.
+ *   a page rendered in Node     its `fetch`, with the same reads and the same answers.
+ *   the render record           the reads it asks again. ADR-0155.
  *
- * Both take the same flag, `--proxy <prefix>=<origin>`, repeatable. A prefix matches
- * on a segment boundary and stays in the forwarded path. Status and headers come
- * back untouched, and only Host is rewritten.
+ * Each takes `<prefix>=<origin>`, repeatable. A prefix matches on a segment boundary and
+ * stays in the forwarded path. Status and headers come back untouched, a redirect
+ * included, and only Host is rewritten.
  *
  * Zero dependencies, like the origin it sits beside.
  */
@@ -45,6 +48,32 @@ import { admitsHost, requestUrl } from './index.mjs';
 
 /** The methods a read-only forwarding passes. */
 const READS = new Set(['GET', 'HEAD']);
+
+/** @typedef {{ status: number, headers: Record<string, string>, body: string }} OwnAnswer */
+
+/** What a read-only forwarding answers a write. @type {OwnAnswer} */
+const READ_ONLY = {
+  status: 405,
+  headers: { Allow: 'GET, HEAD', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+  body: JSON.stringify({ error: 'read_only', detail: 'this origin forwards GET and HEAD only' }),
+};
+
+/**
+ * What a request gets whose upstream didn't answer.
+ *
+ * @param {URL} origin
+ * @returns {OwnAnswer}
+ */
+function unanswered(origin) {
+  return {
+    status: 502,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    body: JSON.stringify({ error: 'backend_unavailable', detail: `nothing answered on ${origin.origin}` }),
+  };
+}
+
+/** The line a request without an answer leaves in the log. */
+const UNANSWERED_LINE = '  502  %s  %s';
 
 /**
  * `/api/=http://127.0.0.1:8001` as an upstream.
@@ -130,7 +159,7 @@ export function forwarding(upstreams, options = {}) {
       const upstream = upstreamFor(url.pathname, upstreams);
       if (upstream === null) return Promise.resolve(false);
       if (readOnly && (!READS.has(request.method ?? '') || request.headers.upgrade !== undefined)) {
-        refuseWrite(response);
+        response.writeHead(READ_ONLY.status, READ_ONLY.headers).end(READ_ONLY.body);
         return Promise.resolve(true);
       }
       forward(request, response, url, upstream.origin, log);
@@ -171,17 +200,56 @@ export function forwarding(upstreams, options = {}) {
 }
 
 /**
- * The answer a read-only forwarding gives a write.
+ * Send one read to an upstream. It rejects when nothing answers.
  *
- * @param {ServerResponse} response
+ * A redirect comes back as one, because whoever asked follows it. Reads share the
+ * connections Node keeps open. `forward` can't, because a write may be lost on one.
+ *
+ * @param {Upstream} upstream
+ * @param {{ href: string, method?: string, headers?: HeadersInit, signal: AbortSignal }} read
+ *   `href` is a path and query of the page's origin.
+ * @param {typeof globalThis.fetch} fetch
+ * @returns {Promise<Response>}
  */
-function refuseWrite(response) {
-  response.writeHead(405, {
-    Allow: 'GET, HEAD',
-    'Content-Type': 'application/json',
-    'Cache-Control': 'no-store',
+export function askUpstream(upstream, { href, method = 'GET', headers, signal }, fetch) {
+  const sent = new Headers(headers);
+  sent.delete('host');
+  return fetch(new URL(href, upstream.origin), { method, headers: sent, redirect: 'manual', signal });
+}
+
+/**
+ * Answer a request as a read-only `route` does, for a page that has no socket to send it
+ * through. Null when the path belongs to the mounts.
+ *
+ * The answer is read to its end. It rejects only when the signal aborts.
+ *
+ * @param {ReadonlyArray<Upstream>} upstreams
+ * @param {{ href: string, method: string, headers: Headers, signal: AbortSignal }} request
+ * @param {{ fetch: typeof globalThis.fetch, log: Log }} options
+ * @returns {Promise<{ status: number, statusText: string, headers: Headers, body: ArrayBuffer | string } | null>}
+ */
+export async function forwardRead(upstreams, request, { fetch, log }) {
+  const upstream = upstreamFor(new URL(request.href, 'http://origin.invalid').pathname, upstreams);
+  if (upstream === null) return null;
+  /** @param {OwnAnswer} answer */
+  const own = ({ status, headers, body }) => ({
+    status,
+    statusText: STATUS_CODES[status] ?? '',
+    headers: new Headers(headers),
+    body,
   });
-  response.end(JSON.stringify({ error: 'read_only', detail: 'this origin forwards GET and HEAD only' }));
+  if (!READS.has(request.method)) return own(READ_ONLY);
+  try {
+    const response = await askUpstream(upstream, request, fetch);
+    const { status, statusText, headers } = response;
+    return { status, statusText, headers, body: await response.arrayBuffer() };
+  } catch (cause) {
+    request.signal.throwIfAborted();
+    // Node's `fetch` says only that it failed, and keeps the reason in its cause.
+    const reason = cause instanceof Error && cause.cause !== undefined ? cause.cause : cause;
+    log(UNANSWERED_LINE, printable(request.href), printable(String(reason)));
+    return own(unanswered(upstream.origin));
+  }
 }
 
 /**
@@ -255,16 +323,10 @@ function forward(request, response, url, origin, log) {
     // What is left of an upload is read and dropped, so the connection can go on.
     request.unpipe(upstream);
     request.resume();
-    log('  502  %s  %s', printable(request.url ?? '/'), printable(String(cause)));
-    if (!response.headersSent) {
-      response.writeHead(502, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    }
-    response.end(
-      JSON.stringify({
-        error: 'backend_unavailable',
-        detail: `nothing answered on ${origin.origin}`,
-      }),
-    );
+    log(UNANSWERED_LINE, printable(request.url ?? '/'), printable(String(cause)));
+    const { status, headers, body } = unanswered(origin);
+    if (!response.headersSent) response.writeHead(status, headers);
+    response.end(body);
   });
 
   request.pipe(upstream);
@@ -366,7 +428,7 @@ function forwardUpgrade(request, socket, head, url, origin, log, open) {
   });
 
   upstream.on('error', (cause) => {
-    log('  502  %s  %s', printable(request.url ?? '/'), printable(String(cause)));
+    log(UNANSWERED_LINE, printable(request.url ?? '/'), printable(String(cause)));
     if (socket.writable) refuseUpgrade(socket, 502);
   });
 

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-import { forwarding, parseUpstream, upstreamFor } from '../origin/forwarding.mjs';
+import { forwardRead, forwarding, parseUpstream, upstreamFor } from '../origin/forwarding.mjs';
 import { serveOrigin } from '../origin/index.mjs';
 
 /**
@@ -140,6 +140,59 @@ void test('a read-only forwarding passes GET and HEAD and refuses every other me
     ]);
   } finally {
     await origin.close();
+    api.close();
+  }
+});
+
+void test('a page that holds no socket gets the answers a read-only origin gives', async () => {
+  const api = createServer((incoming, response) => {
+    if (incoming.url === '/api/moved') {
+      response.writeHead(302, { Location: 'https://elsewhere.example/', 'Set-Cookie': ['a=1; HttpOnly', 'b=2'] }).end('moved');
+      return;
+    }
+    response.writeHead(incoming.url === '/api/gone' ? 410 : 200, { 'X-Host': String(incoming.headers.host) }).end(`read ${String(incoming.url)}`);
+  });
+  await new Promise((resolve) => {
+    api.listen(0, '127.0.0.1', () => { resolve(undefined); });
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (api.address());
+  const dead = new URL('http://127.0.0.1:1');
+  const upstreams = [{ prefix: '/api', origin: new URL(`http://127.0.0.1:${String(port)}`) }, { prefix: '/dead', origin: dead }];
+
+  const dir = await mkdtemp(join(tmpdir(), 'forwarding-'));
+  /** @type {string[][]} */
+  const logs = [[], []];
+  /** @param {number} at @returns {(line: string, ...values: string[]) => void} */
+  const log = (at) => (line, ...values) => logs[at]?.push([line, ...values].join('|').replace(/Error:.*/u, 'Error'));
+  const origin = await serveOrigin({ mounts: [['/', dir]], route: forwarding(upstreams, { readOnly: true, log: log(0) }).route });
+  try {
+    for (const [method, href] of [['GET', '/api/x?y=1'], ['HEAD', '/api/x'], ['GET', '/api/gone'], ['GET', '/api/moved'], ['POST', '/api/x'], ['GET', '/dead/x']]) {
+      const routed = await fetch(`${origin.url}${String(href)}`, { method: String(method), redirect: 'manual' });
+      const read = await forwardRead(
+        upstreams,
+        { method: String(method), href: String(href), headers: new Headers({ host: 'shop.example' }), signal: new AbortController().signal },
+        { fetch, log: log(1) },
+      );
+      assert.ok(read !== null);
+      const name = `${String(method)} ${String(href)}`;
+      assert.equal(read.status, routed.status, name);
+      assert.equal(typeof read.body === 'string' ? read.body : new TextDecoder().decode(read.body), await routed.text(), name);
+      for (const header of ['location', 'allow', 'content-type', 'x-host']) {
+        assert.equal(read.headers.get(header), routed.headers.get(header), `${name}: ${header}`);
+      }
+      assert.deepEqual(read.headers.getSetCookie(), routed.headers.getSetCookie(), name);
+    }
+    const outside = { method: 'GET', href: '/apiary', headers: new Headers(), signal: new AbortController().signal };
+    assert.equal(await forwardRead(upstreams, outside, { fetch, log: log(1) }), null, 'the path belongs to the mounts');
+    assert.deepEqual(logs[1], logs[0]);
+    assert.equal(logs[0]?.length, 1, 'only the upstream that is down leaves a line');
+
+    const gone = AbortSignal.abort(new Error('the page ended'));
+    await assert.rejects(forwardRead(upstreams, { ...outside, href: '/api/x', signal: gone }, { fetch, log: log(1) }), /the page ended/u);
+  } finally {
+    await origin.close();
+    await rm(dir, { recursive: true, force: true });
+    api.closeAllConnections();
     api.close();
   }
 });

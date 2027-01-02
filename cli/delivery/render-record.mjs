@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 
-import { upstreamFor } from '../origin/forwarding.mjs';
+import { askUpstream, upstreamFor } from '../origin/forwarding.mjs';
 import { limited } from './limit.mjs';
 import { replaceWithin } from './output-tree.mjs';
 
@@ -168,12 +168,10 @@ export function asker(upstreams, lang) {
 async function askOnce(read, upstreams, lang, request) {
   const upstream = upstreamFor(new URL(read.href, 'http://origin.invalid').pathname, upstreams);
   if (upstream === null) return null;
+  const headers = { ...(lang === null ? {} : { 'accept-language': lang }), ...read.headers };
   try {
-    const response = await request(new URL(read.href, upstream.origin), {
-      headers: { ...(lang === null ? {} : { 'accept-language': lang }), ...read.headers },
-      redirect: 'manual',
-      signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
-    });
+    const signal = AbortSignal.timeout(ASK_TIMEOUT_MS);
+    const response = await askUpstream(upstream, { href: read.href, headers, signal }, request);
     const body = new Uint8Array(await response.arrayBuffer());
     return answerDigest(response.status, response.headers.get('vary'), body);
   } catch {

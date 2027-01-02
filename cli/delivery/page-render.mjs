@@ -58,8 +58,9 @@ import { within } from './output-tree.mjs';
  * the reason is for the log alone. `logged` holds the errors the page logged, and
  * `unreachable` the reads no upstream answered.
  *
- * `attributes` are what the page wrote on `<html>`, such as the language and the theme. They
- * belong to one visitor's document, so Chrome leaves them empty.
+ * `attributes` are what the page wrote on `<html>`, such as the language and the theme, and
+ * `cookies` the `Set-Cookie` lines its reads were answered with. They belong to one
+ * visitor's document, so Chrome leaves both empty.
  *
  * @typedef {{
  *   url: string,
@@ -70,13 +71,20 @@ import { within } from './output-tree.mjs';
  *   reads: RouteRead[],
  *   record: DocumentRecord | null,
  *   attributes: Array<{ name: string, value: string }>,
+ *   cookies: readonly string[],
  * } & PageNotes} PageRender
  */
 
 /** @typedef {{ logged: readonly string[], unreachable: readonly string[] }} PageNotes */
 
+/** A page that gave no answer, with the cookies its reads were answered with until then. */
+export class PageError extends Error {
+  /** @type {readonly string[]} */
+  cookies = [];
+}
+
 /** The page loads another document, so nothing it drew is its answer. */
-export class PageLeftError extends Error {
+export class PageLeftError extends PageError {
   /** @param {string} href Where it goes */
   constructor(href) {
     super(`it left for ${href}, so it has no document of its own.`);
@@ -309,7 +317,7 @@ export function unsettled(timeout, attached) {
  *
  * @param {unknown} cause
  * @param {PageNotes} notes
- * @returns {Error}
+ * @returns {PageError}
  */
 export function withNotes(cause, { logged, unreachable }) {
   if (cause instanceof PageLeftError) return cause;
@@ -318,5 +326,5 @@ export function withNotes(cause, { logged, unreachable }) {
     ...(logged.length === 0 ? [] : [`The console logged: ${logged.join(' | ')}.`]),
     ...(unreachable.length === 0 ? [] : [`No upstream answered: ${unreachable.join(' | ')}.`]),
   ];
-  return new Error(said.join(' '), { cause });
+  return new PageError(said.join(' '), { cause });
 }

@@ -278,8 +278,11 @@ async function pageRenderer(site, options) {
       // The visitor left, so nobody reads an answer.
       if (page === null) return;
       const body = Buffer.from(await page.arrayBuffer());
+      const cookies = page.headers.getSetCookie();
       response.writeHead(page.status, {
         ...Object.fromEntries(page.headers),
+        // Each cookie keeps a header of its own, and the object above holds only the last.
+        ...(cookies.length === 0 ? {} : { 'set-cookie': cookies }),
         // A HEAD renders its page and sends none of it, so its length isn't known here.
         ...(request.method === 'HEAD' ? {} : { 'Content-Length': String(body.byteLength) }),
       });

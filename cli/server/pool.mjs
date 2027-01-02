@@ -16,7 +16,7 @@
 
 import { Worker } from 'node:worker_threads';
 
-import { PageLeftError } from '../delivery/page-render.mjs';
+import { PageError, PageLeftError } from '../delivery/page-render.mjs';
 import { chunkCopy } from './chunk-copy.mjs';
 
 /** @import { PageRender, PageRenderer, PageRequest } from '../delivery/page-render.mjs' */
@@ -278,7 +278,7 @@ export function renderPool(job, { threads: most = 1, queue = Infinity, memory = 
       thread.pages.delete(message.id);
       thread.alone = false;
       if (message.result !== undefined) page?.resolve(message.result);
-      else page?.reject(message.left === null ? new Error(message.error) : new PageLeftError(message.left));
+      else page?.reject(errorFrom(message));
     }
     rest(thread);
     schedule();
@@ -407,6 +407,13 @@ export function renderPool(job, { threads: most = 1, queue = Infinity, memory = 
       return closing;
     },
   };
+}
+
+/** A page's error as its thread threw it. @param {{ error: string, left: string | null, cookies: readonly string[] }} message */
+function errorFrom({ error, left, cookies }) {
+  const failure = left === null ? new PageError(error) : new PageLeftError(left);
+  failure.cookies = cookies;
+  return failure;
 }
 
 /** @param {readonly Thread[]} threads */

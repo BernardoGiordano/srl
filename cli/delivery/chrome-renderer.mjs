@@ -147,6 +147,7 @@ export async function chromeRenderer(site) {
             reads: heard.reads,
             record: site.recordReads ? { clock, reads: await Promise.all(origin.recorded.values()) } : null,
             attributes: [],
+            cookies: [],
             logged: heard.logged,
             unreachable: origin.unreachable,
           };

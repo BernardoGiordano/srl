@@ -19,7 +19,13 @@ import { rootRelative } from '@srljs/core/lib/core/foundation/paths.js';
 
 import { PUBLIC, RENDERED_CACHE, fallbackDocument, isRemoteReport, readReport } from '../delivery/artifact-report.mjs';
 import { within } from '../delivery/output-tree.mjs';
-import { PAGE_TIMEOUT_MS, answered, composeDocument, emittedStylesheets } from '../delivery/page-render.mjs';
+import {
+  PAGE_TIMEOUT_MS,
+  PageError,
+  answered,
+  composeDocument,
+  emittedStylesheets,
+} from '../delivery/page-render.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
 import { PoolBusyError, renderPool } from './pool.mjs';
 
@@ -93,6 +99,8 @@ export async function createRenderer({
      * still start. So is a page no thread had room for, with a 503 and a `Retry-After`. The
      * reason goes to the log and never into the response. ADR-0163.
      *
+     * Each `Set-Cookie` an upstream answered the page's reads with is on the response.
+     *
      * Once the request's signal aborts, its page ends and the call rejects as `fetch` does.
      *
      * @param {Request} request
@@ -129,9 +137,16 @@ async function respond(request, { report, shell, stylesheets, renderer }) {
     Vary: 'Accept-Language, Cookie, Sec-CH-Prefers-Color-Scheme',
     'Accept-CH': 'Sec-CH-Prefers-Color-Scheme',
   };
-  /** @param {string} html @param {number} status @param {Record<string, string>} [more] */
-  const page = (html, status, more) =>
-    new Response(request.method === 'HEAD' ? null : html, { status, headers: { ...headers, ...more } });
+  /**
+   * @param {string | null} html
+   * @param {number} status
+   * @param {{ cookies?: readonly string[], more?: Record<string, string> }} [extra]
+   */
+  const answer = (html, status, { cookies = [], more = {} } = {}) => {
+    const response = new Response(request.method === 'HEAD' ? null : html, { status, headers: { ...headers, ...more } });
+    for (const cookie of cookies) response.headers.append('Set-Cookie', cookie);
+    return response;
+  };
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
   }
@@ -158,16 +173,17 @@ async function respond(request, { report, shell, stylesheets, renderer }) {
       // It names no origin, because behind a proxy `request.url` can hold one the visitor
       // doesn't use.
       const location = `${rootRelative(ended)}${ended.hash}`;
-      return new Response(null, { status: 302, headers: { ...headers, Location: location } });
+      return answer(null, 302, { cookies: rendered.cookies, more: { Location: location } });
     }
 
-    const { root, head, reads, attributes, status, reason } = rendered;
+    const { root, head, reads, attributes, status, reason, cookies } = rendered;
     if (reason !== null) console.error(`render: ${asked.pathname}: ${answered(status, reason)}.`);
-    return page(composeDocument(shell, report, { root, head, reads, stylesheets, attributes }), status);
+    return answer(composeDocument(shell, report, { root, head, reads, stylesheets, attributes }), status, { cookies });
   } catch (error) {
     request.signal.throwIfAborted();
+    const cookies = error instanceof PageError ? error.cookies : [];
     console.error(`render: ${asked.pathname}: ${error instanceof Error ? error.message : String(error)}`);
-    if (error instanceof PoolBusyError) return page(shell, 503, { 'Retry-After': String(RETRY_AFTER_S) });
-    return page(shell, 500);
+    if (error instanceof PoolBusyError) return answer(shell, 503, { more: { 'Retry-After': String(RETRY_AFTER_S) } });
+    return answer(shell, 500, { cookies });
   }
 }

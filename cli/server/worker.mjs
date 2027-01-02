@@ -29,6 +29,7 @@ import {
   CLOCK_READ,
   HEAD_MARK,
   NAVIGATION_MEASURE,
+  PageError,
   PageLeftError,
   ROUTER_MARK,
   SETTLED_FILE,
@@ -78,7 +79,7 @@ import { Page, currentPage, installGlobals, languagesOf, outsidePages } from './
  *
  * @typedef {{ loaded: true } | { failed: string } | { worn: true } | { beat: true }
  *   | { id: number, result: PageRender, error?: undefined }
- *   | { id: number, result?: undefined, error: string, left: string | null }} ThreadMessage
+ *   | { id: number, result?: undefined, error: string, left: string | null, cookies: readonly string[] }} ThreadMessage
  */
 
 /** What an application hands over. `source/lib/core/application/types.d.ts` types it. */
@@ -240,7 +241,7 @@ async function render(id, request) {
       page.failed,
     ]);
   } catch (cause) {
-    throw withNotes(cause, page);
+    throw Object.assign(withNotes(cause, page), { cookies: page.cookies.received });
   } finally {
     // A timer holds its page until it fires.
     clearTimeout(late);
@@ -304,6 +305,7 @@ async function start(page, application) {
     attributes: html.attributes
       .filter(({ name, value }) => written.get(name) !== value)
       .map(({ name, value }) => ({ name, value })),
+    cookies: page.cookies.received,
     logged: page.logged,
     unreachable: page.unreachable,
   };
@@ -363,7 +365,12 @@ parentPort?.on('message', (/** @type {PoolMessage} */ message) => {
       say({ id, result });
     },
     (/** @type {unknown} */ error) => {
-      say({ id, error: textOf(error), left: error instanceof PageLeftError ? error.href : null });
+      say({
+        id,
+        error: textOf(error),
+        left: error instanceof PageLeftError ? error.href : null,
+        cookies: error instanceof PageError ? error.cookies : [],
+      });
     },
   );
 });

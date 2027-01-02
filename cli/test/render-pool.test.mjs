@@ -308,7 +308,7 @@ void test('a page that waits too long for a thread is turned away', async (t) =>
     for (let at = 0; at < 16 * 11; at += 1) pages.push(visit('/held').then(() => 'page', (/** @type {Error} */ error) => error.constructor.name));
     const ended = await Promise.all(pages);
     release();
-    assert.equal(ended[0], 'Error', 'the first ones timed out');
+    assert.equal(ended[0], 'PageError', 'the first ones timed out');
     assert.equal(ended.at(-1), 'PoolBusyError');
   });
 });

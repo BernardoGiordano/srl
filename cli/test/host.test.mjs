@@ -50,6 +50,9 @@ const reads = [];
 /** The reads whose connection ended before their answer. @type {string[]} */
 const dropped = [];
 
+/** Who asks, among the cookies the library keeps its preferences in. @param {string | undefined} cookie */
+const visitorIn = (cookie) => cookie?.match(/visitor=\w+/u)?.[0] ?? 'nobody';
+
 const api = createServer((incoming, response) => {
   const { method, url, headers } = incoming;
   if (url === '/api/three') {
@@ -66,7 +69,7 @@ const api = createServer((incoming, response) => {
     incoming.on('end', () => {
       writes.push(`${String(method)} ${String(url)} ${body}`);
       response.writeHead(201, { 'Set-Cookie': ['a=1; HttpOnly', 'b=2'], 'Content-Type': 'text/plain' });
-      response.end(`written by ${headers.cookie ?? 'nobody'}`);
+      response.end(`written by ${visitorIn(headers.cookie)}`);
     });
     return;
   }
@@ -75,7 +78,7 @@ const api = createServer((incoming, response) => {
     if (!response.writableEnded) dropped.push(String(url));
   });
   setTimeout(() => {
-    response.writeHead(200, { 'Content-Type': 'text/plain' }).end(`${String(url)} for ${headers.cookie ?? 'nobody'}`);
+    response.writeHead(200, { 'Content-Type': 'text/plain' }).end(`${String(url)} for ${visitorIn(headers.cookie)}`);
   }, url === '/api/one' || url === '/api/two' ? wait : 0);
 });
 api.on('upgrade', (_incoming, socket) => {
