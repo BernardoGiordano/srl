@@ -1,7 +1,8 @@
 import { html } from 'lit';
 import { SignalElement } from '@core/elements/signal-element.js';
 import { attachRouter, navigationError } from '@core/navigation/router.js';
-import { TAKEOVER_MARK, holdInput, isCarried } from '@core/elements/takeover.js';
+import { holdInput } from '@core/elements/carried.js';
+import { TAKEOVER_MARK, isCarried } from '@core/elements/takeover.js';
 import { assert, mount, present, settled, unmountAll } from '../harness.js';
 
 /** @import { RouterAttachment } from '@core/navigation/router.js' */

@@ -5,8 +5,8 @@
  * clicks and real keys on every supported engine, because engines differ in what they
  * keep of a control nobody has answered yet. ADR-0161.
  *
- * Each visit holds back the entry chunk or the record's data, so the input lands while
- * the page is still carried.
+ * Each visit holds back the scripts, the library or the record's data, so the input lands
+ * while the page is still carried.
  */
 
 import assert from 'node:assert/strict';
@@ -29,6 +29,10 @@ const RELEASE = {
   sourceDateEpoch: 0,
 };
 
+/** The chunk with the rules for a rendered page, which only its document asks for. ADR-0169. */
+const RULES = /^\/assets\/carried-/u;
+const RULES_URL = '**/assets/carried-*';
+
 /** A promise and the function that settles it. */
 function gate() {
   /** @type {() => void} */
@@ -49,8 +53,9 @@ function gate() {
  *   deleted: string[],
  *   read: string[],
  *   loads: string[],
+ *   scripts: string[],
  *   names: Record<string, string>,
- *   hold: (what: 'scripts' | 'data') => () => void,
+ *   hold: (what: 'scripts' | 'library' | 'data') => () => void,
  *   close: () => Promise<void>,
  * }} Site
  */
@@ -68,13 +73,19 @@ async function stageSite() {
   const read = [];
   /** @type {string[]} */
   const loads = [];
-  /** @type {{ scripts: Promise<unknown>, data: Promise<unknown> }} */
-  const gates = { scripts: Promise.resolve(), data: Promise.resolve() };
+  /** @type {string[]} */
+  const scripts = [];
+  /** @type {{ scripts: Promise<unknown>, library: Promise<unknown>, data: Promise<unknown> }} */
+  const gates = { scripts: Promise.resolve(), library: Promise.resolve(), data: Promise.resolve() };
 
   /** @type {import('../delivery/chrome-renderer.mjs').PageRoute} */
   const api = async (request, response, url) => {
     if (url.pathname.startsWith('/posts/')) loads.push(`${url.pathname}${url.search}`);
-    if (url.pathname.endsWith('.js')) await gates.scripts;
+    if (url.pathname.endsWith('.js')) {
+      scripts.push(url.pathname);
+      await gates.scripts;
+      if (!RULES.test(url.pathname)) await gates.library;
+    }
     if (!url.pathname.startsWith('/api/posts/')) return false;
     const id = url.pathname.slice('/api/posts/'.length);
     if (request.method === 'DELETE') {
@@ -113,6 +124,7 @@ async function stageSite() {
       deleted,
       read,
       loads,
+      scripts,
       names,
       hold: (what) => {
         const { opened, open } = gate();
@@ -191,6 +203,7 @@ void test('what a visitor does on a prerendered page stays with its record', { t
         site.deleted.length = 0;
         site.read.length = 0;
         site.loads.length = 0;
+        site.scripts.length = 0;
         await page.goto(`${site.url}/posts/hello`, { waitUntil: 'commit' });
         await page.waitForSelector('post-page select');
       };
@@ -284,6 +297,46 @@ void test('what a visitor does on a prerendered page stays with its record', { t
         assert.equal((await reading(page)).heard, 'note ada, tone , searched ada');
         assert.deepEqual(site.loads, ['/posts/hello'], 'the document was asked once');
         assert.equal(new URL(page.url()).search, '');
+      });
+
+      await t.test(`${engine.title}: a click before the library has arrived is repeated`, async () => {
+        const arrive = site.hold('library');
+        await visit();
+        await page.waitForFunction(() => Symbol.for('srl.takeover') in globalThis);
+        await page.click('post-page button');
+        await page.click('[name="note"]');
+        await page.keyboard.type('ada');
+        await page.keyboard.press('Enter');
+        arrive();
+        await liveAt(page, '/posts/hello');
+
+        const after = await reading(page);
+        assert.deepEqual(site.deleted, ['hello']);
+        assert.equal(after.heard, 'note ada, tone , searched ada');
+        assert.deepEqual(after.losses, []);
+        assert.deepEqual(site.loads, ['/posts/hello'], 'the document was asked once');
+      });
+
+      await t.test(`${engine.title}: only a rendered page asks for the rules, and it asks once`, async () => {
+        await visit();
+        await liveAt(page, '/posts/hello');
+        assert.equal(site.scripts.filter((path) => RULES.test(path)).length, 1);
+
+        site.scripts.length = 0;
+        await page.goto(`${site.url}/posts/world`);
+        await liveAt(page, '/posts/world');
+        assert.ok(site.scripts.length > 0);
+        assert.deepEqual(site.scripts.filter((path) => RULES.test(path)), []);
+      });
+
+      await t.test(`${engine.title}: a page whose rules never arrive still goes live`, async () => {
+        await page.route(RULES_URL, (route) => route.abort());
+        await visit();
+        await liveAt(page, '/posts/hello');
+        await page.unroute(RULES_URL);
+        await page.click('post-page button');
+        await page.waitForTimeout(50);
+        assert.deepEqual(site.deleted, ['hello']);
       });
 
       assert.deepEqual(thrown, [], engine.title);

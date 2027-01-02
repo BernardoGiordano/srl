@@ -186,6 +186,32 @@ void test('a route adds what it read to the hints every start needs', () => {
   assert.deepEqual(routeHints(routeFacts(), [...READS].reverse()), hints, 'the order of the requests is lost');
 });
 
+/** The facts of a build whose entry chunk holds the library, which asks for the rules. */
+function carriedFacts() {
+  const { chunks, security, ...rest } = facts();
+  const rules = 'assets/carried-55555555.js';
+  return {
+    ...rest,
+    chunks: [
+      ...chunks.map((one) => (one.entry ? { ...one, dynamicImports: [...one.dynamicImports, rules] } : one)),
+      chunk(rules, { dynamicEntry: true, facade: 'node_modules/@srljs/core/lib/core/elements/carried.js' }),
+    ],
+    security: { ...security, pins: [...security.pins, { path: `/${rules}`, integrity: 'sha384-rules' }] },
+  };
+}
+
+void test('only a rendered document names the rules for one, ahead of everything it starts', () => {
+  assert.deepEqual(entryHints(carriedFacts()), entryHints(facts()), 'no other page has a use for them');
+
+  const html = withRouteHead(FALLBACK, carriedFacts(), { reads: [], stylesheets: new Map() });
+  const script =
+    '<script type="module" crossorigin="" src="/assets/carried-55555555.js" integrity="sha384-rules"></script>';
+  assert.equal(html.split('/assets/carried-55555555.js').length, 2, 'the script is the only mention');
+  assert.ok(html.indexOf('importmap') < html.indexOf(script));
+  assert.ok(html.indexOf(script) < html.indexOf('rel="modulepreload"'));
+  assert.ok(html.indexOf(script) < html.indexOf('src="/assets/entry-AAAAAAAA.js"'), 'the entry runs after it');
+});
+
 void test("a route's document holds its stylesheet and asks for nothing at high priority", () => {
   const css = '@font-face{src:url(/assets/inter-44444444.woff2)}a::after{content:"</STYLE><b>&"}';
   const html = withRouteHead(FALLBACK, routeFacts(), {

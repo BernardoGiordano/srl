@@ -279,6 +279,16 @@ function prerendered() {
   };
 }
 
+void test('the rules for a rendered page are in no install, wherever the library asks for them', () => {
+  const rules = 'assets/carried-55555555.js';
+  const { chunks, ...rest } = prerendered();
+  const asked = [
+    ...chunks.map((one) => (one.entry ? { ...one, dynamicImports: [...one.dynamicImports, rules] } : one)),
+    chunk(rules, { dynamicEntry: true, facade: 'source/lib/core/elements/carried.js' }),
+  ];
+  assert.deepEqual(precacheList({ ...rest, chunks: asked }), precacheList(facts()));
+});
+
 void test('only the fallback is precached, so the install does not grow with the routes', async () => {
   assert.deepEqual(precacheList(prerendered()), precacheList(facts()));
 

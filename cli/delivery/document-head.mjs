@@ -10,7 +10,8 @@
  *   withRouteHead   A prerendered document answers one route. Its head also names
  *                   what that route read while it rendered, and holds the stylesheet
  *                   itself. ADR-0153. Its title and `<meta>` tags are the ones the
- *                   router wrote for the route. ADR-0157.
+ *                   router wrote for the route. ADR-0157. It also runs the rules for a
+ *                   page that arrives rendered. ADR-0169.
  *
  * The build computes the whole module graph in `chunks[].imports` and
  * `chunks[].dynamicImports`, validates it, and writes it to `artifact.json`. The
@@ -32,6 +33,8 @@
  */
 
 import { parse, serialize } from 'parse5';
+
+import { carriedChunk } from './artifact-report.mjs';
 
 /** @import { ShellArtifactReport } from './artifact-report.mjs' */
 
@@ -145,7 +148,8 @@ export function entryHints(facts) {
   };
 
   const statics = closure(entry.imports);
-  const roots = closure(entry.dynamicImports);
+  const carried = carriedChunk(facts.chunks);
+  const roots = closure(entry.dynamicImports.filter((path) => path !== carried));
 
   /** @type {Hint[]} */
   const hints = [{ rel: 'preload', href: MANIFEST, as: 'fetch' }];
@@ -251,6 +255,8 @@ export function withEntryHints(html, facts) {
  * The router's title and `<meta>` tags take the place of the fallback's namesakes, as
  * they did in the live page. ADR-0157.
  *
+ * The rules for a rendered page come as a script ahead of the hints. ADR-0169.
+ *
  * @param {string} html The fallback, as `withEntryHints` left it.
  * @param {HeadFacts} facts
  * @param {RouteHead} route
@@ -272,7 +278,32 @@ export function withRouteHead(html, facts, { reads, stylesheets, head = [], attr
       }),
       written,
     );
-  return rewriteHead(html, hints, write, attributes);
+  const carried = carriedScript(facts);
+  const script = carried === null ? [] : [element('script', carried)];
+  return rewriteHead(html, [...script, ...hints], write, attributes);
+}
+
+/**
+ * The attributes of the script that holds the rules for a rendered page, or null when the
+ * build has none. ADR-0169.
+ *
+ * Module scripts run in document order, so this one runs before the entry and doesn't wait
+ * for the library. It names its own pin, because the browser starts the request before it
+ * has read the import map, and would fetch the file again to check it.
+ *
+ * @param {Pick<HeadFacts, 'chunks' | 'security'>} facts
+ * @returns {Array<{ name: string, value: string }> | null}
+ */
+export function carriedScript(facts) {
+  const path = carriedChunk(facts.chunks);
+  if (path === undefined) return null;
+  const pin = pinsOf(facts).get(`/${path}`);
+  return [
+    { name: 'type', value: 'module' },
+    { name: 'crossorigin', value: '' },
+    { name: 'src', value: `/${path}` },
+    ...(pin === undefined ? [] : [{ name: 'integrity', value: pin }]),
+  ];
 }
 
 /**
@@ -348,22 +379,22 @@ function linkFor(hint, priority) {
   ]);
 }
 
-/** @param {HeadFacts} facts @returns {Map<string, string>} */
+/** @param {Pick<HeadFacts, 'security'>} facts @returns {Map<string, string>} */
 function pinsOf(facts) {
   return new Map(facts.security.pins.map((pin) => [pin.path, pin.integrity]));
 }
 
 /**
- * A document with its head's nodes as `rewrite` returns them, and `hints` in front of
+ * A document with its head's nodes as `rewrite` returns them, and `ahead` in front of
  * the module script that starts the application.
  *
  * @param {string} html
- * @param {readonly HeadNode[]} hints
+ * @param {readonly HeadNode[]} ahead
  * @param {(nodes: HeadNode[]) => HeadNode[]} rewrite
  * @param {ReadonlyArray<{ name: string, value: string }>} [attributes] written on `<html>`
  * @returns {string}
  */
-function rewriteHead(html, hints, rewrite, attributes = []) {
+function rewriteHead(html, ahead, rewrite, attributes = []) {
   const document = /** @type {HeadNode} */ (/** @type {unknown} */ (parse(html)));
   const root = document.childNodes?.find((node) => node.tagName === 'html');
   if (root !== undefined) {
@@ -380,7 +411,7 @@ function rewriteHead(html, hints, rewrite, attributes = []) {
   if (entry === undefined) {
     throw new Error('document-head: production HTML has no module entry to hint for.');
   }
-  head.childNodes = rewrite(head.childNodes).flatMap((node) => (node === entry ? [...hints, entry] : [node]));
+  head.childNodes = rewrite(head.childNodes).flatMap((node) => (node === entry ? [...ahead, entry] : [node]));
   return serialize(/** @type {never} */ (document));
 }
 

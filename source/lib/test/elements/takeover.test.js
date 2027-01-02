@@ -2,7 +2,8 @@ import { html } from 'lit';
 import { signal } from '@core/foundation/reactive.js';
 import { SignalElement } from '@core/elements/signal-element.js';
 import { MountSequence } from '@core/elements/mount.js';
-import { CarriedChain, TAKEOVER_MARK, holdInput, placeView } from '@core/elements/takeover.js';
+import { CarriedChain, holdInput } from '@core/elements/carried.js';
+import { TAKEOVER_MARK, placeView } from '@core/elements/takeover.js';
 import { assert, mount, present, settled, unmountAll } from '../harness.js';
 
 /**

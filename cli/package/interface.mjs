@@ -310,6 +310,9 @@ export function vendorReferences(html, where) {
  * reaches the minified one through `./dist/*`, where a resolver substitutes `.d.ts`
  * for the `.js` it was given. ADR-0066.
  *
+ * `deferred` names modules the bundle loads with `import()`. Neither barrel holds one,
+ * and each is emitted as a pair of its own beside the bundle. ADR-0169.
+ *
  * `specifier` is the bare name a bundler resolves through `exports`, such as
  * `@srljs/core`. A bundle with an `entry` also offers that name to the import map,
  * which maps it to the entry module `cli/package/entry.mjs` writes. ADR-0124.
@@ -320,6 +323,7 @@ export function vendorReferences(html, where) {
  *   imports: string[],
  *   extends?: string,
  *   exclude?: string[],
+ *   deferred: string[],
  *   specifier: string,
  *   entry?: string,
  *   entryUrl?: string,
@@ -335,7 +339,7 @@ export function vendorReferences(html, where) {
 
 /** @type {PackageBundle[]} */
 export const BUNDLES = Object.entries(
-  /** @type {Record<string, { subpath: string, imports: string[], extends?: string, exclude?: string[], entry?: string }>} */ (
+  /** @type {Record<string, { subpath: string, imports: string[], extends?: string, exclude?: string[], deferred?: string[], entry?: string }>} */ (
     MANIFEST.srl.bundles ?? {}
   ),
 ).map(([name, entry]) => {
@@ -356,6 +360,7 @@ export const BUNDLES = Object.entries(
     imports: entry.imports,
     extends: inherited,
     exclude: entry.exclude,
+    deferred: (entry.deferred ?? []).map((file) => join(PACKAGE, file)),
     specifier: `${MANIFEST.name}${entry.subpath.slice(1)}`,
     entry: entry.entry === undefined ? undefined : join(PACKAGE, entry.entry),
     entryUrl: entry.entry === undefined ? undefined : mountedFileUrl(entry.entry),

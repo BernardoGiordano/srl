@@ -155,7 +155,7 @@ export async function refreshDocuments({ artifactRoot, servedDir, routes: named 
     if (listed !== null) await requireSameBuild();
     // A page that can have no document never had one.
     const left = (listed?.left ?? []).filter(([route]) => !named.includes(route) && refusalOf(route) === null);
-    const ofBuild = renderedBy(shell, report.security.pins);
+    const ofBuild = renderedBy(shell, report);
     /** @type {RefreshedDocument[]} */
     const withdrawn = [];
     for (const [route, pattern] of left) {

@@ -115,7 +115,8 @@
       "srl-core": {
         "subpath": ".",
         "entry": "lib/srl-core.js",
-        "imports": ["@core/", "@auth/", "@host/"]
+        "imports": ["@core/", "@auth/", "@host/"],
+        "deferred": ["lib/core/elements/carried.js"]
       },
       "srl-components": {
         "subpath": "./components",

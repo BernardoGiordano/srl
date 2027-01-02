@@ -628,6 +628,20 @@ export function entryChain(entry, chunks) {
   return { depth: path.length, path };
 }
 
+/** What a rendered page needs beyond the library, which its document runs ahead of the entry. */
+const CARRIED_MODULE = '/lib/core/elements/carried.js';
+
+/**
+ * The chunk that holds those rules, or undefined when the library the build used has none.
+ * Only a rendered document names it, because no other page has a use for it. ADR-0169.
+ *
+ * @param {ReadonlyArray<Pick<ArtifactChunk, 'path' | 'facade'>>} chunks
+ * @returns {string | undefined}
+ */
+export function carriedChunk(chunks) {
+  return chunks.find(({ facade }) => facade?.endsWith(CARRIED_MODULE))?.path;
+}
+
 /**
  * Every chunk the entry document has already started transferring by the time the
  * application's first module runs.
@@ -636,7 +650,8 @@ export function entryChain(entry, chunks) {
  * which is the root module `startApplication`'s last step always reaches, and their
  * static closures. Route chunks are dynamic imports of the root rather than of the
  * entry, so they stay outside it, because which route a visitor lands on is not a
- * build fact.
+ * build fact. The rules for a rendered page stay outside it too, wherever the bundler
+ * put the library that asks for them.
  *
  * Three consumers state this rule the same way, which is why it is here and not in
  * any one of them. `entryHints` names these chunks in the document, `groupTemplates`
@@ -645,7 +660,7 @@ export function entryChain(entry, chunks) {
  * fourth chance for the three to disagree about it.
  *
  * @param {string} entry
- * @param {ReadonlyArray<Pick<ArtifactChunk, 'path' | 'imports' | 'dynamicImports'>>} chunks
+ * @param {ReadonlyArray<Pick<ArtifactChunk, 'path' | 'facade' | 'imports' | 'dynamicImports'>>} chunks
  * @returns {string[]} sorted, and including `entry` itself when the graph names it
  */
 export function entryClosure(entry, chunks) {
@@ -654,7 +669,8 @@ export function entryClosure(entry, chunks) {
   if (root === undefined) return [];
 
   const reached = new Set([entry]);
-  const queue = [...root.imports, ...root.dynamicImports];
+  const carried = carriedChunk(chunks);
+  const queue = [...root.imports, ...root.dynamicImports.filter((path) => path !== carried)];
   while (queue.length > 0) {
     const path = /** @type {string} */ (queue.shift());
     if (reached.has(path)) continue;

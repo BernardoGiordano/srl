@@ -1,5 +1,5 @@
 import { SignalElement } from '@core/elements/signal-element.js';
-import { holdInput } from '@core/elements/takeover.js';
+import { holdInput } from '@core/elements/carried.js';
 import { html } from 'lit';
 import { assert, mount, present, settled, unmountAll } from '../../../lib/test/harness.js';
 import { useStandardText } from '../standard-text.js';

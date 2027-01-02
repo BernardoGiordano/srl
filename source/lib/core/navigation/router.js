@@ -2,7 +2,7 @@ import { defineComponent } from '@core/elements/component.js';
 import { defineElementDefault } from '@core/elements/element-defaults.js';
 import { MountSequence, assignProps, createElement, defineTag } from '@core/elements/mount.js';
 import { whenRendered } from '@core/elements/settled.js';
-import { CarriedChain, isCarried } from '@core/elements/takeover.js';
+import { carriedChain, isCarried } from '@core/elements/takeover.js';
 import { pageEnvironment } from '@core/foundation/environment.js';
 import { destination } from '@core/foundation/paths.js';
 import { scopedSignal, signal } from '@core/foundation/reactive.js';
@@ -430,7 +430,7 @@ class AppRouter {
   /** @param {HTMLElement} outlet */
   constructor(outlet) {
     this.#outlet = outlet;
-    this.#carried = new CarriedChain(outlet, ROUTE_OUTLET_TAG, pageEnvironment().url.href);
+    this.#carried = carriedChain(outlet, ROUTE_OUTLET_TAG, pageEnvironment().url.href);
   }
 
   /**
@@ -537,7 +537,7 @@ class AppRouter {
    * @returns {Promise<void>}
    */
   #dispatch(href, isPush) {
-    this.#carried.leave(href);
+    this.#carried?.leave(href);
     return this.#remember(this.#resolve(href, isPush), performance.now());
   }
 
@@ -672,7 +672,7 @@ class AppRouter {
           // Release before publishing the URL, so the empty screen and the route
           // state agree.
           staged.mutated = true;
-          this.#carried.drop([]);
+          this.#carried?.drop([]);
           await this.#deactivateFrom(0);
           if (!attempt.live) return;
           publish(url, {});
@@ -1045,14 +1045,14 @@ class AppRouter {
    */
   async #prepare(entering, attempt) {
     // A route with `mount` builds its own element, so it keeps no view.
-    const carried = this.#carried.claim(
+    const carried = this.#carried?.claim(
       entering.map(({ route, tag }) => (route.mount === undefined ? tag : null)),
       this.#committed,
     );
 
     const staging = entering.map(async (level, index) => {
       const request = mountRequest(level);
-      const view = carried[index];
+      const view = carried?.[index];
       if (view !== undefined) assignProps(view, request);
       const element =
         view ?? (await this.#instantiate(level.route, request, index === entering.length - 1));
@@ -1130,7 +1130,7 @@ class AppRouter {
       }
     }
 
-    this.#carried.drop(entering.map((level) => level.element));
+    this.#carried?.drop(entering.map((level) => level.element));
 
     for (const [index, level] of entering.entries()) {
       const { route, request, element, paramsKey, data } = level;

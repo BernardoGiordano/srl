@@ -91,7 +91,7 @@ export async function verifyHttpArtifact(options) {
   const routePaths = new Set(served.documents.flatMap(({ path, fallback }) => (fallback ? [] : [path])));
   const judged = (options.refreshed === true || options.rendered === true) && !isRemoteReport(report);
   const shell = judged ? await readFile(within(artifactRoot, fallbackDocument(report).path), 'utf8') : '';
-  const ofBuild = judged ? renderedBy(shell, report.security.pins) : undefined;
+  const ofBuild = judged ? renderedBy(shell, report) : undefined;
   const admit = options.refreshed === true ? ofBuild : undefined;
   const admitPage = options.rendered === true ? ofBuild : undefined;
   const listed = options.pages === undefined ? null : new Set(options.pages);

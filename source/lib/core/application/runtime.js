@@ -21,7 +21,7 @@ import { configureI18n } from '@core/localization/i18n.js';
 import { loadManifest, useManifest } from '@core/remotes/mfe.js';
 import { runInScope, scoped, useScopeCarrier } from '@core/foundation/scope.js';
 import { defineTag } from '@core/elements/mount.js';
-import { holdInput } from '@core/elements/takeover.js';
+import { prepareTakeover } from '@core/elements/takeover.js';
 import { readJson } from '@core/foundation/json.js';
 import { pinned } from '@core/foundation/pins.js';
 import {
@@ -113,8 +113,9 @@ const startup = scoped(
  * request, each in an application scope of its own. The call then never returns there,
  * because what follows it belongs to a tab. ADR-0162.
  *
- * Before the first step, startup begins to hold what a visitor clicks and types in a
- * prerendered page, which has no handlers until its hosts take over. ADR-0161.
+ * A prerendered page has no handlers until its hosts take over. Its document already holds
+ * what a visitor clicks and types in the meantime, and startup begins to do so for a page
+ * that came without the rules. ADR-0161, ADR-0169.
  *
  * Every step that runs reports its duration on `steps` and as a `srl:startup:<step>`
  * User Timing measure.
@@ -177,7 +178,11 @@ async function start(spec) {
   const { configure, providers, ready, root } = spec;
 
   if (spec.environment !== undefined) useEnvironment(spec.environment);
-  if (pageEnvironment().documentElement !== null) holdInput();
+
+  // `configure` runs inside the caller's own call, so nothing waits without a reason.
+  const loading = pageEnvironment().documentElement === null ? undefined : prepareTakeover();
+  if (loading !== undefined) await loading;
+
   if (configure !== undefined) await step('configure', steps, () => hook(configure));
 
   const manifest = await step('manifest', steps, async () => {

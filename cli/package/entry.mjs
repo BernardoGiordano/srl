@@ -55,7 +55,7 @@ export async function bundleMembers(bundle) {
   return [...new Set(files)]
     .filter((file) => !isTestSource(file))
     .filter((file) => !bundle.excluded.some((path) => file === path || file.startsWith(path + sep)))
-    .filter((file) => file !== bundle.entry)
+    .filter((file) => file !== bundle.entry && !bundle.deferred.includes(file))
     .sort();
 }
 

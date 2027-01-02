@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { developmentMarkers, elementsOf } from '../delivery/document-reader.mjs';
+import { developmentMarkers, elementsOf, renderedBy } from '../delivery/document-reader.mjs';
 
 /** @param {string} body */
 const markers = (body) => developmentMarkers(elementsOf(`<!doctype html><html><head></head><body>${body}</body></html>`));
@@ -72,6 +72,26 @@ void test('what a visitor reads, or another site serves, is not a development fi
     '<img src="http://[">',
   ]) {
     assert.deepEqual(markers(body), [], body);
+  }
+});
+
+void test("a rendered page runs the build's rules ahead of the entry, and nothing else", () => {
+  const integrity = 'sha384-rules';
+  const report = /** @type {Parameters<typeof renderedBy>[1]} */ (
+    /** @type {unknown} */ ({
+      chunks: [{ path: 'assets/carried-1.js', facade: 'source/lib/core/elements/carried.js' }],
+      security: { pins: [{ path: '/assets/carried-1.js', integrity }] },
+    })
+  );
+  const map = '<script type="importmap">{}</script>';
+  const entry = '<script type="module" src="/assets/entry-1.js"></script>';
+  const rules = `<script type="module" crossorigin="" src="/assets/carried-1.js" integrity="${integrity}"></script>`;
+  const page = (/** @type {string} */ scripts) => `<head>${scripts}</head><app-root><p>a</p></app-root>`;
+  const judge = renderedBy(`<head>${map}${entry}</head><app-root></app-root>`, report);
+
+  assert.equal(judge(page(map + rules + entry)), null);
+  for (const scripts of [map + entry, map + entry + rules, map + rules.replace(integrity, 'sha384-other') + entry]) {
+    assert.equal(judge(page(scripts)), "its scripts are not the build's", scripts);
   }
 });
 

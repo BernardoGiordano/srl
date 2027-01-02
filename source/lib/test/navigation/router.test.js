@@ -2,6 +2,7 @@ import { html } from 'lit';
 import { SignalElement } from '@core/elements/signal-element.js';
 import { requestEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { defineComponent } from '@core/elements/component.js';
+import '@core/elements/carried.js';
 import { effect } from '@core/foundation/reactive.js';
 import {
   NAVIGATION_MEASURE,

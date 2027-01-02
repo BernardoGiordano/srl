@@ -8,6 +8,10 @@
 
 import { parse } from 'parse5';
 
+import { carriedScript } from './document-head.mjs';
+
+/** @import { ShellArtifactReport } from './artifact-report.mjs' */
+
 /**
  * One element. `text` joins the element's own text nodes, and `empty` says it has no
  * child at all. An SVG `xlink:href` keeps its prefix.
@@ -174,21 +178,31 @@ function markersInUrl(reference) {
  * Judges whether one build rendered a page, and says why not, or null. It serves a document
  * written again, one a refresh may withdraw, and a page rendered per request alike.
  *
- * A page's content is newer than the artifact, so it is judged by what it runs. Its scripts
- * must be the fallback's, which are the import map and the entry, so it belongs to this
- * build. Each module it preloads must carry the build's pin. Its root must hold a
- * render, because an empty one is the fallback. ADR-0159.
+ * A page's content is newer than the artifact, so it is judged by what it runs.
+ *
+ * - Its root must hold a render, because an empty one is the fallback.
+ * - Its scripts must be the fallback's, which are the import map and the entry, with the
+ *   build's rules for a rendered page ahead of the entry. Then it belongs to this build.
+ * - Each module it preloads must carry the build's pin. ADR-0159, ADR-0169.
  *
  * @param {string} shell The build's fallback
- * @param {ReadonlyArray<{ path: string, integrity: string }>} pins
+ * @param {Pick<ShellArtifactReport, 'chunks' | 'security'>} report
  * @returns {(html: string) => string | null}
  */
-export function renderedBy(shell, pins) {
-  const pinned = new Map(pins.map(({ path, integrity }) => [path, integrity]));
+export function renderedBy(shell, report) {
+  const pinned = new Map(report.security.pins.map(({ path, integrity }) => [path, integrity]));
+  const carried = carriedScript(report);
   const scripts = scriptsOf(elementsOf(shell));
+  if (carried !== null) {
+    const entry = scripts.findIndex(([attributes]) => attributes.some(([name, value]) => name === 'type' && value === 'module'));
+    scripts.splice(entry, 0, [carried.map(({ name, value }) => [name, value]), '']);
+  }
+  const expected = JSON.stringify(scripts);
   return (html) => {
     const elements = elementsOf(html);
-    if (scriptsOf(elements) !== scripts) return "its scripts are not the build's";
+    const root = elements.find(({ tagName }) => tagName === 'app-root');
+    if (root === undefined || root.empty) return 'it holds no render';
+    if (JSON.stringify(scriptsOf(elements)) !== expected) return "its scripts are not the build's";
     for (const { tagName, attributes } of elements) {
       const href = attributes.get('href') ?? '';
       if (
@@ -199,16 +213,16 @@ export function renderedBy(shell, pins) {
         return `it preloads ${href} without the build's pin`;
       }
     }
-    const root = elements.find(({ tagName }) => tagName === 'app-root');
-    return root === undefined || root.empty ? 'it holds no render' : null;
+    return null;
   };
 }
 
-/** @param {readonly DocumentElement[]} elements every script's attributes and text, in order */
+/**
+ * @param {readonly DocumentElement[]} elements
+ * @returns {Array<[attributes: Array<[string, string]>, text: string]>} every script, in order
+ */
 function scriptsOf(elements) {
-  return JSON.stringify(
-    elements
-      .filter(({ tagName }) => tagName === 'script')
-      .map(({ attributes, text }) => [[...attributes], text]),
-  );
+  return elements
+    .filter(({ tagName }) => tagName === 'script')
+    .map(({ attributes, text }) => [[...attributes], text]);
 }
