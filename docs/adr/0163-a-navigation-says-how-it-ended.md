@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2027-01-01
-- Affects: `source/lib/core/navigation/router.js`, `source/lib/core/navigation/head.js`, `source/lib/core/navigation/types.d.ts`, `cli/delivery/prerender.mjs`, `cli/delivery/refresh-documents.mjs`, `cli/server/worker.mjs`, `cli/server/renderer.mjs`
+- Affects: `source/lib/core/navigation/router.js`, `source/lib/core/navigation/head.js`, `source/lib/core/navigation/types.d.ts`, `cli/delivery/page-render.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/refresh-documents.mjs`, `cli/server/worker.mjs`, `cli/server/renderer.mjs`
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-24
-- Affects: `source/lib/core/elements/takeover.js`, `source/lib/core/elements/projection.js`, `source/lib/core/navigation/router.js`, `source/lib/core/application/runtime.js`, `cli/delivery/prerender.mjs`, `cli/dev/update-client.js`
+- Affects: `source/lib/core/elements/takeover.js`, `source/lib/core/elements/projection.js`, `source/lib/core/navigation/router.js`, `source/lib/core/application/runtime.js`, `cli/delivery/chrome-renderer.mjs`, `cli/dev/update-client.js`
 
 ## Context
 

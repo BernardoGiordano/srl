@@ -106,6 +106,8 @@ one build names every route that failed, with the error its resolver or its page
   first one doesn't name a file the build emits, such as `assets`.
 - The navigation ends on the same path. A route that redirects has no document, and neither
   has one whose guard sends a signed-out visitor away, because a prerender has no session.
+- The page stays. One that calls `location.assign()`, sets `location.href` or reloads has left,
+  and the error says where it went.
 - The navigation succeeds. The page reaches only the artifact and the upstreams `--proxy`
   names, so a resolver that reads an API fails without that flag.
 - The page answers less than 400. A file server sends every document with 200, so a record
@@ -239,17 +241,29 @@ a route, and a host can't list its documents, so open that page yourself.
 ## Without Chrome
 
 `--renderer node` renders the routes in Node, for `srl build` and `srl prerender`. It runs
-the same chunks over a DOM of the toolchain's own and writes the same documents. On
-santella.dev's 54 routes it takes 2.5 s and 160 MB, and Chrome 4.9 s and 475 MB.
+the same chunks over a DOM of the toolchain's own. On santella.dev's 54 routes it takes 2.5 s
+and 160 MB, and Chrome 4.9 s and 475 MB.
 
 ```bash
 npx srl prerender --artifact dist/web --out /srv/site --route /blog \
   --proxy /api/=http://127.0.0.1:8001 --renderer node
 ```
 
-Chrome is the default. Nothing is laid out in Node, so a component that measures itself
-sees an empty box. A route that needs a browser API the DOM lacks fails and names it. A
-build with Node doesn't check how each page goes live.
+Chrome is the default. The toolchain's tests render every element of the collection in both
+and compare the documents. They are the same, except in this.
+
+| In Node | What the document shows |
+|---|---|
+| Nothing is laid out. | A component that measures itself sees an empty box. An open combobox, filter or column chooser holds another position, which no visitor sees, because a browser shows a popover only once the page is live. |
+| No image loads. | `ui-avatar` shows a picture that is missing, and its initials once the page is live. |
+| An inline style keeps the text your code wrote. | A browser writes `margin: 0px` for `margin: 0`, and drops a value it can't parse. |
+| `childNodes` and `children` don't follow later changes. | Read them again after you add or remove a node. |
+| A read resolves once its whole answer has arrived. | A page that waits for an endless answer never settles, and the route fails. Use `EventSource`, which stays quiet. |
+| Some browser APIs are missing, such as `XMLHttpRequest`, `getSelection()`, `DOMParser`, `indexedDB` and a field's `checkValidity()`. | The route fails, and the error names the API. Call it from an event handler, which runs only in the browser. |
+
+A build with Node doesn't check how each page goes live.
+[ADR-0166](../adr/0166-chrome-and-node-are-adapters-of-one-renderer.md) lists what both
+renderers share, and what each of them can't do.
 
 ## Rendering on a server
 
@@ -342,6 +356,11 @@ The server's log has a line for each load that failed and each thread that stopp
   needs a router.
 - A page reads the upstreams with the visitor's cookie, `Authorization` and language, and
   can't write to them. It can't name any other origin.
+- A read follows a redirect as the browser does, and each step has to stay on your origin. A
+  `Location` on another site rejects the read. So does one that names the upstream's own
+  address, which your API writes when it builds absolute URLs from `Host`.
+- A cookie an upstream sets is in the page's next read, and the visitor gets it with the
+  response. A session your API renews during a render stays valid, even when the page fails.
 - The status is the one the matched route names with [`status`](routing.md#the-http-status),
   or 200. A guard's redirect is a 302.
 - A URL that [names nothing](routing.md#a-url-that-names-nothing) is a 404 with the
@@ -349,6 +368,12 @@ The server's log has a line for each load that failed and each thread that stopp
   exist, and a malformed URL such as `/posts/%E0%A4%A`. The browser takes the page over like
   any other.
 - A page that fails is a 500 with the fallback, which the browser can still start.
+- A page that leaves for another document, such as an identity provider, is a 200 with the
+  fallback. The browser starts the application, which leaves again and keeps what it saves on
+  the way, such as the state of a sign-in.
+- Markup given as text, such as `element.innerHTML = text`, throws, as it does in the browser
+  under the policy every build carries. So does a name for an element or an attribute that
+  isn't one. Visitor data can't become markup that way.
 - The server's log says why a page failed or named nothing, in a line that starts with
   `render:` and the path. The response never says it.
 - A redirect's `Location` is a path with its query and hash. It names no scheme or host, so
@@ -408,17 +433,15 @@ renderer and the reasons.
 
 | In a page | What to do |
 |---|---|
-| A page that leaves for another origin, such as an identity provider, answers 500. | Do nothing. The browser starts the application from that answer, and the application leaves again. |
-| An upstream's `Set-Cookie` doesn't reach the visitor. | Renew a session in a request the browser makes. |
-| A read follows an upstream's redirect to any origin, without the visitor's cookie. | Name only upstreams you run, and don't let one redirect to a URL a visitor chose. |
+| A page can't see a cookie whose `Path` it isn't under, such as `/api`, because the browser doesn't send it with the page's request. | Set the session's cookie with `Path=/`. |
 | A Remote doesn't render. Its route shows what the shell draws around it. | Do nothing. The browser mounts it. |
-| A component that measures itself sees an empty box. A page that calls a browser API the DOM lacks, such as `showModal()`, answers 500. | Call it from an event handler, which runs only in the browser. |
-| The DOM accepts an element or attribute name that a browser refuses, and writes it into the page. | Don't build a name from a visitor's data. |
+| A page differs from the browser's where [a page without Chrome](#without-chrome) does. One that calls a browser API the DOM lacks answers 500. | Call it from an event handler, which runs only in the browser. |
 | The application reads its data on the server, and again when it starts in the browser. | Plan the API for both reads. |
 
 | In the server | What to do |
 |---|---|
 | A page that computes for more than 2 seconds at a stretch answers 500. | Compute it ahead, or in the API. |
+| A page whose thread stops is rendered again with the cookies its visitor sent. A cookie an upstream set in the first try is lost. | Let your API accept the session it has just replaced for a few seconds, as concurrent reads need anyway. |
 | A page that never yields delays the pages beside it by about 3 seconds, each time somebody asks for it. | Look for `a page held it` in the log, and fix the page. |
 | A server whose modules alone fill half of `memory` starts a new thread every 5 seconds. | Raise `memory`. |
 | The package has no types for its server modules, so a strict type check of your server reports errors inside `@srljs/cli`. | Leave the server's file out of `include` in `tsconfig.json`. |

@@ -57,6 +57,10 @@ HTTP at their boundary. Use the shared settling helper and manual clock
 rather than timing guesses. [Writing tests](docs/guide/testing.md) has the
 test conventions.
 
+`cli/test/renderer-parity.test.mjs` renders the collection in Chrome and in
+Node. A new element, or a new input of one, needs a state in
+`cli/test/fixtures/artifact-parity`, and the suite names the one it misses.
+
 The [editor guide](docs/guide/editor-support.md#installed-editor-checks)
 explains conformance runs against installed VS Code and WebStorm clients.
 

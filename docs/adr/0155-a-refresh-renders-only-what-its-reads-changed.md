@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-20
-- Affects: `cli/delivery/render-record.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/refresh-documents.mjs`, `cli/bin/srl.mjs`, `source/lib/core/preferences/persistence.js`
+- Affects: `cli/delivery/render-record.mjs`, `cli/delivery/page-render.mjs`, `cli/delivery/chrome-renderer.mjs`, `cli/delivery/refresh-documents.mjs`, `cli/bin/srl.mjs`, `source/lib/core/preferences/persistence.js`
 
 ## Context
 

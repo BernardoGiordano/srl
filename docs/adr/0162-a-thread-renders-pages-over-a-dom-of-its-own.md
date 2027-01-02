@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-24
-- Affects: `cli/server/dom.mjs`, `cli/server/page.mjs`, `cli/server/worker.mjs`, `cli/server/renderer.mjs`, `cli/delivery/prerender.mjs`, `source/lib/core/application/runtime.js`, `source/lib/core/navigation/router.js`, `source/lib/core/preferences/persistence.js`
+- Affects: `cli/server/dom.mjs`, `cli/server/page.mjs`, `cli/server/worker.mjs`, `cli/server/renderer.mjs`, `source/lib/core/application/runtime.js`, `source/lib/core/navigation/router.js`, `source/lib/core/preferences/persistence.js`
 
 ## Context
 
@@ -40,12 +40,17 @@ what happens when one fails ([ADR-0165](0165-a-pool-owns-the-threads-that-render
 
 - `dom.mjs` holds the tree, custom elements with their reactions, templates, events and
   HTML in and out. parse5 reads the HTML. A selector it doesn't know throws. Nothing is
-  laid out, so every box is empty and no observer fires.
+  laid out, so every box is empty and no observer fires. Form controls are in `controls.mjs`,
+  and dialogs and popovers in `overlays.mjs`.
+- Chrome is the reference. `cli/test/renderer-parity.test.mjs` renders the whole collection in
+  both, and lists each gap with what it costs
+  ([ADR-0166](0166-chrome-and-node-are-adapters-of-one-renderer.md)).
 - `page.mjs` gives each request a page. `document`, `location`, `history`, `fetch`,
   `performance` and the timers answer for the page whose work is running, which an
   `AsyncLocalStorage` carries. The library's scope sits on the same page.
-- A page reads its own origin only. A path under an upstream's prefix goes there with the
-  visitor's cookie, authorization and language. A write gets a 405 (ADR-0149).
+- A page reads its own origin only, and so does each redirect it follows. A path under an
+  upstream's prefix goes there with the visitor's cookie, authorization and language. A write
+  gets a 405 (ADR-0149).
 - `startApplication` hands its spec to the thread, under `Symbol.for('srl.server')`, and
   doesn't return there. The thread then runs startup once per page. What follows the call
   in `main.js` never runs on a server.
@@ -54,7 +59,8 @@ what happens when one fails ([ADR-0165](0165-a-pool-owns-the-threads-that-render
   new thread takes over every 20 routes. Chrome stays the default.
 - `createRenderer({ artifactRoot, upstreams })` answers a `Request` with a `Response`. Its
   pages share one copy of the modules in each thread. A page that fails answers 500 with the
-  fallback, which the browser can still start.
+  fallback, which the browser can still start. One that leaves for another document answers
+  200 with it, and the browser leaves (ADR-0166).
 - A shared module evaluates outside any page, the entry and every lazy chunk alike. It
   evaluates once and keeps what it read, so it must not read as the visitor whose page
   asked for it first. A resting page answers it, as the table below says. The page that

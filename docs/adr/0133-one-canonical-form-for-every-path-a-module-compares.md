@@ -77,6 +77,9 @@ The callers follow it.
   upstream, and the reads that become a document's hints and its render record. The
   service worker is a classic script, so it repeats the rule for the pages it asks for and
   keeps.
+- A page on a server can't take an address on another origin. `history.pushState` throws for
+  one, as in a browser. A page that leaves for another site answers with the application and no
+  `Location` (ADR-0166).
 
 ## Consequences
 

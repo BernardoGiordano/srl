@@ -43,7 +43,8 @@ Nine alternatives lost.
 ## Decision
 
 `renderPool(job, limits)` in `cli/server/pool.mjs` starts, limits, retires and replaces the
-threads. Its interface is `render(request, signal)` and `close()`. `createRenderer` and
+threads. Its interface is the one every renderer has, `render(request, signal)` and `close()`
+([ADR-0166](0166-chrome-and-node-are-adapters-of-one-renderer.md)). `createRenderer` and
 `srl prerender --renderer node` both render through it.
 
 **Starting**

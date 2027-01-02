@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-13
-- Affects: `cli/origin/forwarding.mjs`, `cli/dev/serve.mjs`, `cli/server/host.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/build.mjs`, `cli/bin/srl.mjs`
+- Affects: `cli/origin/forwarding.mjs`, `cli/dev/serve.mjs`, `cli/server/host.mjs`, `cli/server/page.mjs`, `cli/delivery/chrome-renderer.mjs`, `cli/delivery/render-record.mjs`, `cli/delivery/build.mjs`, `cli/bin/srl.mjs`
 
 ## Context
 
@@ -31,8 +31,8 @@ Five alternatives lost.
 
 ## Decision
 
-`cli/origin/forwarding.mjs` owns the forwarding rule, and each adapter enters it through
-its own `route`.
+`cli/origin/forwarding.mjs` owns the forwarding rule. An origin enters it through a `route`
+of its own, and code without a socket through `forwardRead`.
 
 - `parseUpstream` reads `<prefix>=<origin>`, and `upstreamFor` matches a prefix on a
   segment boundary. `forwarding(upstreams, options)` returns an origin `route` hook, an
@@ -49,6 +49,14 @@ its own `route`.
   `prerenderStage(routes, { upstreams })` receives the list.
 - The prerender's forwarding is read-only. Any method but GET and HEAD, and any upgrade,
   gets a 405, and the upstream never sees it.
+- `forwardRead(upstreams, request)` gives a page rendered in Node the answers that a read-only
+  `route` gives a page in Chrome. The prefix, the 405, the 502 and the line in the log are the
+  same values. An upstream's redirect and its `Set-Cookie` come back untouched, and the page's
+  own `fetch` follows the one and keeps the other, as a browser does (ADR-0166).
+- The render record asks its reads through the same function that `forwardRead` sends them
+  with (ADR-0155).
+- Such a read shares the connections Node keeps open. It can be lost on one that the upstream
+  is closing, and then reads as an upstream that didn't answer.
 - A `route` hook given to `prerenderStage` runs before the upstreams.
 - A route under a forwarded prefix fails the build, because the page never loads there.
 - A failed route names each upstream that didn't answer.
@@ -59,7 +67,7 @@ its own `route`.
 - The upstream at build time is the deployer's choice. A local API gives local data. A
   public API gives what visitors see, as of the build.
 - Chrome still resolves only the origin's host. The build process reaches the upstream.
-- A prerender sends no cookie, so every page renders as a signed-out visitor.
+- A prerender starts with no cookie, so every page renders as a signed-out visitor.
 - A page whose navigation needs a write fails its navigation.
 - Reopen this if a page needs a write to render, or if an application needs a prefix
   rewritten, which nginx would then have to repeat.

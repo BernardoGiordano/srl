@@ -80,7 +80,10 @@ boundaries have one production implementation and a test adapter.
 | The mounts `/lib/`, `/components/` and the specifiers they serve | `source/package.json` — the library declares them; `cli/package/interface.mjs` reads them for the dev server, the test runner, the benchmark origin and the delivery tooling |
 | How a prerendered page becomes live, and what it loses | `source/lib/core/elements/takeover.js` |
 | What a host sends with a built artifact, and which document answers a URL no file has | `cli/server/host.mjs` reads it from the artifact's report; `srl preview`, a production Node server, the artifact test origin and the benchmark origin serve by it |
-| How a page renders without a browser | `cli/server/` — `dom.mjs` (the DOM), `page.mjs` (one page's globals), `worker.mjs` (one thread), `pool.mjs` (all of them), `renderer.mjs` (the interface) |
+| What a page's render is, whichever renderer runs it | `cli/delivery/page-render.mjs` — the interface, which render may become a document, and how the document is written; `chrome-renderer.mjs` beside it and `cli/server/pool.mjs` are its two adapters |
+| How a page renders without a browser | `cli/server/` — `dom.mjs` (the DOM), with `controls.mjs`, `overlays.mjs`, `events.mjs`, `names.mjs`, `selectors.mjs`, `style.mjs` and `trusted-types.mjs`; `page.mjs` (one page's globals) and `cookies.mjs`; `worker.mjs` (one thread), `pool.mjs` (all of them), `renderer.mjs` (a server's answers) |
+| Where a page rendered in Node may differ from Chrome's | `GAPS` in `cli/test/renderer-parity.test.mjs` |
+| How a request reaches an upstream | `cli/origin/forwarding.mjs` — an origin's `route`, and `forwardRead` for a page rendered in Node |
 | How a URL becomes a file, and what may answer a request that has none | `cli/origin/index.mjs` — mounts, the traversal refusal, the directory index and the history fallback; the dev server, the host of a built artifact, the prerender, the benchmark origin, the artifact test origin and the test runner preset are adapters over it |
 | How a project's component tests reach the library and the application | `cli/testing/web-test-runner.mjs`, the preset `srl new` projects and this repository both run |
 | Which directories are applications, and where the repository's root is | `cli/layout.mjs` |

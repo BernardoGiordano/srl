@@ -181,6 +181,11 @@ both rules.
   with an empty outlet. Take `status` off an error page you prerender for your host.
 - Update a script that matches `its navigation failed.` in the build's output. The line now
   goes on with the cause.
+- Look at what a page rendered per request reads. A read no longer follows a redirect to
+  another origin, and a cookie your API sets during a render now reaches the visitor. A page
+  that leaves for another site answers 200 with the fallback, where it answered 500. Text
+  assigned to `innerHTML` throws on the server too
+  ([What a page reads and answers](rendering.md#what-a-page-reads-and-answers)).
 - Replace a Node server you wrote around `createRenderer()` with
   [`serveArtifact()`](rendering.md#the-server). It also serves the files, sends their headers
   and forwards the API.

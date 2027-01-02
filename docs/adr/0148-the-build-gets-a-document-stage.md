@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-13
-- Affects: `cli/delivery/build.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/artifact-report.mjs`, `cli/test/support/artifact-origin.mjs`, `source/lib/core/navigation/router.js`, `cli/package.json`
+- Affects: `cli/delivery/build.mjs`, `cli/delivery/prerender.mjs`, `cli/delivery/chrome-renderer.mjs`, `cli/delivery/artifact-report.mjs`, `cli/test/support/artifact-origin.mjs`, `source/lib/core/navigation/router.js`, `cli/package.json`
 
 ## Context
 
@@ -70,7 +70,9 @@ The shell build seals the fallback, then runs one document stage, then checks.
 - `options.upstreams` forwards a page's reads, and `srl build --proxy` sets it
   (ADR-0149). `options.route` is an origin `route` hook for any other request beyond
   the artifact.
-- `launchChrome` lives in `prerender.mjs`, and test support re-exports it.
+- Chrome is driven in `chrome-renderer.mjs`, which is one of two renderers the stage can use
+  ([ADR-0166](0166-chrome-and-node-are-adapters-of-one-renderer.md)). Its `launchChrome` is
+  the one the tests launch too.
   `puppeteer-core` and `chrome-launcher` are optional peers of `@srljs/cli`, loaded only
   when a build prerenders.
 
@@ -92,4 +94,4 @@ The shell build seals the fallback, then runs one document stage, then checks.
   ([ADR-0158](0158-the-fallback-has-its-own-file.md)).
 - `--prerender` can't be combined with `--compose-from` or `--remote`. A composition
   keeps the documents its source report names and rewrites the map in each.
-- A renamed measure must change `prerender.mjs` too, or every prerender times out.
+- A renamed measure must change `page-render.mjs` too, or every prerender times out.

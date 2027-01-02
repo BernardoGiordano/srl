@@ -72,7 +72,7 @@ const ABSENT = [
  */
 const GAPS = [
   {
-    effect: 'Nothing is laid out. An open panel is placed as if its anchor were empty, and moves once the page is live.',
+    effect: 'Nothing is laid out. An open panel is placed as if its anchor were empty, and again once the page is live.',
     cases: [
       '/combobox: open',
       '/combobox: open on several, the chosen ones hidden',

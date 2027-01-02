@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-24
-- Affects: `cli/delivery/prerender.mjs`, `cli/delivery/refresh-documents.mjs`, `cli/delivery/build.mjs`
+- Affects: `cli/delivery/prerender.mjs`, `cli/delivery/chrome-renderer.mjs`, `cli/delivery/refresh-documents.mjs`, `cli/delivery/build.mjs`
 
 ## Context
 
