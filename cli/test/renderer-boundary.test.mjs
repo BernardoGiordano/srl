@@ -14,6 +14,11 @@ const CLI = join(REPO, 'cli');
 const CHROME = 'delivery/chrome-renderer.mjs';
 const NODE = ['server/pool.mjs', 'server/worker.mjs', 'server/page.mjs', 'server/renderer.mjs', 'server/host.mjs'];
 
+/** A module without its comments. @param {string} file */
+async function sourceOf(file) {
+  return (await readFile(join(CLI, file), 'utf8')).replace(/\/\*[\s\S]*?\*\//gu, '').replace(/^\s*\/\/.*$/gmu, '');
+}
+
 /**
  * The modules each module of the toolchain loads, by their path under `cli/`. A worker
  * thread's module counts, and so does one loaded on demand.
@@ -27,7 +32,7 @@ async function loads() {
   return new Map(
     await Promise.all(
       files.map(async (file) => {
-        const source = (await readFile(join(CLI, file), 'utf8')).replace(/\/\*[\s\S]*?\*\//gu, '').replace(/^\s*\/\/.*$/gmu, '');
+        const source = await sourceOf(file);
         const named = source.matchAll(/(?:\bfrom|\bimport\s*\(?|\bnew URL\()\s*'(\.[^']+\.mjs)'/gu);
         return /** @type {const} */ ([
           file,
@@ -57,6 +62,20 @@ void test('neither renderer loads the other', async () => {
   const chrome = [...reachable(graph, CHROME)];
   assert.ok(chrome.includes('delivery/page-render.mjs'));
   assert.deepEqual(chrome.filter((file) => file.startsWith('server/')), []);
+});
+
+void test('a server loads parse5 and the library, and no other package', async () => {
+  const graph = await loads();
+  /** @param {string} from */
+  const packages = async (from) => {
+    const sources = await Promise.all([...reachable(graph, from)].map((file) => sourceOf(file)));
+    const named = sources.flatMap((source) => [...source.matchAll(/(?:\bfrom|\bimport\s*\(?)\s*'((?:@[\w-]+\/)?[\w-]+)(?:\/[\w./-]+)?'/gu)]);
+    return [...new Set(named.map(([, name]) => String(name)))].sort();
+  };
+  for (const file of NODE) assert.deepEqual((await packages(file)).filter((name) => !['@srljs/core', 'parse5'].includes(name)), [], file);
+
+  // `srl prerender` loads Chrome's two packages only when it drives Chrome.
+  assert.deepEqual(await packages('delivery/refresh-documents.mjs'), ['@srljs/core', 'chrome-launcher', 'parse5', 'puppeteer-core']);
 });
 
 void test('no module of the toolchain loads itself through another', async () => {

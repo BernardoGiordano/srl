@@ -17,7 +17,7 @@
  *
  * So this builds the layout instead of assuming it. tools/fixtures/installed-layout.mjs
  * packs both workspaces and installs them the way a consumer does. The probe then does
- * seven things.
+ * eight things.
  *
  *   1. Runs the published `srl new` from a launcher install, as `npx @srljs/cli new`
  *      does, and installs the project from the manifest it wrote. The install refuses
@@ -38,7 +38,9 @@
  *      in the program where a declaration belongs. ADR-0066.
  *   6. Typechecks every module of the CLI the shipped documentation names, and every
  *      sample that imports one, under `strict`. ADR-0171.
- *   7. Reads the documentation each package ships. Every relative link resolves inside
+ *   7. Deploys the built artifact with the commands the delivery guide gives, and asks the
+ *      server for a page there. ADR-0067.
+ *   8. Reads the documentation each package ships. Every relative link resolves inside
  *      its package, and every record the package cites is in its own docs/adr/.
  *      ADR-0121.
  *
@@ -51,7 +53,7 @@
  */
 
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -496,6 +498,48 @@ async function toolchainTypes(project) {
   );
 }
 
+/** What the deployed server runs. It hosts the artifact, asks for a page and ends. */
+const DEPLOYED = `import { serveArtifact } from '@srljs/cli/server/host.mjs';
+
+const site = await serveArtifact({ artifactRoot: 'dist/${APP}', origin: 'https://example.com', render: true });
+const page = await fetch(site.url, { headers: { Accept: 'text/html' } });
+const html = await page.text();
+await site.close();
+if (page.status !== 200 || !html.includes('<${COMPONENT}')) throw new Error(\`\${page.status}: \${html}\`);
+`;
+
+/** The guide's commands that copy a server and what it needs into `deploy/`. */
+const DEPLOY = /^```bash\n(mkdir -p deploy\/.*?)^```$/msu;
+
+/**
+ * Deploy the project as the delivery guide says, with three packages and no install, and
+ * render a page there. The commands are read from the installed guide, so they run as a
+ * reader copies them.
+ *
+ * @param {string} project
+ * @returns {Promise<Diagnostic>}
+ */
+async function deployedServer(project) {
+  const guide = await readFile(join(project, 'node_modules', '@srljs', 'cli', 'docs', 'guide', 'delivery.md'), 'utf8');
+  const commands = DEPLOY.exec(guide)?.[1];
+  if (commands === undefined) return refuse('pack/no-deploy', 'the delivery guide has no commands that fill deploy/.');
+  try {
+    // Outside the project, where no directory above holds its node_modules.
+    const deploy = await mkdtemp(join(tmpdir(), 'srl-deploy-'));
+    try {
+      await run('sh', ['-ec', commands], { cwd: project });
+      await rename(join(project, 'deploy'), join(deploy, 'site'));
+      await writeFile(join(deploy, 'site', 'start.mjs'), DEPLOYED);
+      await run(process.execPath, ['start.mjs'], { cwd: join(deploy, 'site'), timeout: 60_000 });
+    } finally {
+      await rm(deploy, { recursive: true, force: true });
+    }
+  } catch (cause) {
+    return refuse('pack/deploy-failed', `a server deployed as the delivery guide says did not render a page:\n\n${indent(message(cause))}`);
+  }
+  return info('pack/deploy', 'a server renders a page on the three packages the delivery guide copies', { group: GROUP });
+}
+
 /** The installed packages, by the directory name under node_modules/@srljs. */
 const PACKAGES = ['core', 'cli'];
 
@@ -776,6 +820,10 @@ async function check(project) {
   /* ── The toolchain's public modules carry their types ─────────────────── */
 
   found.push(await toolchainTypes(project));
+
+  /* ── A server runs where the guide deploys it ─────────────────────────── */
+
+  found.push(await deployedServer(project));
 
   /* ── Each package carries its documentation ──────────────────────────── */
 

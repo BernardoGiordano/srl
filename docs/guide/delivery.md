@@ -315,6 +315,26 @@ process.once('SIGTERM', () => void site.close());
 The module is new in 1.3 and stable as shown. It is experimental with `render: true`.
 [ADR-0164](../adr/0164-one-module-hosts-an-artifact.md) records the host.
 
+#### What the server needs installed
+
+`@srljs/cli` also brings the build's tools, mostly TypeScript and Vite. A server runs neither.
+
+| On the server | Size | How |
+|---|---|---|
+| The whole install | About 70 MB | List `@srljs/cli` under `dependencies`, and run `npm ci --omit=dev`. |
+| `@srljs/cli`, `@srljs/core` and `parse5` | About 7 MB | Copy the three from the install that built the artifact. |
+
+The copy fits a server that imports nothing else. It is enough for `serveArtifact`, with
+`render` too, and for `srl prerender` and `srl pages` with `--renderer node`. This one is for
+npm's layout, where pnpm keeps links instead.
+
+```bash
+mkdir -p deploy/node_modules/@srljs
+cp -R node_modules/@srljs/cli node_modules/@srljs/core deploy/node_modules/@srljs/
+cp -R node_modules/parse5 deploy/node_modules/
+cp -R package.json server.mjs dist deploy/
+```
+
 ### In nginx
 
 nginx knows nothing of the artifact, so its configuration repeats what `artifact.json` says.
