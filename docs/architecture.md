@@ -81,6 +81,7 @@ boundaries have one production implementation and a test adapter.
 | How a prerendered page becomes live, and what it loses | `source/lib/core/elements/takeover.js` |
 | What a host sends with a built artifact, and which document answers a URL no file has | `cli/server/host.mjs` reads it from the artifact's report; `srl preview`, a production Node server, the artifact test origin and the benchmark origin serve by it |
 | What a page's render is, whichever renderer runs it | `cli/delivery/page-render.mjs` — the interface, which render may become a document, and how the document is written; `chrome-renderer.mjs` beside it and `cli/server/pool.mjs` are its two adapters |
+| Which pages an application has | `pages` on a route in `source/lib/core/navigation/types.d.ts`; `cli/delivery/page-list.mjs` asks for them inside the running page, and the build, a refresh, `srl pages` and `verify-http` read the answer |
 | How a page renders without a browser | `cli/server/` — `dom.mjs` (the DOM), with `controls.mjs`, `overlays.mjs`, `events.mjs`, `names.mjs`, `selectors.mjs`, `style.mjs` and `trusted-types.mjs`; `page.mjs` (one page's globals) and `cookies.mjs`; `worker.mjs` (one thread), `pool.mjs` (all of them), `renderer.mjs` (a server's answers) |
 | Where a page rendered in Node may differ from Chrome's | `GAPS` in `cli/test/renderer-parity.test.mjs` |
 | How a request reaches an upstream | `cli/origin/forwarding.mjs` — an origin's `route`, and `forwardRead` for a page rendered in Node |

@@ -157,6 +157,67 @@ A page can also draw its own "not found" view. Let the resolver return null, and
 
 [ADR-0163](../adr/0163-a-navigation-says-how-it-ended.md) records the rules.
 
+## The pages a route has
+
+A page can be rendered ahead only when somebody knows its URL. `pages` says which pages a
+route has, so `srl build --pages` can render them all
+([Pages on a list](rendering.md#pages-on-a-list)).
+
+```js
+[
+  { path: '', component: HomePage, pages: true },
+  {
+    path: 'blog/:slug',
+    load: () => import('./post-page.js').then((m) => m.PostPage),
+    resolve: { post: postBySlug },
+    pages: async ({ signal }) => {
+      const posts = await inject(API_CLIENT).get('/posts', undefined, signal);
+      return posts.map(({ slug }) => ({ slug }));
+    },
+  },
+  { path: 'login', component: LoginPage },
+]
+```
+
+| `pages` | What it says |
+|---|---|
+| `true` | The route has one page. Its path has no params, or its parents give them. |
+| An array, such as `[{ slug: 'hello' }, { slug: 'world' }]` | One page for each entry, which holds the params by name. |
+| `false` | The route has no page now. |
+| A function | One of the above, or a promise of it. |
+| Nothing, as for `/login` above | The route is on no list. |
+
+- A function receives `route`, the `params` its parents gave, and a `signal` to pass to
+  `fetch`. It runs in the application once `ready` has settled, so it may call `inject`.
+- It reads your API as a prerendered page does, which is with GET, without a session, and only
+  under a prefix that `--proxy` names. It must list what anybody may see.
+- An empty array fails the list. An API that is broken can answer with one, and a refresh would
+  then remove every page. Return `false` when the route really has none.
+- What a wildcard captures is `rest`, as in `{ path: 'docs/*', pages: [{ rest: 'guide/intro' }] }`.
+- Neither guards nor resolvers run for the list. Each page still has to meet
+  [what a route needs](rendering.md#what-a-route-needs) when it is rendered.
+
+A parent gives the params of its own path, and each child is then asked once for each of them.
+A parent is no page by itself.
+
+```js
+{
+  path: 'docs/:version',
+  pages: [{ version: '1' }, { version: '2' }],
+  children: [
+    { path: '', component: DocsHome, pages: true },
+    { path: ':page', component: DocsPage, pages: ({ params, signal }) => pagesOf(params.version, signal) },
+  ],
+}
+```
+
+The function ships to the browser with the rest of the route, and the browser never calls it.
+Anybody can read it there, so it must hold no secret, such as the address of an endpoint you
+count on nobody finding. A long one can stay out of the first load in a module of its own, as
+`pages: (context) => import('./page-lists.js').then((m) => m.posts(context))`.
+
+[ADR-0167](../adr/0167-an-application-lists-its-own-pages.md) records the rules.
+
 ## The HTTP status
 
 A page [rendered on a server](rendering.md#rendering-on-a-server) answers with the status its

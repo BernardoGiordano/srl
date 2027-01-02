@@ -77,8 +77,10 @@ after a deploy.
 ## Consequences
 
 - This reopens ADR-0151's "The caller decides which routes an edit touched." With a
-  record, the caller names every route and says that something changed. ADR-0038 holds,
-  because the toolchain observes reads and still declares no routes.
+  record, the caller names every route and says that something changed. With `--pages` it
+  names none. The record then keeps the application's list with the reads behind it, so an
+  unchanged list costs those reads and no start of the application
+  ([ADR-0167](0167-an-application-lists-its-own-pages.md)).
 - Each read is asked twice while the prerender records. The build doesn't record.
 - A page must follow from its reads and the clock. A render that uses `Math.random` or
   storage changes without the record seeing it.

@@ -61,8 +61,10 @@ the same elements, so text can't stand in for them.
 - A deployment that refreshes can be checked at any time, not only after a deploy.
 - The check proves which code a refreshed document runs. It doesn't prove its text, its
   title or its data.
-- A document added by a refresh isn't in the report, and no host lists its documents, so
-  nothing checks it.
+- A document added by a refresh isn't in the report, and no host lists its documents. With
+  `--pages` the check asks the application for its list, so it finds each page a refresh added
+  and each one it withdrew ([ADR-0167](0167-an-application-lists-its-own-pages.md)). Nothing
+  checks a route that was only named with `--route`.
 - A page's text, links, `alt`, `<meta>` tags and JSON-LD may name any path. So may a
   custom element's attributes, because the browser fetches nothing for them.
 - Another origin's `/src/` or `/lib/` passes the build. Only a loopback address counts as

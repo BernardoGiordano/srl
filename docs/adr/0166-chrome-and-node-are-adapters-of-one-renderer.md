@@ -51,6 +51,7 @@ document, the clock watcher, and the words that say why a page has no document.
 | Call | What it does |
 |---|---|
 | `render({ url, headers }, signal)` | Resolves to a `PageRender` once the navigation ended and the render settled. Rejects when the page gave no answer, and with a `PageLeftError` when it left for another document. |
+| `pages({ url, headers })` | Starts the application and resolves to the pages its routes list ([ADR-0167](0167-an-application-lists-its-own-pages.md)). |
 | `checkTakeover(route, html)` | Loads a finished document as a first visit and resolves to what its takeover lost (ADR-0161). |
 | `close()` | Ends the renderer. |
 

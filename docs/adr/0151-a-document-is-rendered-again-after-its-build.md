@@ -61,11 +61,12 @@ answers from.
 - The machine that refreshes needs Node, `@srljs/cli` and the whole artifact with its
   report. It also needs Chrome and the two prerender peers, unless it renders with
   `--renderer node` ([ADR-0162](0162-a-thread-renders-pages-over-a-dom-of-its-own.md)).
-- The caller decides which routes an edit touched. The toolchain knows no routes
-  (ADR-0038). With a render record, the caller names every route and the command finds
+- The caller decides which routes an edit touched, or asks for the application's own list with
+  `--pages` ([ADR-0167](0167-an-application-lists-its-own-pages.md)). With a render record, the caller names every route and the command finds
   the ones whose reads changed
   ([ADR-0155](0155-a-refresh-renders-only-what-its-reads-changed.md)).
-- Removing a document is the caller's, as deleting `<route>/index.html`.
+- Removing the document of a route the caller names is the caller's, as deleting
+  `<route>/index.html`. With `--pages` the command removes the page that left the list.
 - Whatever made a failed route render still holds at the next refresh, because its
   document and its record entry are the old ones. So it renders again, and a caller
   needs no retry of its own.

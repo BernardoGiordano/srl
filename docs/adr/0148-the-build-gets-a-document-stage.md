@@ -82,7 +82,9 @@ The shell build seals the fallback, then runs one document stage, then checks.
   fallback, so ADR-0144's one-map rule holds without a second write.
 - A prerendered page sees an API only through `--proxy`. Without one, a route whose
   resolvers read an API fails its navigation.
-- The route list is declared, because the project model holds no routes (ADR-0038).
+- The route list is declared, because the project model holds no routes (ADR-0038). A command
+  names the routes, or the application lists them and `--pages` asks for the list
+  ([ADR-0167](0167-an-application-lists-its-own-pages.md)).
 - A prerendered document is as old as its build, until `srl prerender` renders it again
   (ADR-0151). Takeover redraws live data.
 - The build machine's clock and timezone reach the render. Its colour scheme doesn't,

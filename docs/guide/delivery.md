@@ -365,6 +365,10 @@ npx srl verify-http dist/web https://example.com
   holds a render, and lists the routes that differ.
   [ADR-0159](../adr/0159-a-refreshed-document-is-verified-by-what-it-runs.md) records the
   rule.
+- `--pages`, with `--refreshed`, is for a host whose refreshes follow the application's
+  [list of pages](rendering.md#pages-on-a-list). It asks the application for the list, through
+  the `--proxy` you give it. Each page on the list must have a document, and a page that left it
+  must have none. The result lists the pages refreshes `added` and `withdrawn`.
 - `--rendered` is for a host that renders pages. An unknown path must then answer with a page
   of this build, and so must `/` unless you prerender it. The result prints their status, so
   you see whether an unknown path is a 404.
@@ -373,7 +377,7 @@ npx srl verify-http dist/web https://example.com
 
 `srl build` can also write a route's page as HTML, `srl prerender` can write it again after
 an edit, and a Node server can render one for each request. [Rendering](rendering.md) says
-when each fits, how to host it, and what `--prerender`, `--proxy`, `--renderer` and
+when each fits, how to host it, and what `--prerender`, `--pages`, `--proxy`, `--renderer` and
 `--concurrency` do.
 
 ## The pin table

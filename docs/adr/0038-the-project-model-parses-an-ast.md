@@ -14,7 +14,7 @@ Three tools once worked out which components exist, each in its own way. The tem
 
 A declaration with a computed tag, class or template is reported as `dynamic`, and the verifier fails the build. It might work in the browser, but no tool can see it, and a checker that silently knows fewer elements than the page defines teaches people to ignore it.
 
-The model leaves out routes, injection tokens and remote grants, since each would have a single consumer.
+The model leaves out routes, injection tokens and remote grants. Tokens and grants would each have a single consumer. A build, a refresh and a sitemap all need to know the pages a route has, but the answer comes from a service or an API, so the toolchain asks the running application and parses nothing ([ADR-0167](0167-an-application-lists-its-own-pages.md)).
 
 ## Consequences
 

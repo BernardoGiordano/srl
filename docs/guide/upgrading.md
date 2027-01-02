@@ -207,6 +207,9 @@ A route can have its page ready before the application starts.
 
 - [Prerendering](rendering.md#prerendered-documents) is stable. `srl build --prerender`
   writes a route's page at build time, and `srl prerender` writes it again after an edit.
+- A route can [say which pages it has](routing.md#the-pages-a-route-has) with `pages`. Then
+  `--pages` renders them all, and a refresh adds new pages and removes the ones that are gone.
+  Nothing reads `pages` without that flag.
 - [Rendering on a server](rendering.md#rendering-on-a-server) is experimental.
   No production site has run it yet, so its options, its responses and
   what it can render may change in a minor release. Pin both packages to an exact version

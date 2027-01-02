@@ -23,8 +23,8 @@
 | `resolve` / `withComponentInputBinding` | `resolve` on the route, each value assigned to the element property its key names |
 | `children` / `<router-outlet>` | `children` / `<x-route-outlet>` |
 | Route `title` / `TitleStrategy` / `Meta` | `head` on the route, an object or a function of its resolved data. A deeper level wins, a tag no level names shows the fallback's, and a prerendered document carries it |
-| `RenderMode.Client` / `RenderMode.Prerender` / `RenderMode.Server` | The default / `srl build --prerender <route>` / `createRenderer()` from `@srljs/cli/server/renderer.mjs`, which is experimental. All three use one artifact ([Rendering](../guide/rendering.md)) |
-| `getPrerenderParams` | One `--prerender` flag for each page of the route |
+| `RenderMode.Client` / `RenderMode.Prerender` / `RenderMode.Server` | The default / `srl build --prerender <route>`, or `pages` on the route with `srl build --pages` / `createRenderer()` from `@srljs/cli/server/renderer.mjs`, which is experimental. All three use one artifact ([Rendering](../guide/rendering.md)) |
+| `getPrerenderParams` | `pages` on the route, `true`, an array of params or a function that returns either. It runs in the application, so it may call `inject`, and a child gets its parents' params. `srl prerender --pages` asks again after the build. ADR-0167 |
 | `status` on a server route / `RESPONSE_INIT` | `status` on the route, a number or a function of its resolved data |
 | `RedirectCommand` from a resolver whose record is missing | An error whose `status` is 404 or 410, which `ApiError` carries. The `*` route shows at the same URL, and a server answers 404 |
 | `withNavigationErrorHandler` | `navigationError`, a signal |

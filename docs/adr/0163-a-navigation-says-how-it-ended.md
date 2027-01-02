@@ -67,7 +67,8 @@ of the `srl:navigation` measure, and the router is the only place that decides i
   the server's log, and no response carries it. A server logs every answer that has one.
 - A build and a refresh refuse a document for a page that answers 400 or above, because a
   file server would send it with 200. `RouteOutcome` and `srl prerender --json` carry the
-  `status`. A refresh leaves the old document in place.
+  `status`. A refresh leaves the old document in place, and removes it once the page leaves the
+  application's list ([ADR-0167](0167-an-application-lists-its-own-pages.md)).
 - `attachRouter` leaves a `srl:router` mark. When no navigation settles in time and the mark
   is missing, the error says that the application attached no router.
 - A page error that repeats a failed navigation's reason is reported as that failure, so

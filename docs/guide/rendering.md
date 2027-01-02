@@ -77,7 +77,7 @@ location @render {
 ## Prerendered documents
 
 `--prerender` renders a route at build time and ships its document beside the fallback. Give
-the flag once per page. A route with a parameter takes one flag for each page it has.
+the flag once per page, or let the application [list its pages](#pages-on-a-list).
 
 ```bash
 npx srl build --prerender / --prerender /about
@@ -94,6 +94,56 @@ then serves the artifact, opens each route, waits for the `srl:navigation` measu
 the render to settle, and writes `public/<route>/index.html`. That document is the fallback
 with its `<app-root>` filled and a head of its own, under the same import map.
 [ADR-0148](../adr/0148-the-build-gets-a-document-stage.md) records the stage.
+
+### Pages on a list
+
+A route can say [which pages it has](routing.md#the-pages-a-route-has), such as one for each
+post. `--pages` asks the application and renders every page on its list.
+
+```bash
+npx srl build --pages --proxy /api/=http://127.0.0.1:8001
+```
+
+- Nothing is rendered without the flag, whatever your routes list.
+- `--prerender` beside `--pages` adds the routes you name. A page that is both is rendered once.
+- The build fails when a route's list does, and names each route whose list failed. An empty
+  array is a failure too.
+- A page on the list that can't have a document, such as `/blog/Hello`, fails the build like
+  any route that breaks a rule below.
+- The renderer that asks is the one that renders, so a list works the same with Chrome and
+  [in Node](#without-chrome).
+- On a small test application a page takes about 20 ms in Node. In Chrome it takes about 80 ms,
+  because Chrome also loads each document once. A build holds every document in memory until the
+  last one is rendered.
+
+`srl pages` prints the list of a finished build. `--json` gives each page's route, its params
+and the pattern of its route.
+
+```bash
+npx srl pages --artifact dist/web --proxy /api/=http://127.0.0.1:8001 --json
+```
+
+It prints nothing and exits 1 when a list fails, so a script never takes part of a list for the
+whole. It asks in Node, and `--renderer chrome` asks in Chrome.
+
+srl writes no sitemap, because it knows neither your public origin nor when a page last
+changed. A script can write one from the list.
+
+```js
+import { execFileSync } from 'node:child_process';
+
+const ORIGIN = 'https://example.com';
+const pages = JSON.parse(
+  execFileSync('npx', ['srl', 'pages', '--artifact', 'dist/web', '--proxy', `/api/=${ORIGIN}`, '--json'], { encoding: 'utf8' }),
+);
+const entries = pages.map(({ route }) => `<url><loc>${ORIGIN}${route}</loc></url>`);
+console.log(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entries.join('')}</urlset>`);
+```
+
+A `<lastmod>` comes from your own data. Find it by the `params` of each page, which are the
+values your API knows the record by.
+
+[ADR-0167](../adr/0167-an-application-lists-its-own-pages.md) records the list.
 
 ### What a route needs
 
@@ -209,9 +259,9 @@ The machine that runs the command needs three things.
   `devDependencies`, which a production install leaves out, so move it to `dependencies`.
 
 A route the build didn't name is added. A route that fails keeps its document, the routes
-that rendered are written, and the command exits 1. A route whose record is gone is one that
-fails, so a page you withdraw keeps its document until you delete its `index.html`. Run one
-refresh at a time.
+that rendered are written, and the command exits 1. A route you name whose record is gone is
+one that fails, so its document stays until you delete its `index.html`.
+[A list](#a-refresh-from-the-list) removes it for you. Run one refresh at a time.
 [ADR-0151](../adr/0151-a-document-is-rendered-again-after-its-build.md) records the
 command.
 
@@ -233,10 +283,56 @@ failed keeps its record entry, so the next refresh renders it again. The first r
 after a deploy renders every route, because the record names the build it describes.
 [ADR-0155](../adr/0155-a-refresh-renders-only-what-its-reads-changed.md) records the rule.
 
+### A refresh from the list
+
+With `--pages` the application says [which pages it has](#pages-on-a-list), so the command
+needs no routes. Run it after any edit, and now and then for what no edit announces.
+
+```bash
+npx srl prerender --artifact dist/web --out /srv/site --pages \
+  --proxy /api/=http://127.0.0.1:8001 --record /srv/render-record.json
+```
+
+| A page that | What happens |
+|---|---|
+| Joined the list | Its document is added. |
+| Is on the list, and reads something new | Its document is rendered again. |
+| Is on the list, and reads what it read before | Nothing. |
+| Left the list | Its document is removed, before anything is rendered. For `/` the fallback's copy comes back. |
+| Is on the list, and answers 404 | Its document stays, and the command exits 1. The list and the page disagree, so one of them is wrong or about to change. |
+
+`--record` is required, because it keeps the list. While everything the list read answers as
+before, the list is the same one, and nothing starts the application. A refresh that finds
+nothing changed asks each read once. With 1,000 pages that takes 0.2 s on one machine, where
+rendering them takes 13 s.
+
+- A list that fails changes nothing for its route. Its pages keep their documents and aren't
+  rendered again. The other routes go on, and the command exits 1. So an API that is down, or
+  answers an empty list, removes nothing. An API that answers a shorter list by mistake does
+  remove what is missing, and the next good list brings it back.
+- When the application can't start, the command changes nothing at all.
+- Only a document this build rendered is removed. A page you put there yourself stays, and the
+  output says so.
+- `--route` beside `--pages` adds a route, and keeps it when it leaves the list. Without
+  `--pages` nothing is removed.
+- `--json` marks a removed document with `withdrawn`. A route whose list failed has an entry
+  with the route's pattern, such as `/blog/:slug`, and its `error`.
+- Run it right after a deploy too. A page can leave the list while the build runs, and its
+  document is in that build.
+
+### Checking a refreshed host
+
 A refreshed document differs from the artifact, so check the host with
-`srl verify-http --refreshed` ([Checking a host](delivery.md#checking-a-host)). It checks the
-routes the build named, and no route that a refresh added. The artifact never learns of such
-a route, and a host can't list its documents, so open that page yourself.
+`srl verify-http --refreshed` ([Checking a host](delivery.md#checking-a-host)). The artifact
+doesn't know the pages a refresh added. `--pages` asks the application for them, and checks
+that the host has a document for each page on the list and none for a page that left it.
+
+```bash
+npx srl verify-http dist/web https://example.com --refreshed --pages \
+  --proxy /api/=https://example.com
+```
+
+A route you added with `--route` alone is on no list, so open that page yourself.
 
 ## Without Chrome
 
@@ -278,8 +374,8 @@ responses and what a page can render may change in a minor release. Pin `@srljs/
 `@srljs/cli` to one exact version, and read [Upgrading](upgrading.md) before you take the
 next one. Read [Known limits](#known-limits) before you build on it.
 
-Everything else here is stable, which is `srl build --prerender`, `srl prerender` with either
-renderer, and `serveArtifact` without `render`.
+Everything else here is stable, which is `srl build` with `--prerender` and `--pages`,
+`srl prerender` and `srl pages` with either renderer, and `serveArtifact` without `render`.
 
 ### The server
 

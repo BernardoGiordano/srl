@@ -70,7 +70,8 @@ can discover it.
 | `srl check messages --write` | Add missing message keys to the default-locale bundle. |
 | `srl build --app web` | Produce minified, hash-named assets, checked templates, CSS, and an artifact report. |
 | `srl preview --artifact dist/web` | Serve a built artifact on this machine, with the headers a production host sends. `--render` renders a page per request. |
-| `srl prerender --artifact dist/web --out /srv/site --route /blog` | Render routes of a finished build again, so a prerendered page follows an edit without a deploy. `--record <file>` renders only the routes whose reads changed. |
+| `srl prerender --artifact dist/web --out /srv/site --route /blog` | Render routes of a finished build again, so a prerendered page follows an edit without a deploy. `--record <file>` renders only the routes whose reads changed. `--pages` takes the routes from the application's own list, and removes the page that left it. |
+| `srl pages --artifact dist/web` | Print the pages an application lists with `pages` on its routes. |
 | `srl model --app web --json` | List discovered elements, globals, and applications. |
 | `srl language-server` | Start the language server over stdio for an editor client. |
 | `srl mcp` | Start a Model Context Protocol server over stdio, so an agent can run checks, read elements and read the shipped docs. |
@@ -163,7 +164,7 @@ the build and checks. The [delivery guide](https://github.com/BernardoGiordano/s
 describes template modes and artifact verification.
 
 The build renders no page unless you ask. `srl build --prerender /about` writes that
-route as HTML, `srl prerender` writes it again after an edit, and `serveArtifact()` with
+route as HTML, `--pages` writes every page the application's routes list, `srl prerender` writes it again after an edit, and `serveArtifact()` with
 `render: true` renders one for each request. The last is experimental in 1.3. The
 [rendering guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/rendering.md)
 says when each fits and when none does.
