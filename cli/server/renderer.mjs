@@ -19,17 +19,13 @@ import { rootRelative } from '@srljs/core/lib/core/foundation/paths.js';
 
 import { PUBLIC, RENDERED_CACHE, fallbackDocument, isRemoteReport, readReport } from '../delivery/artifact-report.mjs';
 import { within } from '../delivery/output-tree.mjs';
-import { answered, composeDocument, emittedStylesheets } from '../delivery/prerender.mjs';
+import { PAGE_TIMEOUT_MS, answered, composeDocument, emittedStylesheets } from '../delivery/page-render.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
 import { PoolBusyError, renderPool } from './pool.mjs';
 
 /** @import { ShellArtifactReport } from '../delivery/artifact-report.mjs' */
+/** @import { PageRender, PageRenderer } from '../delivery/page-render.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
-/** @import { PageRequest } from './page.mjs' */
-/** @import { PageRender } from './worker.mjs' */
-
-/** How long a page may take to settle. */
-const PAGE_TIMEOUT_MS = 30_000;
 
 /** The most threads a renderer starts by itself. */
 const MAX_THREADS = 4;
@@ -102,7 +98,7 @@ export async function createRenderer({
      * @param {Request} request
      * @returns {Promise<Response>}
      */
-    respond: (request) => respond(request, { report, shell, stylesheets, render: pool.render }),
+    respond: (request) => respond(request, { report, shell, stylesheets, renderer: pool }),
     close: pool.close,
   };
 }
@@ -121,10 +117,10 @@ function defaultThreads() {
 
 /**
  * @param {Request} request
- * @param {{ report: ShellArtifactReport, shell: string, stylesheets: ReadonlyMap<string, string>, render: (request: PageRequest, signal: AbortSignal) => Promise<PageRender> }} site
+ * @param {{ report: ShellArtifactReport, shell: string, stylesheets: ReadonlyMap<string, string>, renderer: PageRenderer }} site
  * @returns {Promise<Response>}
  */
-async function respond(request, { report, shell, stylesheets, render }) {
+async function respond(request, { report, shell, stylesheets, renderer }) {
   const asked = new URL(request.url);
   const headers = {
     'Content-Type': 'text/html; charset=utf-8',
@@ -143,7 +139,7 @@ async function respond(request, { report, shell, stylesheets, render }) {
   /** @type {PageRender} */
   let rendered;
   try {
-    rendered = await render(
+    rendered = await renderer.render(
       {
         url: asked.href,
         headers: Object.fromEntries(

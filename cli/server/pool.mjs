@@ -1,5 +1,5 @@
 /**
- * The threads that render pages. ADR-0165.
+ * The renderer that runs pages in Node, and the threads it runs them in. ADR-0165, ADR-0166.
  *
  * `render` answers one page and `close` ends everything. The pool decides the rest, which
  * is when a thread starts, which page it gets, when it is replaced and what becomes of its
@@ -16,11 +16,12 @@
 
 import { Worker } from 'node:worker_threads';
 
+import { PageLeftError } from '../delivery/page-render.mjs';
 import { chunkCopy } from './chunk-copy.mjs';
 
+/** @import { PageRender, PageRenderer, PageRequest } from '../delivery/page-render.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
-/** @import { PageRequest } from './page.mjs' */
-/** @import { PageRender, RenderJob } from './worker.mjs' */
+/** @import { RenderJob } from './worker.mjs' */
 
 /** How often a busy thread is asked whether it still turns. */
 const BEAT_MS = 500;
@@ -102,6 +103,7 @@ export class PoolBusyError extends Error {}
  * @param {PoolJob} job
  * @param {{ threads?: number, queue?: number, memory?: number | null }} [limits] How many
  *   threads may run, how many pages may wait for one, and how many MB of heap each may use.
+ * @returns {PageRenderer}
  */
 export function renderPool(job, { threads: most = 1, queue = Infinity, memory = null } = {}) {
   const atOnce = job.isolated ? 1 : PAGES_AT_ONCE;
@@ -276,7 +278,7 @@ export function renderPool(job, { threads: most = 1, queue = Infinity, memory = 
       thread.pages.delete(message.id);
       thread.alone = false;
       if (message.result !== undefined) page?.resolve(message.result);
-      else page?.reject(new Error(message.error));
+      else page?.reject(message.left === null ? new Error(message.error) : new PageLeftError(message.left));
     }
     rest(thread);
     schedule();

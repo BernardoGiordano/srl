@@ -8,13 +8,9 @@ import test from 'node:test';
 import { fallbackDocument } from '../delivery/artifact-report.mjs';
 import { buildArtifact, buildRemoteArtifact, fallbackStage } from '../delivery/build.mjs';
 import { within, writeWithin } from '../delivery/output-tree.mjs';
-import {
-  captureRoot,
-  launchChrome,
-  prerenderStage,
-  renderDocuments,
-  watchClock,
-} from '../delivery/prerender.mjs';
+import { capturePage, launchChrome } from '../delivery/chrome-renderer.mjs';
+import { watchClock } from '../delivery/page-render.mjs';
+import { prerenderStage, renderDocuments } from '../delivery/prerender.mjs';
 import { refreshDocuments } from '../delivery/refresh-documents.mjs';
 import { verifyHttpArtifact } from '../delivery/verify-http.mjs';
 import { REPO, apps } from '../layout.mjs';
@@ -23,7 +19,7 @@ import { serveOrigin } from '../origin/index.mjs';
 import { serveArtifact } from '../server/host.mjs';
 
 /** @import { DocumentStage } from '../delivery/build.mjs' */
-/** @import { PrerenderRoute } from '../delivery/prerender.mjs' */
+/** @import { PageRoute } from '../delivery/chrome-renderer.mjs' */
 
 const RELEASE = {
   commit: '0000000000000000000000000000000000000000',
@@ -555,14 +551,15 @@ void test('the capture reads the newest navigation measure', async () => {
       performance.measure('srl:navigation', { start: 0, detail: { failed: true, status: 500, reason: 'no data' } });
       performance.measure('srl:navigation', { start: 0, detail: { failed: false, status: 404, reason: 'no post' } });
     });
-    const capture = await page.evaluate(
-      captureRoot,
-      'srl:navigation',
-      '/unused',
-      'test.clock',
-      'data-srl-head',
-      'srl:takeover',
-    );
+    const capture = await page.evaluate(capturePage, {
+      measure: 'srl:navigation',
+      leavingMark: 'test:leaving',
+      settledUrl: '/unused',
+      clockRead: 'test.clock',
+      headMark: 'data-srl-head',
+      takeoverMark: 'srl:takeover',
+    });
+    assert.ok(typeof capture !== 'string');
     assert.deepEqual(
       [capture.failed, capture.status, capture.reason],
       [false, 404, 'no post'],
@@ -648,7 +645,7 @@ void test('the clock watcher flags a read of the wall clock and nothing else', a
 /**
  * The example's session endpoint, answering that nobody is signed in.
  *
- * @type {PrerenderRoute}
+ * @type {PageRoute}
  */
 const signedOut = (_request, response, url) => {
   if (url.pathname !== '/auth/session') return Promise.resolve(false);

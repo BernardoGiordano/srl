@@ -42,13 +42,8 @@ import {
   readReport,
 } from './artifact-report.mjs';
 import { replaceWithin, within } from './output-tree.mjs';
-import {
-  admitRoutes,
-  documentLanguage,
-  parseConcurrency,
-  parseRenderer,
-  renderDocuments,
-} from './prerender.mjs';
+import { documentLanguage } from './page-render.mjs';
+import { admitRoutes, parseConcurrency, parseRenderer, renderDocuments } from './prerender.mjs';
 import { readRecord, renderReasons, writeRecord } from './render-record.mjs';
 
 /** @import { PrerenderOptions } from './prerender.mjs' */

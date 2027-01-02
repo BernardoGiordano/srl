@@ -71,7 +71,7 @@ async function stageSite() {
   /** @type {{ scripts: Promise<unknown>, data: Promise<unknown> }} */
   const gates = { scripts: Promise.resolve(), data: Promise.resolve() };
 
-  /** @type {import('../delivery/prerender.mjs').PrerenderRoute} */
+  /** @type {import('../delivery/chrome-renderer.mjs').PageRoute} */
   const api = async (request, response, url) => {
     if (url.pathname.startsWith('/posts/')) loads.push(`${url.pathname}${url.search}`);
     if (url.pathname.endsWith('.js')) await gates.scripts;

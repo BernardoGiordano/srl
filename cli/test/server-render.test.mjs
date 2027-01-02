@@ -17,7 +17,8 @@ import { setFlagsFromString } from 'node:v8';
 
 import { fallbackDocument } from '../delivery/artifact-report.mjs';
 import { buildArtifact, fallbackStage } from '../delivery/build.mjs';
-import { launchChrome, renderDocuments } from '../delivery/prerender.mjs';
+import { launchChrome } from '../delivery/chrome-renderer.mjs';
+import { renderDocuments } from '../delivery/prerender.mjs';
 import { REPO } from '../layout.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
 import { send, serveOrigin } from '../origin/index.mjs';

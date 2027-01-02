@@ -25,12 +25,12 @@ import { join } from 'node:path';
 import { parse, serialize } from 'parse5';
 
 import { documentFiles } from '../../delivery/artifact-report.mjs';
-import { launchChrome } from '../../delivery/prerender.mjs';
+import { launchChrome } from '../../delivery/chrome-renderer.mjs';
 import { send, serveOrigin } from '../../origin/index.mjs';
 import { MOUNTS, PROBE_CSP } from '../../package/interface.mjs';
 import { artifactOrigin } from '../../server/host.mjs';
 
-// The prerender stage launches the same Chrome, so suites keep importing it here.
+// The prerender launches the same Chrome, so suites keep importing it here.
 export { launchChrome };
 
 /** @import { RemoteArtifactReport, ShellArtifactReport } from '../../delivery/artifact-report.mjs' */

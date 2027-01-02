@@ -20,6 +20,7 @@ import { upstreamFor } from '../origin/forwarding.mjs';
 import { contentType } from '../package/interface.mjs';
 import { recordedHeaders } from '../delivery/render-record.mjs';
 import { within } from '../delivery/output-tree.mjs';
+import { PageLeftError } from '../delivery/page-render.mjs';
 import { MODULE_ORIGIN } from './chunk-copy.mjs';
 import {
   ServerComment,
@@ -44,6 +45,7 @@ import {
 
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 /** @import { RouteRead } from '../delivery/document-head.mjs' */
+/** @import { PageRequest } from '../delivery/page-render.mjs' */
 /** @import { Ask, RecordedRead } from '../delivery/render-record.mjs' */
 
 /**
@@ -51,8 +53,6 @@ import {
  *
  * @typedef {{ publicDir: string, shell: string, upstreams: readonly Upstream[], ask: Ask | null }} Site
  */
-
-/** @typedef {{ url: string, headers: Readonly<Record<string, string>> }} PageRequest */
 
 /**
  * How long a page that has ended waits for a read to reject. Code that catches the error
@@ -664,7 +664,7 @@ Object.defineProperty(pageLocation, 'href', {
 /** A page can't load another one here, so the render ends. @param {string | URL} href */
 function leavePage(href) {
   const page = currentPage();
-  page.fail(new Error(`the page left for ${new URL(href, page.url).href}`));
+  page.fail(new PageLeftError(new URL(href, page.url).href));
 }
 
 /** @param {unknown} _state @param {string} _title @param {string | URL | null} [href] */

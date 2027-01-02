@@ -25,19 +25,30 @@ import { pathToFileURL } from 'node:url';
 import { getHeapStatistics } from 'node:v8';
 import { parentPort, threadId, workerData } from 'node:worker_threads';
 
-import { admitCapture, documentLanguage, unsettled, watchClock, withNotes } from '../delivery/prerender.mjs';
+import {
+  CLOCK_READ,
+  HEAD_MARK,
+  NAVIGATION_MEASURE,
+  PageLeftError,
+  ROUTER_MARK,
+  SETTLED_FILE,
+  admitCapture,
+  documentLanguage,
+  unsettled,
+  watchClock,
+  withNotes,
+} from '../delivery/page-render.mjs';
 import { asker } from '../delivery/render-record.mjs';
-import { LIB } from '../package/interface.mjs';
 import { APPLICATION } from './chunk-copy.mjs';
 import { registry } from './dom.mjs';
 import { Page, currentPage, installGlobals, languagesOf, outsidePages } from './page.mjs';
 
 /** @import { ArtifactChunk } from '../delivery/artifact-report.mjs' */
-/** @import { HeadTag, RouteRead } from '../delivery/document-head.mjs' */
-/** @import { Ended } from '../delivery/prerender.mjs' */
+/** @import { RouteRead } from '../delivery/document-head.mjs' */
+/** @import { Ended, PageRender, PageRequest } from '../delivery/page-render.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 /** @import { ServerElement } from './dom.mjs' */
-/** @import { PageRequest, Site } from './page.mjs' */
+/** @import { Site } from './page.mjs' */
 
 /**
  * What the thread renders from. `upstreams` name their origin as text, because a `URL`
@@ -62,47 +73,24 @@ import { Page, currentPage, installGlobals, languagesOf, outsidePages } from './
 
 /**
  * What the thread says to its pool. It is ready for pages, it couldn't load the
- * application, another thread should take over, a page is done, or it still turns.
+ * application, another thread should take over, a page is done, or it still turns. An
+ * error crosses as its parts, because a class doesn't. `left` is where the page went.
  *
  * @typedef {{ loaded: true } | { failed: string } | { worn: true } | { beat: true }
  *   | { id: number, result: PageRender, error?: undefined }
- *   | { id: number, result?: undefined, error: string }} ThreadMessage
- */
-
-/**
- * A render the router finished, with what the page asked for.
- *
- * `url` is where the navigation ended, which is another path when a guard or a redirect
- * sent the visitor on. `status` and `reason` are the router's own `NavigationOutcome`, and
- * the reason is for the log alone. `attributes` are what startup wrote on `<html>`, such
- * as the language and the theme.
- *
- * @typedef {{
- *   url: string,
- *   status: number,
- *   reason: string | null,
- *   root: string,
- *   head: HeadTag[],
- *   attributes: Array<{ name: string, value: string }>,
- *   reads: RouteRead[],
- *   record: import('../delivery/render-record.mjs').DocumentRecord | null,
- * }} PageRender
+ *   | { id: number, result?: undefined, error: string, left: string | null }} ThreadMessage
  */
 
 /** What an application hands over. `source/lib/core/application/types.d.ts` types it. */
 /** @typedef {import('@srljs/core/lib/core/application/types.js').ServedApplication} ServedApplication */
 
-/** The router's measure and the library's marks. Repeated as `prerender.mjs` does. */
-const NAVIGATION_MEASURE = 'srl:navigation';
-const ROUTER_MARK = 'srl:router';
-const HEAD_MARK = 'data-srl-head';
-const CLOCK_READ = 'srl.prerender.clock';
+/** Where `startApplication` looks for a server, and a dynamic import for the thread. */
 const SERVER = Symbol.for('srl.server');
 const IMPORTED = Symbol.for('srl.imported');
 
 const job = /** @type {RenderJob} */ (workerData);
 const { settled } = /** @type {{ settled: (element: unknown) => Promise<void> }} */ (
-  await import(pathToFileURL(join(LIB, 'core', 'elements', 'settled.js')).href)
+  await import(pathToFileURL(SETTLED_FILE).href)
 );
 
 const upstreams = /** @type {Upstream[]} */ (
@@ -298,28 +286,26 @@ async function start(page, application) {
   // A navigation that failed has no render to wait for, and its own error comes next.
   if (root !== null && !failed) await settled(root);
 
-  const path = page.url.pathname;
-  const admitted = admitCapture(path, {
+  const admitted = admitCapture({
     failed,
     status,
     reason,
-    path,
     root: root === null ? null : root.outerHTML,
     head: page.root.querySelectorAll(`head [${HEAD_MARK}]`).map(headTag),
     scripts: root?.querySelectorAll('script').length ?? 0,
-    clock: page.clock,
-    losses: [],
   });
   return {
     url: page.url.href,
     status,
     reason,
     ...admitted,
+    reads: [...scriptReads(page), ...page.reads],
+    record: job.recordReads ? { clock: page.clock, reads: await Promise.all(page.recorded.values()) } : null,
     attributes: html.attributes
       .filter(({ name, value }) => written.get(name) !== value)
       .map(({ name, value }) => ({ name, value })),
-    reads: [...scriptReads(page), ...page.reads],
-    record: job.recordReads ? { clock: page.clock, reads: await Promise.all(page.recorded.values()) } : null,
+    logged: page.logged,
+    unreachable: page.unreachable,
   };
 }
 
@@ -377,7 +363,7 @@ parentPort?.on('message', (/** @type {PoolMessage} */ message) => {
       say({ id, result });
     },
     (/** @type {unknown} */ error) => {
-      say({ id, error: textOf(error) });
+      say({ id, error: textOf(error), left: error instanceof PageLeftError ? error.href : null });
     },
   );
 });
