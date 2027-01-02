@@ -261,5 +261,10 @@ releases.
 npx --no-install srl release --artifact dist/web --out staged --remote-root /srv/www/example.com
 ```
 
-The CLI depends on Vite 8.2.1, TypeScript 6.0.3, and parse5 6.0.1. It is
-MIT licensed. See [LICENSE](LICENSE).
+<!-- generated:dependencies -->
+
+The CLI depends on parse5 6.0.1, TypeScript 6.0.3, and Vite 8.3.5.
+
+<!-- /generated:dependencies -->
+
+It is MIT licensed. See [LICENSE](LICENSE).
