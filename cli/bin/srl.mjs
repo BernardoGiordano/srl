@@ -41,6 +41,7 @@ const COMMANDS = {
   build: '../delivery/build.mjs',
   preview: '../server/preview.mjs',
   prerender: '../delivery/refresh-documents.mjs',
+  pages: '../delivery/list-pages.mjs',
   templates: '../delivery/bundle-templates.mjs',
   importmap: '../package/interface.mjs',
   model: '../project-model/index.mjs',
@@ -157,6 +158,12 @@ Delivery
                             needs no Chrome. --concurrency is one unless
                             given. --json prints each
                             route, its file, why it rendered, and any error
+  pages --artifact <dir> [--proxy <prefix>=<origin>]...
+        [--renderer chrome|node] [--json]
+                            the pages a finished build has, as its routes list
+                            them with \`pages\`. --json adds each page's params
+                            and its route's pattern, for a sitemap or a script.
+                            Prints nothing and exits 1 when a list fails
   templates [--app <name>]  the per-application template bundle for a
                             deployment with no build step
   importmap [--write]       print the import-map fragment an application pastes
@@ -166,9 +173,13 @@ Release
   remote-release <prepare | activate | retention> ...
   verify-release <release-dir> <asset-dir>
   verify-http <artifact-dir> <origin> [--refreshed] [--rendered]
+        [--pages [--proxy <prefix>=<origin>]... [--renderer chrome|node]]
                             compare a running host with the artifact.
                             --refreshed admits a document srl prerender
-                            wrote after the build. --rendered is for a host
+                            wrote after the build. --pages, with --refreshed,
+                            asks for the application's list, and checks that
+                            the host has a document for each page on it and
+                            none for a page that left. --rendered is for a host
                             that renders a page for each URL no file has
   activate <release-root> <release-id>
   retention <release-root> [--apply]

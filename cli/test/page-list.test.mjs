@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before, beforeEach } from 'node:test';
+import { promisify } from 'node:util';
 
 import { buildArtifact } from '../delivery/build.mjs';
+import { listPages } from '../delivery/list-pages.mjs';
 import { askPages, holdRoutes } from '../delivery/page-list.mjs';
 import { prerenderStage } from '../delivery/prerender.mjs';
 import { refreshDocuments } from '../delivery/refresh-documents.mjs';
+import { verifyHttpArtifact } from '../delivery/verify-http.mjs';
 import { REPO } from '../layout.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
+import { serveArtifact } from '../server/host.mjs';
 
 /** @import { RouteDef } from '@srljs/core/lib/core/navigation/types.js' */
 /** @import { RefreshedDocument } from '../delivery/refresh-documents.mjs' */
@@ -20,6 +25,7 @@ import { parseUpstream } from '../origin/forwarding.mjs';
  * ADR-0167.
  */
 
+const SRL = join(REPO, 'cli/bin/srl.mjs');
 const RELEASE = { commit: '0000000000000000000000000000000000000000', sourceDateEpoch: 0 };
 
 /* ── What a route may say ──────────────────────────────────────────────── */
@@ -525,4 +531,93 @@ void test('a home page that leaves the list goes back to the fallback, once', as
   assert.equal(changes(await refresh())['/'], 'withdrawn: it left the list of /');
   assert.equal(await home(), fallback);
   assert.deepEqual(changes(await refresh()), {});
+
+  const site = await serveArtifact({ artifactRoot, servedDir: host.servedDir });
+  try {
+    const pages = (await listPages({ artifactRoot, upstreams: [upstream] })).map(({ route }) => route);
+    const { withdrawn } = await verifyHttpArtifact({ artifactRoot, origin: site.url, refreshed: true, pages });
+    assert.deepEqual(withdrawn, ['/']);
+  } finally {
+    await site.close();
+  }
+});
+
+void test('a host that follows the list is checked against it', async () => {
+  const site = await serveArtifact({ artifactRoot, servedDir: host.servedDir });
+  /** @param {Partial<Parameters<typeof verifyHttpArtifact>[0]>} [options] */
+  const verify = (options) => verifyHttpArtifact({ artifactRoot, origin: site.url, refreshed: true, ...options });
+  const pagesNow = async () =>
+    (await listPages({ artifactRoot, upstreams: [upstream] })).map(({ route }) => route);
+  try {
+    assert.deepEqual(await pagesNow(), ROUTES);
+    answers['/api/posts'] = [{ slug: 'hello' }, { slug: 'new' }];
+    answers['/api/posts/new'] = 'New';
+    const pages = await pagesNow();
+    await assert.rejects(verify({ pages }), /\/posts\/world left the list of \/posts\/:slug and still has its document/u);
+    await refresh();
+    const { withdrawn, added } = await verify({ pages });
+    assert.deepEqual({ withdrawn, added }, { withdrawn: ['/posts/world'], added: ['/posts/new'] });
+
+    // Without the list a withdrawn page is still no fault, and nobody knows of the added one.
+    const blind = await verify();
+    assert.deepEqual({ withdrawn: blind.withdrawn, added: blind.added }, { withdrawn: ['/posts/world'], added: undefined });
+    await assert.rejects(verify({ refreshed: false }), /route|served bytes|answered/u);
+    await assert.rejects(verify({ refreshed: false, pages }), /--pages needs --refreshed/u);
+
+    await rm(join(host.servedDir, 'posts', 'new'), { recursive: true });
+    await assert.rejects(verify({ pages }), /\/posts\/new is on the list and has no document of this build/u);
+  } finally {
+    await site.close();
+  }
+});
+
+/** @param {string[]} args */
+async function srl(...args) {
+  try {
+    return { code: 0, ...(await promisify(execFile)(process.execPath, [SRL, ...args], { cwd: REPO })) };
+  } catch (cause) {
+    const { code, stdout, stderr } = /** @type {{ code: number, stdout: string, stderr: string }} */ (cause);
+    return { code, stdout, stderr };
+  }
+}
+
+void test('the commands take the list, print it, and refuse half of one', async () => {
+  const proxy = `--proxy=/api/=${upstream.origin.origin}`;
+  const pages = await srl('pages', '--artifact', artifactRoot, proxy, '--json');
+  assert.deepEqual(JSON.parse(pages.stdout).slice(2, 7), [
+    { route: '/posts/hello', params: { slug: 'hello' }, pattern: '/posts/:slug' },
+    { route: '/posts/world', params: { slug: 'world' }, pattern: '/posts/:slug' },
+    { route: '/docs/1', params: { version: '1' }, pattern: '/docs/:version' },
+    { route: '/docs/2', params: { version: '2' }, pattern: '/docs/:version' },
+    { route: '/docs/1/intro', params: { version: '1', page: 'intro' }, pattern: '/docs/:version/:page' },
+  ]);
+  assert.equal((await srl('pages', '--artifact', artifactRoot, proxy)).stdout, `${ROUTES.join('\n')}\n`);
+
+  const prerender = ['prerender', '--artifact', artifactRoot, '--out', host.servedDir, '--renderer=node', proxy];
+  const unrecorded = await srl(...prerender, '--pages');
+  assert.deepEqual([unrecorded.code, unrecorded.stdout], [1, '']);
+  assert.match(unrecorded.stderr, /--pages needs --record/u);
+  assert.equal((await srl(...prerender, '--pages', '--record', host.record)).code, 0);
+
+  answers['/api/posts'] = [{ slug: 'hello' }];
+  const lines = (await srl(...prerender, '--pages', '--record', host.record)).stdout.split('\n');
+  assert.equal(lines[0], '/posts/world withdrawn (it left the list of /posts/:slug)');
+  assert.ok(lines.includes('/posts/hello unchanged'));
+
+  const site = await serveArtifact({ artifactRoot, servedDir: host.servedDir });
+  try {
+    const verified = await srl('verify-http', artifactRoot, site.url, '--refreshed', '--pages', proxy);
+    assert.deepEqual(JSON.parse(verified.stdout).withdrawn, ['/posts/world']);
+    assert.match((await srl('verify-http', artifactRoot, site.url, '--pages')).stderr, /needs --refreshed/u);
+  } finally {
+    await site.close();
+  }
+
+  answers['/api/posts'] = 500;
+  const failed = await srl('pages', '--artifact', artifactRoot, proxy, '--json');
+  assert.deepEqual([failed.code, failed.stdout], [1, '']);
+  assert.match(failed.stderr, /^pages: \/posts\/:slug: its list failed, because \/api\/posts answered 500\.$/mu);
+  const partial = await srl(...prerender, '--pages', '--record', host.record);
+  assert.equal(partial.code, 1);
+  assert.match(partial.stderr, /^prerender: \/posts\/:slug: its list failed/mu);
 });
