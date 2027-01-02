@@ -26,6 +26,8 @@ import { pipeline } from 'node:stream';
 import { printable } from '../diagnostics/index.mjs';
 import { admitsHost, requestUrl } from './index.mjs';
 
+export { parseUpstream } from './upstream.mjs';
+
 /** @import { IncomingMessage, ServerResponse } from 'node:http' */
 /** @import { Duplex } from 'node:stream' */
 
@@ -74,45 +76,6 @@ function unanswered(origin) {
 
 /** The line a request without an answer leaves in the log. */
 const UNANSWERED_LINE = '  502  %s  %s';
-
-/**
- * `/api/=http://127.0.0.1:8001` as an upstream.
- *
- * Refused when parsed rather than at the first request, because a typo in an origin
- * is a startup error and not a 502 half an hour later. The trailing slash is dropped,
- * so `/api/` and `/api` mean the same prefix.
- *
- * @param {string} value
- * @returns {Upstream}
- */
-export function parseUpstream(value) {
-  const separator = value.indexOf('=');
-  if (separator === -1) {
-    throw new Error(
-      `--proxy ${value} is not <prefix>=<origin>. For example: --proxy /api/=http://127.0.0.1:8001`,
-    );
-  }
-
-  const prefix = value.slice(0, separator);
-  const target = value.slice(separator + 1);
-  if (!prefix.startsWith('/')) {
-    throw new Error(`--proxy prefix ${prefix} does not start with "/".`);
-  }
-
-  let origin;
-  try {
-    origin = new URL(target);
-  } catch {
-    throw new Error(
-      `--proxy origin ${target} is not a URL. For example: --proxy ${prefix}=http://127.0.0.1:8001`,
-    );
-  }
-  if (origin.protocol !== 'http:' && origin.protocol !== 'https:') {
-    throw new Error(`--proxy origin ${target} is not http or https.`);
-  }
-
-  return { prefix: prefix.endsWith('/') ? prefix.slice(0, -1) : prefix, origin };
-}
 
 /**
  * The upstream a path belongs to, or null when it belongs to the mounts.

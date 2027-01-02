@@ -45,6 +45,7 @@
   ],
   "files": [
     "bin",
+    "commands",
     "layout.mjs",
     "diagnostics",
     "origin",
