@@ -263,7 +263,7 @@ npx --no-install srl release --artifact dist/web --out staged --remote-root /srv
 
 <!-- generated:dependencies -->
 
-The CLI depends on parse5 6.0.1, TypeScript 6.0.3, and Vite 8.3.5.
+The CLI depends on parse5 6.0.1, TypeScript 6.0.3, and Vite 8.4.4.
 
 <!-- /generated:dependencies -->
 
