@@ -3198,6 +3198,7 @@ function readFlags(args) {
     worker: { type: 'string' },
     base: { type: 'string' },
     prerender: { type: 'string', multiple: true, default: [] },
+    pages: { type: 'boolean', default: false },
     proxy: { type: 'string', multiple: true, default: [] },
     concurrency: { type: 'string' },
     renderer: { type: 'string' },
@@ -3223,12 +3224,13 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
       process.stdout.write(`usage: srl ${BUILD_HELP}\n`);
       process.exit(0);
     }
-    const { out: output, remote: remoteName, base, force, prerender, proxy: proxies } = flags;
+    const { out: output, remote: remoteName, base, force, prerender, pages, proxy: proxies } = flags;
+    const prerenders = prerender.length > 0 || pages;
     const { templates: delivery, worker, 'compose-from': composeFrom } = flags;
     const app = await selectedApp(flags.app);
     const release = await releaseFromEnvironment(app);
-    if (proxies.length > 0 && prerender.length === 0) {
-      throw new Error("--proxy forwards a prerender's reads, so it needs --prerender.");
+    if (proxies.length > 0 && !prerenders) {
+      throw new Error("--proxy forwards a prerender's reads, so it needs --prerender or --pages.");
     }
     const upstreams = proxies.map(parseUpstream);
     const concurrency = parseConcurrency(flags.concurrency);
@@ -3248,8 +3250,9 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     if (composeFrom !== undefined && remoteName !== undefined) {
       throw new Error('--compose-from cannot be combined with --remote.');
     }
-    if (prerender.length > 0 && (composeFrom !== undefined || remoteName !== undefined)) {
-      throw new Error('--prerender belongs to a shell build, so it cannot be combined with --remote or --compose-from.');
+    if (prerenders && (composeFrom !== undefined || remoteName !== undefined)) {
+      const flag = pages ? '--pages' : '--prerender';
+      throw new Error(`${flag} belongs to a shell build, so it cannot be combined with --remote or --compose-from.`);
     }
     const report =
       composeFrom !== undefined
@@ -3270,9 +3273,10 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
             templates: /** @type {TemplateDelivery | undefined} */ (delivery),
             worker: /** @type {WorkerMode | undefined} */ (worker),
             documents:
-              prerender.length === 0
+              !prerenders
                 ? fallbackStage
                 : prerenderStage(prerender, {
+                    pages,
                     upstreams,
                     ...(concurrency === undefined ? {} : { concurrency }),
                     ...(renderer === undefined ? {} : { renderer }),

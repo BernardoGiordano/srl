@@ -6,7 +6,7 @@
  */
 export const BUILD_HELP = `build [--app <name>] [--out <dir>] [--force] [--remote <name>]
         [--templates split|split-lazy|bundle] [--worker cache|retire]
-        [--prerender <route> ...] [--proxy <prefix>=<origin> ...]
+        [--prerender <route> ...] [--pages] [--proxy <prefix>=<origin> ...]
         [--renderer chrome|node] [--concurrency <n>]
         [--base <path>] [--remote-report <file> ...] [--compose-from <dir>]
         [--help]
@@ -24,7 +24,9 @@ export const BUILD_HELP = `build [--app <name>] [--out <dir>] [--force] [--remot
                             retires every installed worker. --prerender,
                             once per route, renders that route in headless
                             Chrome and ships its document beside the
-                            fallback. --proxy forwards the page's GET and
+                            fallback. --pages renders every page the
+                            routes list with \`pages\`, and goes with
+                            --prerender. --proxy forwards the page's GET and
                             HEAD requests under a prefix, as serve does.
                             --renderer node renders without a browser.
                             --concurrency is how many routes Chrome renders

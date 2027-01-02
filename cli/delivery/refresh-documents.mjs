@@ -43,7 +43,7 @@ import {
 } from './artifact-report.mjs';
 import { replaceWithin, within } from './output-tree.mjs';
 import { documentLanguage } from './page-render.mjs';
-import { admitRoutes, parseConcurrency, parseRenderer, renderDocuments } from './prerender.mjs';
+import { parseConcurrency, parseRenderer, renderDocuments, requireAdmitted, routeAdmission } from './prerender.mjs';
 import { readRecord, renderReasons, writeRecord } from './render-record.mjs';
 
 /** @import { PrerenderOptions } from './prerender.mjs' */
@@ -108,7 +108,7 @@ export async function refreshDocuments({ artifactRoot, servedDir, routes, record
     throw new Error('prerender: a record cannot vouch for reads a route hook answers.');
   }
   const upstreams = options.upstreams ?? [];
-  await admitRoutes(routes, join(root, PUBLIC), upstreams, report.documents);
+  requireAdmitted(routes, await routeAdmission({ root, documents: report.documents }, upstreams));
 
   /** @param {string} route */
   const fileOf = (route) => publicUrl(documentPath(route)).slice(1);

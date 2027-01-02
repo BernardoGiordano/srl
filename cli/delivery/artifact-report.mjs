@@ -107,8 +107,10 @@ const INLINE_HASH = /^sha256-[A-Za-z0-9+/]+={0,2}$/u;
  *
  * A document that answers one URL. `path` is its inventory path and `route` the URL. A
  * document sits where a plain static host's directory index finds it, so `/` is
- * `public/index.html` and `/login` is `public/login/index.html`.
- * @typedef {{ path: string, route: string, fallback: false }} RouteDocument
+ * `public/index.html` and `/login` is `public/login/index.html`. `listedBy` is the pattern
+ * of the route that listed the page, and a document that is on no list has none.
+ * ADR-0167.
+ * @typedef {{ path: string, route: string, fallback: false, listedBy?: string }} RouteDocument
  *
  * The document that answers every navigation no file names, which is the history
  * fallback. It has a file of its own and no route. ADR-0158.
@@ -443,6 +445,7 @@ function admitDocuments(value, files, where) {
       continue;
     }
     const route = text(entry.route, where, 'document route');
+    if (entry.listedBy !== undefined) text(entry.listedBy, where, `list of ${route}`);
     if (!isDocumentRoute(route)) {
       refuse(where, `document route ${route} is not a plain path outside /assets/.`);
     }

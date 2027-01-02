@@ -47,12 +47,12 @@ before(async () => {
   assert.equal(hasErrors(await emitProject(temporary, { name: 'my-app' })), false);
   project = join(temporary, 'my-app');
 
-  // A second page, for the cases that prerender more than one.
+  // A second page, for the cases that prerender more than one. It is on the application's list.
   const routes = join(project, 'web', 'src', 'routes.js');
   const table = await readFile(routes, 'utf8');
   const [home] = /^ {2}\{ path: '',.*$/mu.exec(table) ?? [];
   assert.ok(home !== undefined, 'the new project has a home page');
-  await writeFile(routes, table.replace(home, `${home}\n${home.replace("path: ''", "path: 'about'")}`));
+  await writeFile(routes, table.replace(home, `${home}\n${home.replace("path: ''", "path: 'about', pages: true")}`));
 
   const modules = join(project, 'node_modules');
   await mkdir(modules);
@@ -159,7 +159,7 @@ void test('srl build --help prints every flag it takes, and builds nothing', asy
   assert.equal(long.code, 0);
   assert.equal(long.stderr, '');
   assert.match(long.stdout, /^usage: srl build \[--app <name>\]/u);
-  for (const flag of [...Object.keys(MISSING), '--force']) {
+  for (const flag of [...Object.keys(MISSING), '--force', '--pages']) {
     assert.ok(long.stdout.includes(`[${flag}`), `the help names ${flag}`);
   }
   assert.deepEqual(short, long);
@@ -200,6 +200,21 @@ void test('srl build ships a rendered page for --prerender=/ and for each route 
   assert.doesNotMatch(await read('index.html'), empty);
   assert.doesNotMatch(await read('about/index.html'), empty);
   await assertNothingWritten();
+});
+
+void test('srl build renders the pages an application lists only when --pages asks', async () => {
+  const [plain, asked] = await Promise.all([
+    build('--app=web', `--out=${join(temporary, 'plain')}`),
+    build('--app=web', `--out=${join(temporary, 'listed')}`, '--renderer=node', '--pages'),
+  ]);
+  assert.deepEqual([plain.code, asked.code], [0, 0], asked.stderr);
+  await assert.rejects(readdir(join(temporary, 'plain', 'public', 'about')), { code: 'ENOENT' });
+  const about = await readFile(join(temporary, 'listed', 'public', 'about', 'index.html'), 'utf8');
+  assert.doesNotMatch(about, /<app-root><\/app-root>/u);
+  await assertRefused([
+    [['--remote=nope', '--pages'], /--pages belongs to a shell build/u],
+    [['--proxy=/api/=http://127.0.0.1:9'], /--proxy .* needs --prerender or --pages/u],
+  ]);
 });
 
 void test('srl build writes nothing when a route it is given matches no page', async () => {
