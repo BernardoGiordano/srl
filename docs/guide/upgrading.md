@@ -27,7 +27,7 @@ the same from every 1.2 release.
 
 The source and the scripts need no change unless one of these describes them.
 
-- A script passes arguments to `srl build` ([The build command](#the-build-command)).
+- A script passes arguments to `srl` ([The commands](#the-commands)).
 - The application calls `registerServiceWorker()`
   ([The service worker](#the-service-worker)).
 - Its code or its tests do something that [Application code](#application-code)
@@ -86,17 +86,29 @@ tools are `srl release`, `srl remote-release prepare`, `srl verify-http`,
   `release.json`, which didn't change. `composeArtifact()` reads it too, so a
   shell can still go back to a Remote release that 1.2 published.
 
-### The build command
+### The commands
 
-This concerns a script or a CI job that runs `srl build`.
+This concerns a script or a CI job that passes arguments to any `srl` command.
 
-1.2 ignored an argument it didn't know and built anyway. 1.3 exits 1 and writes
-nothing when it meets a flag it doesn't know, a flag with no value, or an
-argument that belongs to no flag. When a flag repeats, the last value counts,
-where 1.2 took the first. `srl verify-http` refuses unknown arguments too.
+1.2 ignored an argument it didn't know and ran anyway. 1.3 exits 1 and does
+nothing when it meets one of these.
 
-Run each command once to check it. The message names the argument, and
-`srl build --help` lists [the flags](delivery.md#the-builds-flags).
+| Argument | Example | What to do |
+|---|---|---|
+| A flag the command doesn't know | `srl serve --prot 8080` | Correct it. The message suggests the nearest flag. |
+| A flag with no value, or an empty one | `srl serve --port "$PORT"` with `PORT` unset | Leave the flag out when there is no value. |
+| A value the flag doesn't take | `srl serve --port 8080x` | Correct it. |
+| An argument that belongs to no flag | `srl build web` | Name the flag, such as `--app web`. |
+| A flag that has no effect beside the others | `srl build --base /remotes/billing/1/` without `--remote` | Leave it out. |
+
+- When a flag repeats and takes one value, the last one counts. 1.2 took the first.
+- `--flag=value` works on every command. 1.2 ignored that form on most of them.
+- `srl <command> --help` prints what the command takes. 1.2 ran the command.
+- `srl language-server` still accepts the `--stdio` that LSP clients add.
+
+Run `npx srl <command> --help` for each command a script uses, or read
+[the command reference](../reference/commands.md), and compare the flags. A
+command that is refused has done nothing, so running it once shows the same.
 
 ### The service worker
 
@@ -170,7 +182,7 @@ both rules.
   artifact, so a rollback takes both back.
 - Keep the host's rewrite if you run `1.3.0-ssr.6`. Before that release the
   fallback was `index.html`, so change [the rewrite](#the-hosts-rewrite).
-- Run your build command once. [The build command](#the-build-command) became
+- Run each `srl` command of your scripts once. [The commands](#the-commands) became
   strict after `1.3.0-ssr.6`.
 - Give the application a `*` route if it has none. A resolver that rejects with an error
   whose `status` is 404 or 410, such as an `ApiError`, now shows that route at the same URL.

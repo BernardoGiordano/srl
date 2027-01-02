@@ -18,16 +18,20 @@ The dev server binds 127.0.0.1 and answers only requests addressed to
 network, and `--allowed-host <hostname>` adds a name such as one from
 `/etc/hosts`. Both are for a network you trust.
 
-## The build's flags
+## A command's flags
 
-`srl build --help` lists every flag and builds nothing. A value follows its flag after
+[The command reference](../reference/commands.md) lists every command and what it takes, and
+`srl <command> --help` prints the same and does nothing else. A value follows its flag after
 a space or an equals sign, so `--prerender /` and `--prerender=/` mean the same.
-`--prerender`, `--proxy` and `--remote-report` repeat. When another flag repeats, the
-last value counts.
 
-The build reads its flags before it does anything else. It exits 1 and writes nothing
-when it meets a flag it doesn't know, a flag with no value, or an argument that belongs
-to no flag.
+A command reads its whole command line before it does anything else. It exits 1, names the
+argument and does nothing in each of these cases.
+
+- It doesn't know a flag. The message suggests the nearest one it knows.
+- A flag has no value, or a value the flag doesn't take.
+- An argument belongs to no flag.
+- A flag has no effect beside the others. `srl build` refuses `--renderer` without
+  `--prerender` or `--pages`, `--base` without `--remote`, and `--worker` with `--remote`.
 
 ## Where a build writes
 
@@ -263,7 +267,8 @@ npx srl preview --artifact dist/web --proxy /api/=http://127.0.0.1:8001
   [a server does](rendering.md#rendering-on-a-server). Without it such a URL gets the fallback.
 - `--remote-report <file>` also serves a Remote the application mounts. It takes the
   `artifact.json` you gave the build.
-- `srl preview --help` lists the flags, and the command refuses one it doesn't know.
+- It has no flag for `threads`, `queue` and `memory`, which size [a server](#in-node) for its
+  visitors. A preview has one visitor.
 
 ### In Node
 

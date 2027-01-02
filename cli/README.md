@@ -79,10 +79,13 @@ can discover it.
 
 `srl check --json` prints every finding with a stable code and a file
 position, and exits non-zero when any finding is an error.
-`srl check --codes` explains each code. `srl --help` lists the remaining
-commands and options, and `srl build --help` lists the build's. The build
-refuses a flag it doesn't know. The
-[editor guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/editor-support.md)
+`srl check --codes` explains each code.
+
+`srl --help` lists every command, and `srl <command> --help` prints what one
+of them takes, as `docs/reference/commands.md` in this package does. A command
+refuses a flag it doesn't know, and does nothing.
+
+The [editor guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/editor-support.md)
 covers VS Code, WebStorm, and generic LSP clients.
 
 The development server can proxy backend paths on the same origin as the

@@ -111,8 +111,9 @@ A client that can start a stdio language server can run:
 srl language-server
 ```
 
-Run it from the project root or set `SRL_ROOT`. Clients that support dynamic
-file watcher registration receive project-scoped watchers. Without that
+Run it from the project root or set `SRL_ROOT`. It accepts the `--stdio` that
+many clients add. Clients that support dynamic file watcher registration
+receive project-scoped watchers. Without that
 capability, changes outside open buffers require a restart.
 
 An `.html` file receives srl template behavior when the project model links

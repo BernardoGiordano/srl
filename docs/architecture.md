@@ -100,6 +100,7 @@ boundaries have one production implementation and a test adapter.
 | What one editor session owns, and when it starts, stops or restarts | `editors/vscode/session.cjs`; the watchers it needs are registered by `cli/language-server/server.mjs` |
 | How an incomplete editor template becomes context, scope, typed members and edit ranges | `cli/language-server/semantics.mjs` |
 | Which authoring form a document is written in, what each editor feature may ask of it, and the binding syntax the answer is written in | `cli/language-server/authoring.mjs` — one view over an external srl template or a module's inline Lit templates |
+| What a command takes, and what it says to a mistyped flag | `cli/commands/table.mjs` declares it; `index.mjs` beside it reads a command line, `help.mjs` prints `--help`, and `tools/checks/command-reference.mjs` writes the reference page |
 | A dependency or layering rule | `tools/checks/verify-deps.mjs` |
 | Whether an application's import map still matches the library it installed | `cli/checks/importmap-check.mjs`, which a consumer runs because the failures are blank pages |
 | Which checks `srl check` and the build run, and the one list they report | `cli/checks/index.mjs`; each check returns `Diagnostic[]` and `cli/diagnostics/` prints them |
