@@ -754,6 +754,7 @@ void test("the example's /login prerenders through its upstream, and the applica
         route: '/login',
         file: join(served, 'login', 'index.html'),
         rendered: true,
+        withdrawn: false,
         reason: 'the record has no render of it',
         status: 200,
         error: null,

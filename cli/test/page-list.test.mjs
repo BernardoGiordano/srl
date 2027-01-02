@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,13 +8,15 @@ import test, { after, before, beforeEach } from 'node:test';
 import { buildArtifact } from '../delivery/build.mjs';
 import { askPages, holdRoutes } from '../delivery/page-list.mjs';
 import { prerenderStage } from '../delivery/prerender.mjs';
+import { refreshDocuments } from '../delivery/refresh-documents.mjs';
 import { REPO } from '../layout.mjs';
 import { parseUpstream } from '../origin/forwarding.mjs';
 
 /** @import { RouteDef } from '@srljs/core/lib/core/navigation/types.js' */
+/** @import { RefreshedDocument } from '../delivery/refresh-documents.mjs' */
 
 /**
- * Which pages an application has, and what a build does with them.
+ * Which pages an application has, and what a build, a refresh and a check do with them.
  * ADR-0167.
  */
 
@@ -182,6 +184,9 @@ let server;
 let upstream = parseUpstream('/api/=http://127.0.0.1:9');
 let temporary = '';
 let source = '';
+let artifactRoot = '';
+/** The host's directory and the record, new for each test. */
+let host = { servedDir: '', record: '' };
 
 const CONTENT = {
   '/api/texts/home': 'Home',
@@ -211,6 +216,7 @@ const LISTED = [
   ['/docs/1/intro', '/docs/:version/:page'],
   ['/docs/2/intro', '/docs/:version/:page'],
 ];
+const ROUTES = LISTED.map(([route]) => String(route));
 
 before(async () => {
   server = createServer((request, response) => {
@@ -230,11 +236,15 @@ before(async () => {
   await cp(join(REPO, 'cli/test/fixtures/artifact-pages'), source, { recursive: true });
   temporary = await mkdtemp(join(tmpdir(), 'artifact-pages-'));
   answers = { ...CONTENT };
+  artifactRoot = String((await build([], { renderer: 'node' })).root);
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   answers = { ...CONTENT };
   seen = [];
+  const dir = await mkdtemp(join(temporary, 'host-'));
+  host = { servedDir: join(dir, 'public'), record: join(dir, 'record.json') };
+  await cp(join(artifactRoot, 'public'), host.servedDir, { recursive: true });
 });
 
 after(async () => {
@@ -252,6 +262,48 @@ async function build(named, options) {
     release: RELEASE,
     documents: prerenderStage(named, { pages: true, upstreams: [upstream], ...options }),
   });
+}
+
+/** @param {Partial<Parameters<typeof refreshDocuments>[0]>} [options] */
+function refresh(options) {
+  return refreshDocuments({
+    artifactRoot,
+    ...host,
+    pages: true,
+    upstreams: [upstream],
+    renderer: 'node',
+    ...options,
+  });
+}
+
+/**
+ * What a refresh did, by route. A route it left alone is left out.
+ *
+ * @param {readonly RefreshedDocument[]} refreshed
+ */
+function changes(refreshed) {
+  return Object.fromEntries(
+    refreshed
+      .filter(({ reason, error }) => reason !== null || error !== null)
+      .map(({ route, rendered, withdrawn, reason, error }) => [
+        route,
+        error !== null ? `failed: ${error}` : `${withdrawn ? 'withdrawn' : rendered ? 'rendered' : 'kept'}: ${String(reason)}`,
+      ]),
+  );
+}
+
+/** @param {string} route @returns {Promise<string | null>} what the host's document for a route says */
+async function served(route) {
+  const html = await readFile(join(host.servedDir, route, 'index.html'), 'utf8').catch(() => null);
+  return html === null ? null : (/<h1>(?:<!--[^>]*-->)?([^<]*)<\/h1>/u.exec(html)?.[1] ?? '');
+}
+
+/** @typedef {import('../delivery/render-record.mjs').RenderRecord & { list: import('../delivery/render-record.mjs').ListRecord }} ListedRecord */
+
+/** @returns {Promise<ListedRecord>} */
+async function recorded() {
+  const record = /** @type {unknown} */ (JSON.parse(await readFile(host.record, 'utf8')));
+  return /** @type {ListedRecord} */ (record);
 }
 
 for (const renderer of /** @type {const} */ (['chrome', 'node'])) {
@@ -283,6 +335,41 @@ for (const renderer of /** @type {const} */ (['chrome', 'node'])) {
     });
     assert.ok(!seen.includes('/api/texts/home'), 'no page rendered');
   });
+
+  void test(`a refresh in ${renderer} adds, renders again, leaves alone and withdraws`, async () => {
+    const first = await refresh({ renderer, concurrency: 4 });
+    assert.deepEqual(
+      first.map(({ route, rendered }) => [route, rendered]),
+      ROUTES.map((route) => [route, true]),
+      'the first refresh after a deploy renders every page',
+    );
+
+    answers['/api/posts'] = [{ slug: 'hello' }, { slug: 'new' }];
+    answers['/api/posts/hello'] = 'Hello, edited';
+    answers['/api/posts/new'] = 'New';
+    delete answers['/api/posts/world'];
+    assert.deepEqual(changes(await refresh({ renderer })), {
+      '/posts/world': 'withdrawn: it left the list of /posts/:slug',
+      '/posts/hello': 'rendered: /api/posts/hello changed',
+      '/posts/new': 'rendered: the record has no render of it',
+    });
+    assert.deepEqual(
+      [await served('/posts/hello'), await served('/posts/new'), await served('/posts/world')],
+      ['Hello, edited', 'New', null],
+    );
+    assert.deepEqual((await readdir(join(host.servedDir, 'posts'))).toSorted(), ['hello', 'new']);
+    const { list, documents } = await recorded();
+    assert.ok(!('/posts/world' in documents) && !('/posts/world' in list.pages));
+
+    // A page a refresh added is one a later refresh withdraws, with the directory it had.
+    answers['/api/about'] = false;
+    answers['/api/posts'] = [{ slug: 'hello' }];
+    assert.deepEqual(changes(await refresh({ renderer })), {
+      '/about': 'withdrawn: it left the list of /about',
+      '/posts/new': 'withdrawn: it left the list of /posts/:slug',
+    });
+    await assert.rejects(readdir(join(host.servedDir, 'about')), { code: 'ENOENT' });
+  });
 }
 
 void test('an application whose routes list nothing says so', async () => {
@@ -303,3 +390,139 @@ void test('an application whose routes list nothing says so', async () => {
   }
 });
 
+void test('a refresh where nothing changed asks each read once, and starts no page', async () => {
+  await refresh();
+  seen = [];
+  assert.deepEqual(changes(await refresh({ renderer: 'chrome', timeout: 1 })), {});
+  assert.deepEqual(
+    seen.toSorted(),
+    // `/api/docs/1` and the like are read by the list, and every other one by its page too.
+    Object.keys(CONTENT).filter((path) => path !== '/api/texts/login').toSorted(),
+  );
+
+  // A list that read the clock can differ without an answer that does.
+  const record = JSON.parse(await readFile(host.record, 'utf8'));
+  record.list.asked.clock = true;
+  await writeFile(host.record, JSON.stringify(record));
+  seen = [];
+  assert.deepEqual(changes(await refresh()), {});
+  assert.ok(seen.filter((path) => path === '/api/posts').length > 1, 'the application was asked again');
+  assert.equal(JSON.parse(await readFile(host.record, 'utf8')).list.asked.clock, false);
+});
+
+void test('a list that fails changes nothing for its route, and the others go on', async () => {
+  await refresh();
+  answers['/api/posts'] = 503;
+  answers['/api/posts/hello'] = 'Hello, edited';
+  answers['/api/about'] = false;
+  answers['/api/docs/1/index'] = 'Docs 1, edited';
+  const failed = await refresh();
+  assert.deepEqual(changes(failed), {
+    '/about': 'withdrawn: it left the list of /about',
+    '/docs/1': 'rendered: /api/docs/1/index changed',
+    '/posts/:slug': 'failed: its list failed, because /api/posts answered 503.',
+  });
+  assert.equal(failed.find(({ route }) => route === '/posts/:slug')?.file, null);
+  assert.deepEqual([await served('/posts/hello'), await served('/posts/world')], ['Hello', 'World']);
+  assert.ok('/posts/hello' in (await recorded()).documents);
+
+  // The next refresh asks again, and still knows which pages the route had.
+  answers['/api/posts'] = [{ slug: 'hello' }];
+  assert.deepEqual(changes(await refresh()), {
+    '/posts/world': 'withdrawn: it left the list of /posts/:slug',
+    '/posts/hello': 'rendered: /api/posts/hello changed',
+  });
+});
+
+void test('an empty list withdraws nothing, and false withdraws every page of its route', async () => {
+  // The build listed these pages, and no refresh has run since.
+  answers['/api/posts'] = [];
+  const empty = changes(await refresh());
+  assert.match(String(empty['/posts/:slug']), /^failed: its list failed, because it listed no page\./u);
+  assert.equal(await served('/posts/hello'), 'Hello');
+
+  answers['/api/posts'] = false;
+  assert.deepEqual(
+    Object.keys(changes(await refresh())),
+    ['/posts/hello', '/posts/world'],
+  );
+  assert.deepEqual([await served('/posts/hello'), await served('/posts/world')], [null, null]);
+  await assert.rejects(readdir(join(host.servedDir, 'posts')), { code: 'ENOENT' });
+});
+
+void test('an application that cannot start changes nothing', async () => {
+  await refresh();
+  const record = await readFile(host.record, 'utf8');
+  const broken = await mkdtemp(join(temporary, 'broken-'));
+  await cp(artifactRoot, broken, { recursive: true });
+  const [root] = (await readdir(join(broken, 'public/assets'))).filter((file) => /^app-root-.*\.js$/u.test(file));
+  await writeFile(join(broken, 'public/assets', String(root)), "throw new Error('a broken deploy');");
+  answers['/api/posts'] = [{ slug: 'hello' }];
+  await assert.rejects(
+    refresh({ artifactRoot: broken }),
+    /^Error: pages: the application could not say which pages it has, because .*a broken deploy\.$/u,
+  );
+  assert.equal(await served('/posts/world'), 'World');
+  assert.equal(await readFile(host.record, 'utf8'), record);
+});
+
+void test('a refresh removes no document srl did not write', async () => {
+  await refresh();
+  const about = join(host.servedDir, 'about', 'index.html');
+  await writeFile(about, '<!doctype html><h1>By hand</h1>');
+  await writeFile(join(host.servedDir, 'posts', 'world', 'notes.txt'), 'kept');
+  await mkdir(join(host.servedDir, 'press'));
+  await writeFile(join(host.servedDir, 'press', 'index.html'), 'never on a list');
+  answers['/api/about'] = false;
+  answers['/api/posts'] = [{ slug: 'hello' }];
+  assert.deepEqual(changes(await refresh()), {
+    '/about': 'kept: it left the list of /about, and its document is not one srl wrote',
+    '/posts/world': 'withdrawn: it left the list of /posts/:slug',
+  });
+  assert.equal(await served('/about'), 'By hand');
+  assert.deepEqual(await readdir(join(host.servedDir, 'posts', 'world')), ['notes.txt']);
+  assert.equal(await readFile(join(host.servedDir, 'press', 'index.html'), 'utf8'), 'never on a list');
+});
+
+void test('a route a refresh names is rendered and kept, whatever the list says', async () => {
+  await refresh({ routes: ['/login', '/about'] });
+  assert.equal(await served('/login'), 'Sign in');
+  answers['/api/about'] = false;
+  answers['/api/texts/about'] = 'About, edited';
+  assert.deepEqual(changes(await refresh({ routes: ['/login', '/about'] })), {
+    '/about': 'rendered: /api/texts/about changed',
+  });
+  // Without the list, a refresh withdraws nothing and the record keeps the list it had.
+  const { list } = await recorded();
+  answers['/api/posts'] = [{ slug: 'hello' }];
+  assert.deepEqual(changes(await refresh({ pages: false, routes: ['/login'] })), {});
+  assert.deepEqual((await recorded()).list, list);
+  assert.equal(await served('/posts/world'), 'World');
+});
+
+void test('a page that cannot have a document fails alone, and one that answers 404 keeps its own', async () => {
+  await refresh();
+  answers['/api/posts'] = [{ slug: 'Hello World' }, { slug: 'hello' }, { slug: 'world' }, { slug: 'new' }];
+  answers['/api/posts/new'] = 'New';
+  delete answers['/api/posts/world'];
+  const refreshed = await refresh();
+  const { '/posts/Hello%20World': odd, ...rest } = changes(refreshed);
+  assert.match(String(odd), /^failed: it is not a plain path\. /u);
+  assert.deepEqual(rest, {
+    '/posts/world': 'failed: it answered 404 (/api/posts/world answered 404), so it has no document of its own.',
+    '/posts/new': 'rendered: the record has no render of it',
+  });
+  assert.equal(refreshed.find(({ route }) => route === '/posts/world')?.status, 404);
+  assert.equal(await served('/posts/world'), 'World', 'the list still names it, so the two disagree');
+  await assert.rejects(build([], { renderer: 'node' }), /prerender: \/posts\/Hello%20World: it is not a plain path/u);
+});
+
+void test('a home page that leaves the list goes back to the fallback, once', async () => {
+  const home = () => readFile(join(host.servedDir, 'index.html'), 'utf8');
+  const fallback = await readFile(join(host.servedDir, 'index.csr.html'), 'utf8');
+  assert.equal(await served('/'), 'Home');
+  answers['/api/home'] = false;
+  assert.equal(changes(await refresh())['/'], 'withdrawn: it left the list of /');
+  assert.equal(await home(), fallback);
+  assert.deepEqual(changes(await refresh()), {});
+});

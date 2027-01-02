@@ -20,6 +20,10 @@
  * itself first.
  *
  * Files of the build aren't recorded, because the record names the build.
+ *
+ * The record also holds the pages the application listed last, with what it read to list
+ * them. While those reads answer as before the list is the same one, and nothing has to
+ * start the application to ask it. ADR-0167.
  */
 
 import { createHash } from 'node:crypto';
@@ -77,6 +81,16 @@ const BROWSER_HEADERS = new Set([
  *
  * @typedef {{ clock: boolean, reads: readonly RecordedRead[] }} DocumentRecord
  */
+
+/**
+ * The pages an application listed, each with the pattern of its route. `asked` is what the
+ * list depended on, and is null when a route's own list failed, so the next refresh asks
+ * the application again.
+ *
+ * @typedef {{ asked: DocumentRecord | null, pages: Readonly<Record<string, string>> }} ListRecord
+ */
+
+/** @typedef {{ documents: Readonly<Record<string, DocumentRecord>>, list: ListRecord | null }} RenderRecord */
 
 /** @typedef {(read: Pick<RecordedRead, 'href' | 'headers'>) => Promise<string | null>} Ask */
 
@@ -185,21 +199,22 @@ async function askOnce(read, upstreams, lang, request) {
  *
  * @param {string} file
  * @param {string} build
- * @returns {Promise<Record<string, DocumentRecord>>}
+ * @returns {Promise<RenderRecord>}
  */
 export async function readRecord(file, build) {
+  const none = { documents: {}, list: null };
   /** @type {unknown} */
   let parsed;
   try {
     parsed = JSON.parse(await readFile(file, 'utf8'));
   } catch {
-    return {};
+    return none;
   }
-  const { version, build: recorded, documents } = /** @type {Record<string, unknown>} */ (parsed ?? {});
+  const { version, build: recorded, documents, list = null } = /** @type {Record<string, unknown>} */ (parsed ?? {});
   if (version !== VERSION || recorded !== build || documents === null || typeof documents !== 'object') {
-    return {};
+    return none;
   }
-  return /** @type {Record<string, DocumentRecord>} */ (documents);
+  return /** @type {RenderRecord} */ ({ documents, list });
 }
 
 /**
@@ -207,12 +222,21 @@ export async function readRecord(file, build) {
  *
  * @param {string} file
  * @param {string} build
- * @param {Readonly<Record<string, DocumentRecord>>} documents
+ * @param {RenderRecord} record
  */
-export async function writeRecord(file, build, documents) {
-  const sorted = Object.fromEntries(Object.entries(documents).sort(([a], [b]) => (a < b ? -1 : 1)));
-  const json = `${JSON.stringify({ version: VERSION, build, documents: sorted }, null, 2)}\n`;
-  await replaceWithin(dirname(file), basename(file), json);
+export async function writeRecord(file, build, { documents, list }) {
+  const written = {
+    version: VERSION,
+    build,
+    ...(list === null ? {} : { list: { ...list, pages: sorted(list.pages) } }),
+    documents: sorted(documents),
+  };
+  await replaceWithin(dirname(file), basename(file), `${JSON.stringify(written, null, 2)}\n`);
+}
+
+/** @template T @param {Readonly<Record<string, T>>} byRoute */
+function sorted(byRoute) {
+  return Object.fromEntries(Object.entries(byRoute).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
 /**
@@ -220,21 +244,16 @@ export async function writeRecord(file, build, documents) {
  * out the same. A read many documents share is asked once.
  *
  * @param {readonly string[]} routes
- * @param {Readonly<Record<string, DocumentRecord>>} record
- * @param {{ upstreams: ReadonlyArray<Upstream>, lang: string | null, hasDocument: (route: string) => Promise<boolean> }} options
+ * @param {Readonly<Record<string, DocumentRecord>>} documents
+ * @param {{ ask: Ask, hasDocument: (route: string) => Promise<boolean> }} options
  * @returns {Promise<Map<string, string | null>>}
  */
-export async function renderReasons(routes, record, { upstreams, lang, hasDocument }) {
-  const ask = asker(upstreams, lang);
-  const reasons = await Promise.all(
-    routes.map((route) => reasonFor(route, record[route], { ask, hasDocument })),
-  );
+export async function renderReasons(routes, documents, options) {
+  const reasons = await Promise.all(routes.map((route) => reasonFor(route, documents[route], options)));
   return new Map(routes.map((route, at) => [route, reasons[at] ?? null]));
 }
 
 /**
- * The first reason in the order the page read, however the answers arrive.
- *
  * @param {string} route
  * @param {DocumentRecord | undefined} entry
  * @param {{ ask: Ask, hasDocument: (route: string) => Promise<boolean> }} options
@@ -243,6 +262,18 @@ export async function renderReasons(routes, record, { upstreams, lang, hasDocume
 async function reasonFor(route, entry, { ask, hasDocument }) {
   if (entry === undefined) return 'the record has no render of it';
   if (!(await hasDocument(route))) return 'its document is missing';
+  return whatChanged(entry, ask);
+}
+
+/**
+ * Why a page would come out different from what it read then, or null when it wouldn't. It is
+ * the first reason in the order the page read, however the answers arrive.
+ *
+ * @param {DocumentRecord} entry
+ * @param {Ask} ask
+ * @returns {Promise<string | null>}
+ */
+export async function whatChanged(entry, ask) {
   if (entry.clock) return 'its page reads the clock';
   const unanswered = entry.reads.find((read) => read.digest === null);
   if (unanswered !== undefined) return `${unanswered.href} had no answer to record`;

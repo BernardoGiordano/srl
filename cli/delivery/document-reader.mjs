@@ -3,7 +3,7 @@
  *
  * A document's text belongs to its author, who may write about `/src/main.js` or print a
  * `<script>` in a code sample. So a check on a document asks its elements, and never
- * searches its HTML. The build and `verify-http` share this reader. ADR-0159.
+ * searches its HTML. The build, a refresh and `verify-http` share this reader. ADR-0159.
  */
 
 import { parse } from 'parse5';
@@ -168,4 +168,47 @@ function markersInUrl(reference) {
     ...(/\/tailwind-browser[^/]*\.m?js$/u.test(pathname) ? [TAILWIND_BUILD] : []),
     ...(own ? SOURCE_FILES.filter((path) => pathname.startsWith(path)) : []),
   ];
+}
+
+/**
+ * Judges whether one build rendered a page, and says why not, or null. It serves a document
+ * written again, one a refresh may withdraw, and a page rendered per request alike.
+ *
+ * A page's content is newer than the artifact, so it is judged by what it runs. Its scripts
+ * must be the fallback's, which are the import map and the entry, so it belongs to this
+ * build. Each module it preloads must carry the build's pin. Its root must hold a
+ * render, because an empty one is the fallback. ADR-0159.
+ *
+ * @param {string} shell The build's fallback
+ * @param {ReadonlyArray<{ path: string, integrity: string }>} pins
+ * @returns {(html: string) => string | null}
+ */
+export function renderedBy(shell, pins) {
+  const pinned = new Map(pins.map(({ path, integrity }) => [path, integrity]));
+  const scripts = scriptsOf(elementsOf(shell));
+  return (html) => {
+    const elements = elementsOf(html);
+    if (scriptsOf(elements) !== scripts) return "its scripts are not the build's";
+    for (const { tagName, attributes } of elements) {
+      const href = attributes.get('href') ?? '';
+      if (
+        tagName === 'link' &&
+        attributes.get('rel') === 'modulepreload' &&
+        pinned.get(href) !== attributes.get('integrity')
+      ) {
+        return `it preloads ${href} without the build's pin`;
+      }
+    }
+    const root = elements.find(({ tagName }) => tagName === 'app-root');
+    return root === undefined || root.empty ? 'it holds no render' : null;
+  };
+}
+
+/** @param {readonly DocumentElement[]} elements every script's attributes and text, in order */
+function scriptsOf(elements) {
+  return JSON.stringify(
+    elements
+      .filter(({ tagName }) => tagName === 'script')
+      .map(({ attributes, text }) => [[...attributes], text]),
+  );
 }

@@ -10,6 +10,8 @@
  *                 a symbolic link included. `entryWithin` reads what is there first.
  *   replaceWithin The same write into a tree a server is reading. A reader gets the
  *                 old file or the new one, never part of either.
+ *   removeWithin  The same rule for a file that goes, and the directories it leaves empty
+ *                 go with it.
  *   admitOutput   A directory is replaced only when a previous build wrote it, which
  *                 its `artifact.json` says, unless the caller forces it. A directory
  *                 that holds the project or the home directory is never replaced.
@@ -31,6 +33,7 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   writeFile,
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -98,6 +101,26 @@ export async function replaceWithin(root, path, bytes) {
   } catch (cause) {
     await rm(temporary, { force: true });
     throw cause;
+  }
+}
+
+/**
+ * Remove the file `path` inside `root`, and each directory above it that is then empty.
+ *
+ * @param {string} root
+ * @param {string} path
+ */
+export async function removeWithin(root, path) {
+  await rm(await confined(root, path), { force: true });
+  const segments = path.split('/');
+  while (segments.length > 1) {
+    segments.pop();
+    try {
+      await rmdir(within(root, segments.join('/')));
+    } catch {
+      // Something else is in it, or another refresh removed it.
+      return;
+    }
   }
 }
 

@@ -139,7 +139,7 @@ Checks
 Delivery
   ${BUILD_HELP}
   ${PREVIEW_HELP}
-  prerender --artifact <dir> --out <dir> --route <route>...
+  prerender --artifact <dir> --out <dir> (--route <route>... | --pages)
         [--proxy <prefix>=<origin>]... [--record <file>]
         [--renderer chrome|node] [--concurrency <n>] [--json]
                             render routes of a finished build again, so a
@@ -149,7 +149,11 @@ Delivery
                             A route that fails keeps its document, the others
                             are written, and the command exits 1. --record
                             keeps what each page read, and a route whose reads
-                            answer as before is left alone. --renderer node
+                            answer as before is left alone. --pages takes the
+                            routes from the application's own list, adds the
+                            pages that joined it and removes the documents of
+                            those that left. It needs --record, and a --route
+                            beside it is never removed. --renderer node
                             needs no Chrome. --concurrency is one unless
                             given. --json prints each
                             route, its file, why it rendered, and any error

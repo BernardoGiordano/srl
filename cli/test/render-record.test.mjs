@@ -108,20 +108,24 @@ void test('a record is read back only for its own build and version', async () =
   const dir = await mkdtemp(join(tmpdir(), 'render-record-'));
   try {
     const file = join(dir, 'record.json');
-    assert.deepEqual(await readRecord(file, 'a'), {}, 'a missing file is no record');
+    const none = { documents: {}, list: null };
+    assert.deepEqual(await readRecord(file, 'a'), none, 'a missing file is no record');
 
     /** @type {Record<string, DocumentRecord>} */
     const documents = { '/cv': { clock: false, reads: [read('/api/cv', '{}')] } };
-    await writeRecord(file, 'a', documents);
-    assert.deepEqual(await readRecord(file, 'a'), documents);
-    assert.deepEqual(await readRecord(file, 'b'), {}, "another build's record is no record");
+    await writeRecord(file, 'a', { documents, list: null });
+    assert.deepEqual(await readRecord(file, 'a'), { documents, list: null });
+    const list = { asked: { clock: false, reads: [read('/api/pages', '[]')] }, pages: { '/b': '/:id', '/cv': '/cv' } };
+    await writeRecord(file, 'a', { documents, list });
+    assert.deepEqual(await readRecord(file, 'a'), { documents, list });
+    assert.deepEqual(await readRecord(file, 'b'), none, "another build's record is no record");
     assert.deepEqual(await readdir(dir), ['record.json'], 'no temporary file is left');
 
     const written = JSON.parse(await readFile(file, 'utf8'));
     await writeFile(file, JSON.stringify({ ...written, version: 0 }));
-    assert.deepEqual(await readRecord(file, 'a'), {}, 'another version is no record');
+    assert.deepEqual(await readRecord(file, 'a'), none, 'another version is no record');
     await writeFile(file, '{"version":1,');
-    assert.deepEqual(await readRecord(file, 'a'), {}, 'a torn file is no record');
+    assert.deepEqual(await readRecord(file, 'a'), none, 'a torn file is no record');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -163,8 +167,7 @@ void test('a route renders again only when the record cannot vouch for its docum
       '/elsewhere': { clock: false, reads: [read('/feed.xml', '<rss/>')] },
     };
     const reasons = await renderReasons([...Object.keys(record), '/new'], record, {
-      upstreams: [server.upstream],
-      lang: 'it',
+      ask: asker([server.upstream], 'it'),
       hasDocument: (route) => Promise.resolve(route !== '/gone'),
     });
 
@@ -220,8 +223,7 @@ void test('a refresh asks its reads at once, up to a limit', async () => {
       routes.map((route) => [route, { clock: false, reads: [read(`/api${route}`, '{}')] }]),
     );
     const reasons = await renderReasons(routes, record, {
-      upstreams: [parseUpstream(`/api/=http://127.0.0.1:${String(port)}`)],
-      lang: null,
+      ask: asker([parseUpstream(`/api/=http://127.0.0.1:${String(port)}`)], null),
       hasDocument: () => Promise.resolve(true),
     });
     assert.deepEqual([...reasons], routes.map((route) => [route, null]));
