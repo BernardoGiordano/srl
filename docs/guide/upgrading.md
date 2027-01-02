@@ -214,6 +214,9 @@ None of this is needed to upgrade.
 sends, and [`serveArtifact()`](delivery.md#in-node) is that host for a Node server. A page's
 URL may now hold a dot, such as `/releases/1.3`, on both and on `srl serve`.
 
+The modules of `@srljs/cli` that the guides import now carry type declarations, so a strict
+`tsconfig.json` can include a server, a build script or the test configuration.
+
 A route can have its page ready before the application starts.
 [Rendering](rendering.md) says when to choose each way, and when to choose none.
 

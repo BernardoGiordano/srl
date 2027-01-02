@@ -44,7 +44,7 @@ import { asker, isPageRead, recordedHeaders } from './render-record.mjs';
 /** @import { HeadTag, RouteRead } from './document-head.mjs' */
 /** @import { Ended, PageRenderer, PageRequest } from './page-render.mjs' */
 /** @import { Ask, RecordedRead } from './render-record.mjs' */
-/** @import { Upstream } from '../origin/forwarding.mjs' */
+/** @import { Upstream } from '../origin/types.js' */
 
 /** Where the origin serves the settle helper the page imports. */
 const SETTLED_URL = '/__srl-prerender/settled.js';

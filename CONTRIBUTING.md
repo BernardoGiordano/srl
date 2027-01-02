@@ -53,6 +53,10 @@ published module.
 there before you use it, then run `npm run docs:write`. A tool in `tools/` hands
 `commandLine()` its own declaration.
 
+`exports` in `cli/package.json` names the modules of the CLI a project may import, each with
+the declaration `npm run package` writes from its JSDoc. Add an entry there before a guide
+tells a reader to import another one.
+
 Keep JSDoc types beside JavaScript. A source comment should explain a local
 rule or surprising choice. Put a longer decision and its tradeoffs in
 [an ADR](docs/adr/), then cite its number near the code. Start from the

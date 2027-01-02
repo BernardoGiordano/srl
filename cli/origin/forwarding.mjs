@@ -30,12 +30,7 @@ export { parseUpstream } from './upstream.mjs';
 
 /** @import { IncomingMessage, ServerResponse } from 'node:http' */
 /** @import { Duplex } from 'node:stream' */
-
-/**
- * One prefix and the upstream it forwards to.
- *
- * @typedef {{ prefix: string, origin: URL }} Upstream
- */
+/** @import { Upstream } from './types.js' */
 
 /** @typedef {(format: string, ...values: string[]) => void} Log */
 

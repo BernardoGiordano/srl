@@ -91,7 +91,7 @@ boundaries have one production implementation and a test adapter.
 | What a saved file does to a page that is already open | `cli/dev/updates.mjs` owns the watching, the URL identity and the delivery; `cli/dev/update-client.js` decides whether a change is a template revision, a component stylesheet revision, a stylesheet swap or a reload |
 | What a failure in the page tells the terminal | `cli/dev/update-client.js` turns it into a diagnostic and posts it; `cli/dev/updates.mjs` maps its URL to a file and prints it |
 | What a correct srl project, application and component are made of | `cli/scaffold/` — `project.mjs` for `srl new`, `application.mjs` and `component.mjs` for `srl generate`; `tools/fixtures/installed-layout.mjs` owns the dependency set its installed adapters prove |
-| What a package ships besides its source | `tools/delivery/package-bundle.mjs` writes `dist/`; `tools/delivery/package-docs.mjs` copies `docs/` and writes `llms.txt` |
+| What a package ships besides its source | `tools/delivery/package-bundle.mjs` writes `source/dist/`; `tools/delivery/package-types.mjs` writes `cli/dist/`; `tools/delivery/package-docs.mjs` copies `docs/` and writes `llms.txt` |
 | What static discovery knows about the project | `cli/project-model/` |
 | How public inputs, internal state, inherited declarations, events and projection names become one Element | `cli/project-model/parse.mjs`, resolved by `cli/project-model/index.mjs` |
 | What a message is, which bundle answers for a file, and whether a reference resolves | `cli/message-catalog/` — the verifier, `cli/checks/message-check.mjs` and the editor are adapters over it |

@@ -35,7 +35,7 @@ import { limited } from './limit.mjs';
 import { replaceWithin } from './output-tree.mjs';
 
 /** @import { IncomingHttpHeaders } from 'node:http' */
-/** @import { Upstream } from '../origin/forwarding.mjs' */
+/** @import { Upstream } from '../origin/types.js' */
 
 /** The record file's shape. A file of another version is read as empty. */
 const VERSION = 1;

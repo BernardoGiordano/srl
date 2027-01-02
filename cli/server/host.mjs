@@ -40,8 +40,7 @@ import { contentType } from '../package/interface.mjs';
 
 /** @import { IncomingMessage, ServerResponse } from 'node:http' */
 /** @import { RemoteArtifactReport, ShellArtifactReport } from '../delivery/artifact-report.mjs' */
-/** @import { Upstream } from '../origin/forwarding.mjs' */
-/** @import { OriginOptions, RunningOrigin } from '../origin/types.js' */
+/** @import { OriginOptions, RunningOrigin, Upstream } from '../origin/types.js' */
 
 /** Docker kills a container 10 seconds after it asks it to stop, and a host ends before that. */
 const GRACE_MS = 5_000;
@@ -91,6 +90,7 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
  * A file the report doesn't list is one a refresh added, or one somebody put there. It is
  * revalidated, and an HTML one still carries the policy. ADR-0151.
  *
+ * @internal
  * @param {Served<ShellArtifactReport>} application
  * @param {readonly Served<RemoteArtifactReport>[]} [remotes]
  * @returns {Required<Pick<OriginOptions, 'mounts' | 'headers'>> & { fallback: string }}

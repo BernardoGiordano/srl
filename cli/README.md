@@ -197,7 +197,8 @@ lists its options and has the nginx rule for a host of files.
 ## Module APIs
 
 The `srl` command dispatches to modules that also run by path. A script can
-call the build and read its report directly.
+call the build and read its report directly. Each module this page and the guides
+import carries its type declarations.
 
 ```js
 import { buildArtifact } from '@srljs/cli/delivery/build.mjs';

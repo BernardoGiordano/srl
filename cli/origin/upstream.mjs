@@ -4,7 +4,7 @@
  * It imports nothing, so reading a command line starts no server code.
  */
 
-/** @import { Upstream } from './forwarding.mjs' */
+/** @import { Upstream } from './types.js' */
 
 /**
  * `/api/=http://127.0.0.1:8001` as an upstream.

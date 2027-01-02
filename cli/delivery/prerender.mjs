@@ -49,7 +49,7 @@ import { WORKER } from './service-worker.mjs';
 /** @import { PageListing } from './page-list.mjs' */
 /** @import { PageRenderer } from './page-render.mjs' */
 /** @import { DocumentRecord } from './render-record.mjs' */
-/** @import { Upstream } from '../origin/forwarding.mjs' */
+/** @import { Upstream } from '../origin/types.js' */
 
 /**
  * How many routes a build renders at once by default, on a machine with as many cores.

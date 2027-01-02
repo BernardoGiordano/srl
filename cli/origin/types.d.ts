@@ -143,6 +143,12 @@ export interface ListenOptions {
   failed?: (cause: unknown, request: IncomingMessage) => string | void;
 }
 
+/** One prefix and the upstream it forwards to. */
+export interface Upstream {
+  prefix: string;
+  origin: URL;
+}
+
 /** A bound origin. */
 export interface RunningOrigin {
   url: string;

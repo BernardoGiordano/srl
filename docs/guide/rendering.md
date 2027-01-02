@@ -555,4 +555,3 @@ renderer and the reasons.
 | A page whose thread stops is rendered again with the cookies its visitor sent. A cookie an upstream set in the first try is lost. | Let your API accept the session it has just replaced for a few seconds, as concurrent reads need anyway. |
 | A page that never yields delays the pages beside it by about 3 seconds, each time somebody asks for it. | Look for `a page held it` in the log, and fix the page. |
 | A server whose modules alone fill half of `memory` starts a new thread every 5 seconds. | Raise `memory`. |
-| The package has no types for its server modules, so a strict type check of your server reports errors inside `@srljs/cli`. | Leave the server's file out of `include` in `tsconfig.json`. |

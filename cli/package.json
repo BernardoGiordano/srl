@@ -39,9 +39,23 @@
   "bin": {
     "srl": "bin/srl.mjs"
   },
+  "//exports": [
+    "A module the documentation tells a reader to import names its declaration, which",
+    "npm run package writes from its JSDoc. Every other file keeps its path, untyped."
+  ],
+  "exports": {
+    "./delivery/artifact-report.mjs": { "types": "./dist/types/delivery/artifact-report.d.mts", "default": "./delivery/artifact-report.mjs" },
+    "./delivery/build.mjs": { "types": "./dist/types/delivery/build.d.mts", "default": "./delivery/build.mjs" },
+    "./origin/index.mjs": { "types": "./dist/types/origin/index.d.mts", "default": "./origin/index.mjs" },
+    "./package/interface.mjs": { "types": "./dist/types/package/interface.d.mts", "default": "./package/interface.mjs" },
+    "./server/host.mjs": { "types": "./dist/types/server/host.d.mts", "default": "./server/host.mjs" },
+    "./server/renderer.mjs": { "types": "./dist/types/server/renderer.d.mts", "default": "./server/renderer.mjs" },
+    "./testing/web-test-runner.mjs": { "types": "./dist/types/testing/web-test-runner.d.mts", "default": "./testing/web-test-runner.mjs" },
+    "./*": "./*"
+  },
   "//files": [
-    "Publish the CLI modules and the docs copy with its llms.txt index. Omit tests and",
-    "fixtures. npm run package writes the docs copy."
+    "Publish the CLI modules, the declarations in dist, and the docs copy with its",
+    "llms.txt index. Omit tests and fixtures. npm run package writes dist and the docs."
   ],
   "files": [
     "bin",
@@ -60,6 +74,7 @@
     "dev",
     "testing",
     "mcp",
+    "dist",
     "docs",
     "llms.txt"
   ],

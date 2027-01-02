@@ -50,7 +50,7 @@ import { Page, currentPage, installGlobals, languagesOf, outsidePages } from './
 /** @import { RouteRead } from '../delivery/document-head.mjs' */
 /** @import { PageListing } from '../delivery/page-list.mjs' */
 /** @import { Ended, PageRender, PageRequest } from '../delivery/page-render.mjs' */
-/** @import { Upstream } from '../origin/forwarding.mjs' */
+/** @import { Upstream } from '../origin/types.js' */
 /** @import { ServerElement } from './dom.mjs' */
 /** @import { Site } from './page.mjs' */
 

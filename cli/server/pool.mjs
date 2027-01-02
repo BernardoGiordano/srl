@@ -21,7 +21,7 @@ import { chunkCopy } from './chunk-copy.mjs';
 
 /** @import { PageListing } from '../delivery/page-list.mjs' */
 /** @import { PageRender, PageRenderer, PageRequest } from '../delivery/page-render.mjs' */
-/** @import { Upstream } from '../origin/forwarding.mjs' */
+/** @import { Upstream } from '../origin/types.js' */
 /** @import { RenderJob } from './worker.mjs' */
 
 /** How often a busy thread is asked whether it still turns. */

@@ -50,7 +50,7 @@ import { eventClasses, eventOf } from './events.mjs';
 import { escapeIdentifier, validElement, validQualified } from './names.mjs';
 import { TrustedHTML, TrustedScript, TrustedScriptURL, trustedTypesUnder } from './trusted-types.mjs';
 
-/** @import { Upstream } from '../origin/forwarding.mjs' */
+/** @import { Upstream } from '../origin/types.js' */
 /** @import { RouteRead } from '../delivery/document-head.mjs' */
 /** @import { PageRequest as Asked } from '../delivery/page-render.mjs' */
 /** @import { Ask, RecordedRead } from '../delivery/render-record.mjs' */

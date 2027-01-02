@@ -32,7 +32,7 @@ import { PoolBusyError, renderPool } from './pool.mjs';
 
 /** @import { ShellArtifactReport } from '../delivery/artifact-report.mjs' */
 /** @import { PageRender, PageRenderer } from '../delivery/page-render.mjs' */
-/** @import { Upstream } from '../origin/forwarding.mjs' */
+/** @import { Upstream } from '../origin/types.js' */
 
 /** The most threads a renderer starts by itself. */
 const MAX_THREADS = 4;

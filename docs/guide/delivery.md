@@ -305,6 +305,8 @@ process.once('SIGTERM', () => void site.close());
   `srl prerender` writes is served without a restart.
 - It needs `@srljs/cli` under `dependencies`. `srl new` lists the package under
   `devDependencies`, which a production install leaves out.
+- Add the server's file to `include` in `tsconfig.json`, and `srl check` checks it too. `srl
+  new` names only the application there.
 - It answers a `Range` request with the whole file, which a video player may refuse. Serve
   video from a backend or the proxy.
 - A backend reads `X-Forwarded-For` as the visitor sent it, unless the proxy in front writes

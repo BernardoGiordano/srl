@@ -68,7 +68,7 @@ import { forwarding } from '../origin/forwarding.mjs';
 import { reach, serveOrigin } from '../origin/index.mjs';
 import { MOUNTS as PACKAGE_MOUNTS } from '../package/interface.mjs';
 
-/** @import { Upstream } from '../origin/forwarding.mjs' */
+/** @import { Upstream } from '../origin/types.js' */
 
 /* ── The server ────────────────────────────────────────────────────────── */
 

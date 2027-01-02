@@ -17,7 +17,7 @@
  *
  * So this builds the layout instead of assuming it. tools/fixtures/installed-layout.mjs
  * packs both workspaces and installs them the way a consumer does. The probe then does
- * six things.
+ * seven things.
  *
  *   1. Runs the published `srl new` from a launcher install, as `npx @srljs/cli new`
  *      does, and installs the project from the manifest it wrote. The install refuses
@@ -27,15 +27,18 @@
  *   2. Adds a styled component with `srl generate component`, puts it on the home
  *      page, and commits with `git add .`, which the scaffolded .gitignore has to keep
  *      out of node_modules and dist.
- *   3. Runs the scaffolded `npm run check`, `npm run build` and `npm run test`, the
- *      last through the CLI's test runner preset in Chrome. ADR-0126.
+ *   3. Adds a server to the project and turns `strict` on, then runs the scaffolded
+ *      `npm run check`, `npm run build` and `npm run test`, the last through the CLI's
+ *      test runner preset in Chrome. ADR-0126, ADR-0171.
  *   4. Typechecks a consumer of the other audience, a bundler user with no import map,
  *      against nothing but the package's `exports`. ADR-0066.
  *   5. Typechecks a strict consumer of the import-map audience as one whole program,
  *      importing every library module through the published tsconfig base. It allows
  *      no diagnostic anywhere, the package's own included, and no library JavaScript
  *      in the program where a declaration belongs. ADR-0066.
- *   6. Reads the documentation each package ships. Every relative link resolves inside
+ *   6. Typechecks every module of the CLI the shipped documentation names, and every
+ *      sample that imports one, under `strict`. ADR-0171.
+ *   7. Reads the documentation each package ships. Every relative link resolves inside
  *      its package, and every record the package cites is in its own docs/adr/.
  *      ADR-0121.
  *
@@ -350,6 +353,149 @@ async function writeStrictConsumer(project) {
   };
 }
 
+/** A server of each kind, and a mistake in each that only a declaration catches. */
+const SERVER = `import { serveArtifact } from '@srljs/cli/server/host.mjs';
+import { createRenderer } from '@srljs/cli/server/renderer.mjs';
+
+const site = await serveArtifact({
+  artifactRoot: 'dist/${APP}',
+  origin: 'https://example.com',
+  upstreams: ['/api/=http://127.0.0.1:8001'],
+  render: true,
+  port: 8080,
+});
+console.log(site.url.toUpperCase());
+
+const renderer = await createRenderer({ artifactRoot: 'dist/${APP}', threads: 2 });
+const response = await renderer.respond(new Request('https://example.com/'));
+console.log(response.status.toFixed(0));
+
+process.once('SIGTERM', () => void Promise.all([site.close(), renderer.close()]));
+
+// @ts-expect-error a port is a number.
+void serveArtifact({ artifactRoot: 'dist/${APP}', port: '8080' });
+
+// @ts-expect-error a renderer needs its artifact.
+void createRenderer({});
+`;
+
+/**
+ * A server of the project's own, in the same program as its application and under
+ * `strict`, which is what the scaffolded `npm run check` then reads.
+ *
+ * @param {string} project
+ * @returns {Promise<void>}
+ */
+async function addServer(project) {
+  await writeFile(join(project, 'server.mjs'), SERVER);
+  const file = join(project, 'tsconfig.json');
+  const config = /** @type {{ compilerOptions: Record<string, unknown>, include: string[] }} */ (
+    JSON.parse(await readFile(file, 'utf8'))
+  );
+  config.compilerOptions.strict = true;
+  config.include.push('server.mjs');
+  await writeFile(file, `${JSON.stringify(config, null, 2)}\n`);
+}
+
+/** Where the toolchain's consumer lives, for the same reason the typed one has a directory. */
+const TOOLCHAIN = 'toolchain-consumer';
+
+/** A module of the CLI in a page's text, but not a path under node_modules. */
+const DOCUMENTED = /(?<!node_modules\/)@srljs\/cli\/[\w./-]+\.mjs/gu;
+
+/** A JavaScript sample in a page. */
+const SAMPLE = /^```js\n(.*?)^```$/gmsu;
+
+/**
+ * A strict consumer of what the documentation offers from `@srljs/cli`.
+ *
+ * It imports every module the README and the guides name, and holds each sample that
+ * imports one as a file of its own. A page that names a module without a declaration
+ * refuses the run. ADR-0171.
+ *
+ * `server.json` checks the server alone, in a program without the library's tsconfig or the
+ * DOM, as a server in a package of its own has.
+ *
+ * @param {string} project
+ * @returns {Promise<{ modules: number, samples: number }>}
+ */
+async function writeToolchainConsumer(project) {
+  const dir = join(project, TOOLCHAIN);
+  await mkdir(dir, { recursive: true });
+
+  const installed = join(project, 'node_modules', '@srljs', 'cli');
+  const pages = [
+    join(installed, 'README.md'),
+    ...(await walk(join(installed, 'docs'), /\.md$/u)).filter((page) => !page.includes(`${sep}adr${sep}`)),
+  ];
+  const text = (await Promise.all(pages.map((page) => readFile(page, 'utf8')))).join('\n');
+  const modules = [...new Set(text.match(DOCUMENTED) ?? [])].sort();
+  const samples = [...text.matchAll(SAMPLE)].map((match) => match[1] ?? '').filter((code) => code.includes("from '@srljs/cli/"));
+
+  await Promise.all([
+    writeFile(join(dir, 'modules.mjs'), modules.map((name, index) => `export * as module${String(index)} from '${name}';\n`).join('')),
+    ...samples.map((code, index) => writeFile(join(dir, `sample-${String(index)}.mjs`), code)),
+    writeFile(join(dir, 'server.mjs'), SERVER),
+    writeFile(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        extends: '@srljs/core/tsconfig.base.json',
+        compilerOptions: { strict: true, noUncheckedIndexedAccess: true, types: ['node'] },
+        include: ['*.mjs'],
+      }),
+    ),
+    writeFile(
+      join(dir, 'server.json'),
+      JSON.stringify({
+        compilerOptions: {
+          noEmit: true,
+          allowJs: true,
+          checkJs: true,
+          strict: true,
+          target: 'es2023',
+          lib: ['es2023'],
+          module: 'nodenext',
+          types: ['node'],
+        },
+        include: ['server.mjs'],
+      }),
+    ),
+  ]);
+  return { modules: modules.length, samples: samples.length };
+}
+
+/**
+ * Typecheck the toolchain's consumer, and refuse a program that read the CLI's JavaScript.
+ *
+ * @param {string} project
+ * @returns {Promise<Diagnostic>}
+ */
+async function toolchainTypes(project) {
+  const documented = await writeToolchainConsumer(project);
+  const programs = await Promise.all(
+    ['tsconfig.json', 'server.json'].map((config) => localBin(project, 'tsc', ['-p', join(TOOLCHAIN, config), '--listFiles'])),
+  );
+  const lines = programs.flatMap(({ output }) => output.split('\n'));
+  const javascript = lines.filter((file) => /\/node_modules\/@srljs\/cli\/.*(?<!\.d)\.m?js$/u.test(file.trim()));
+  if (documented.modules === 0 || documented.samples === 0) {
+    return refuse('pack/toolchain-empty', 'the shipped documentation names no module of @srljs/cli, so this step proves nothing.');
+  }
+  if (programs.some(({ code }) => code !== 0) || javascript.length > 0) {
+    const found = [...new Set([...lines.filter((line) => /error TS\d+/u.test(line)), ...javascript])];
+    return refuse(
+      'pack/toolchain-untyped',
+      `a strict consumer of the modules the documentation names did not typecheck on declarations ` +
+        `alone. \`exports\` in cli/package.json has to name one for each:\n\n${indent(found.join('\n'))}`,
+    );
+  }
+  return info(
+    'pack/toolchain',
+    `a strict consumer typechecks the ${String(documented.modules)} module(s) of @srljs/cli the documentation ` +
+      `names and its ${String(documented.samples)} sample(s)`,
+    { group: GROUP },
+  );
+}
+
 /** The installed packages, by the directory name under node_modules/@srljs. */
 const PACKAGES = ['core', 'cli'];
 
@@ -540,6 +686,7 @@ async function check(project) {
 
   /* ── The scaffolded scripts, through the published bin ────────────────── */
 
+  await addServer(project);
   for (const name of ['check', 'build', 'test']) {
     const result = await script(project, name);
     if (result.code === 0) {
@@ -625,6 +772,10 @@ async function check(project) {
       ),
     );
   }
+
+  /* ── The toolchain's public modules carry their types ─────────────────── */
+
+  found.push(await toolchainTypes(project));
 
   /* ── Each package carries its documentation ──────────────────────────── */
 

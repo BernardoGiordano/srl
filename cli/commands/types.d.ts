@@ -1,4 +1,4 @@
-import type { Upstream } from '../origin/forwarding.mjs';
+import type { Upstream } from '../origin/types.js';
 
 /** One line of help for each word a flag or an argument may be. */
 type Choices = Readonly<Record<string, string>>;
