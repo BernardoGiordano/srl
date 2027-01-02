@@ -759,7 +759,9 @@ void test('the DOM answers the selectors components use, and refuses the others'
   assert.deepEqual(texts('[data-key="b c" i]'), ['b']);
   assert.equal(body.querySelectorAll('[lang|=en]').length, 1);
   assert.equal(body.querySelector('button')?.closest('ul')?.id, 'list');
-  assert.throws(() => body.querySelector('li:nth-child(2)'), /can't answer the selector/u);
+  assert.deepEqual(texts('li:nth-child(2n+1), li:has(> button)'), ['a', 'c']);
+  assert.throws(() => body.querySelector('li:target'), /can't answer the selector/u);
+  assert.throws(() => createElement('p').querySelector('li >'), /can't answer the selector/u, 'an element with nothing in it');
 });
 
 void test('custom elements react in the order a browser gives', () => {

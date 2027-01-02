@@ -1,0 +1,18 @@
+<section data-case="expanded">
+  <ui-sidebar class="group/sidebar w-60" storage-key="main">
+    <ui-sidebar-item href="/sidebar" link-class="flex" active-class="font-bold"><span>This page</span></ui-sidebar-item>
+    <ui-sidebar-item href="/" link-class="flex" active-class="font-bold">Home</ui-sidebar-item>
+    <ui-sidebar-item href="/sidebar/deeper" exact link-class="flex">Deeper</ui-sidebar-item>
+    <ui-sidebar-item>Nowhere</ui-sidebar-item>
+    <ui-sidebar-toggle label="Collapse" button-class="p-1"><svg viewBox="0 0 8 8"><path d="M0 0h8"></path></svg></ui-sidebar-toggle>
+  </ui-sidebar>
+</section>
+<section data-case="collapsed"><ui-sidebar data-collapsed><ui-sidebar-toggle>»</ui-sidebar-toggle></ui-sidebar></section>
+<section data-case="a toggle beside no sidebar"><ui-sidebar-toggle for="collapse">»</ui-sidebar-toggle></section>
+<section data-case="a closed group">
+  <ui-sidebar-group match="/settings" trigger-class="flex" panel-class="ps-4" label="Settings"><span slot="trigger">Settings</span><ui-sidebar-item href="/settings/users">Users</ui-sidebar-item></ui-sidebar-group>
+</section>
+<section data-case="a group the route opens">
+  <ui-sidebar-group match="/sidebar" panel-class="ps-4"><span slot="trigger">This page</span><ui-sidebar-item href="/sidebar">Here</ui-sidebar-item></ui-sidebar-group>
+</section>
+<section data-case="a group opened by its caller"><ui-sidebar-group [.open]="open"><span slot="trigger">Open</span><i *if="open">inside</i></ui-sidebar-group></section>

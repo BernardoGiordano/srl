@@ -23,6 +23,7 @@ import { isPageRead, recordedHeaders } from '../delivery/render-record.mjs';
 import { within } from '../delivery/output-tree.mjs';
 import { PageLeftError } from '../delivery/page-render.mjs';
 import { MODULE_ORIGIN } from './chunk-copy.mjs';
+import { formEntries } from './controls.mjs';
 import { CookieJar } from './cookies.mjs';
 import {
   ServerComment,
@@ -45,12 +46,13 @@ import {
   namespaceOf,
   registry,
 } from './dom.mjs';
-import { validElement, validQualified } from './names.mjs';
+import { eventClasses, eventOf } from './events.mjs';
+import { escapeIdentifier, validElement, validQualified } from './names.mjs';
 import { TrustedHTML, TrustedScript, TrustedScriptURL, trustedTypesUnder } from './trusted-types.mjs';
 
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 /** @import { RouteRead } from '../delivery/document-head.mjs' */
-/** @import { PageRequest } from '../delivery/page-render.mjs' */
+/** @import { PageRequest as Asked } from '../delivery/page-render.mjs' */
 /** @import { Ask, RecordedRead } from '../delivery/render-record.mjs' */
 
 /**
@@ -91,6 +93,8 @@ const native = {
   setImmediate: globalThis.setImmediate,
   queueMicrotask: globalThis.queueMicrotask,
   MessageChannel: globalThis.MessageChannel,
+  Request: globalThis.Request,
+  FormData: globalThis.FormData,
 };
 
 /** @type {Set<Page>} */
@@ -213,7 +217,7 @@ export class Page {
   });
 
   /**
-   * @param {PageRequest} request
+   * @param {Asked} request
    * @param {Site} site
    * @param {number} [id]
    */
@@ -373,6 +377,23 @@ function pageMicrotask(callback) {
   native.queueMicrotask(page === undefined ? callback : () => { page.attempt(callback); });
 }
 
+/** A request, whose URL may be relative to the page. */
+class PageRequest extends native.Request {
+  /** @param {string | URL | Request} input @param {RequestInit} [init] */
+  constructor(input, init) {
+    super(input instanceof native.Request ? input : new URL(String(input), currentPage().url), init);
+  }
+}
+
+/** The fields of a form, which Node's own class doesn't read. */
+class PageFormData extends native.FormData {
+  /** @param {ServerElement} [form] */
+  constructor(form) {
+    super();
+    if (form !== undefined) for (const [name, value] of formEntries(form)) this.append(name, value);
+  }
+}
+
 /** A channel whose ports close with the page that made it, because an open port stays in memory. */
 class PageChannel extends native.MessageChannel {
   constructor() {
@@ -438,8 +459,8 @@ async function pageFetch(input, init) {
     });
     throw page.ended.reason;
   }
-  let url = ownUrl(page, new URL(input instanceof Request ? input.url : String(input), page.url));
-  const request = new Request(url, input instanceof Request ? new Request(input, init) : withoutPin(init));
+  let url = ownUrl(page, new URL(input instanceof native.Request ? input.url : String(input), page.url));
+  const request = new native.Request(url, input instanceof native.Request ? new native.Request(input, init) : withoutPin(init));
   // The resting page has no end to follow, and `any` holds memory until its sources abort.
   const signal = page === resting ? request.signal : AbortSignal.any([request.signal, page.ended]);
 
@@ -647,8 +668,10 @@ class PageDocument extends ServerDocumentNode {
     page.cookies.write(String(line), page.url, wallClock());
   }
 
+  /** An element that left the page has lost the focus. */
   get activeElement() {
-    return currentPage().activeElement ?? this.body;
+    const { activeElement } = currentPage();
+    return activeElement instanceof ServerElement && activeElement.isConnected ? activeElement : this.body;
   }
 
   set activeElement(element) {
@@ -660,7 +683,19 @@ class PageDocument extends ServerDocumentNode {
   }
 
   hasFocus() {
-    return false;
+    return true;
+  }
+
+  get location() {
+    return pageLocation;
+  }
+
+  get forms() {
+    return this.getElementsByTagName('form');
+  }
+
+  get scrollingElement() {
+    return this.documentElement;
   }
 
   /** @param {string} name */
@@ -757,9 +792,16 @@ Object.defineProperty(pageLocation, 'href', { get: () => currentPage().url.href,
 function go(href) {
   const page = currentPage();
   const to = new URL(href, page.url);
-  const stays = to.hash !== '' && to.href.split('#', 1)[0] === page.url.href.split('#', 1)[0];
-  if (stays) page.url = to;
-  else page.fail(new PageLeftError(to.href));
+  if (to.hash === '' || to.href.split('#', 1)[0] !== page.url.href.split('#', 1)[0]) {
+    page.fail(new PageLeftError(to.href));
+    return;
+  }
+  const [oldURL, newURL] = [page.url.href, to.href];
+  if (oldURL === newURL) return;
+  page.url = to;
+  page.state = null;
+  page.window.dispatchEvent(eventOf('PopStateEvent', 'popstate', { state: null }));
+  page.timer(native.setTimeout, () => page.window.dispatchEvent(eventOf('HashChangeEvent', 'hashchange', { oldURL, newURL })), 0, []);
 }
 
 /**
@@ -838,6 +880,23 @@ class QuietObserver {
   takeRecords() {
     return [];
   }
+}
+
+/** `new Image()`. @param {number} [width] @param {number} [height] */
+function imageOf(width, height) {
+  const image = createElement('img');
+  if (width !== undefined) image.setAttribute('width', width);
+  if (height !== undefined) image.setAttribute('height', height);
+  return image;
+}
+
+/** `new Option()`. @param {string} [text] @param {string} [value] @param {boolean} [initially] @param {boolean} [selected] */
+function optionOf(text = '', value, initially = false, selected = false) {
+  const option = createElement('option');
+  if (text !== '') option.textContent = text;
+  if (value !== undefined) option.setAttribute('value', value);
+  if (initially) option.setAttribute('selected', '');
+  return Object.assign(option, { selected });
 }
 
 /** A connection that never opens. A render reads once, and a stream never ends. */
@@ -924,6 +983,8 @@ export function installGlobals(site, cell) {
         return languagesOf(currentPage());
       },
       onLine: true,
+      cookieEnabled: true,
+      maxTouchPoints: 0,
       userAgent: 'srl server render',
     },
     isSecureContext: false,
@@ -962,14 +1023,20 @@ export function installGlobals(site, cell) {
     TrustedHTML,
     TrustedScript,
     TrustedScriptURL,
+    CSS: { escape: escapeIdentifier },
+    Request: PageRequest,
+    FormData: PageFormData,
+    Image: imageOf,
+    Option: optionOf,
     EventTarget: ServerEventTarget,
     Node: ServerNode,
     Element: ServerElement,
     HTMLElement: ServerHTMLElement,
-    HTMLUnknownElement: ServerHTMLElement,
     SVGElement: ServerSVGElement,
     Document: PageDocument,
     DocumentFragment: ServerFragment,
+    // No element here has one, so each `instanceof` is false.
+    ShadowRoot: class extends ServerFragment {},
     Text: ServerText,
     Comment: ServerComment,
     NodeFilter: { SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_TEXT: 4, SHOW_COMMENT: 128 },
@@ -989,9 +1056,7 @@ export function installGlobals(site, cell) {
     },
     ...elementClasses,
   };
-  for (const name of ['UIEvent', 'MouseEvent', 'KeyboardEvent', 'PointerEvent', 'FocusEvent', 'InputEvent', 'SubmitEvent', 'PopStateEvent', 'ErrorEvent', 'ToggleEvent']) {
-    globals[name] = globalThis[/** @type {'Event'} */ (name)] ?? { [name]: class extends Event {} }[name];
-  }
+  for (const [name, event] of Object.entries(eventClasses)) globals[name] = event;
   for (const [name, value] of Object.entries(globals)) {
     Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, enumerable: false });
   }

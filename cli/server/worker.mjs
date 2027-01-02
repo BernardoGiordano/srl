@@ -282,6 +282,9 @@ async function start(page, application) {
     documentElement: /** @type {HTMLElement} */ (/** @type {unknown} */ (html)),
   });
   page.started = true;
+  // A component that writes here later writes again in the browser, as a dialog that locks
+  // the scroll does.
+  const style = html.getAttribute('style');
   registry.upgrade(page.root);
 
   const { failed, status, reason } = /** @type {Ended} */ (await page.entry(NAVIGATION_MEASURE));
@@ -305,8 +308,8 @@ async function start(page, application) {
     reads: [...scriptReads(page), ...page.reads],
     record: job.recordReads ? { clock: page.clock, reads: await Promise.all(page.recorded.values()) } : null,
     attributes: html.attributes
-      .filter(({ name, value }) => written.get(name) !== value)
-      .map(({ name, value }) => ({ name, value })),
+      .map(({ name, value }) => ({ name, value: name === 'style' ? (style ?? '') : value }))
+      .filter(({ name, value }) => value !== (written.get(name) ?? (name === 'style' ? '' : undefined))),
     cookies: page.cookies.received,
     logged: page.logged,
     unreachable: page.unreachable,

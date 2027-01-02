@@ -15,8 +15,11 @@
 
 import { parse, parseFragment } from 'parse5';
 
+import { defineControls, pressed } from './controls.mjs';
+import { eventOf } from './events.mjs';
 import { dataAttribute, validAttribute, validQualified, validTokens } from './names.mjs';
-import { matches } from './selectors.mjs';
+import { defineOverlays } from './overlays.mjs';
+import { matches, requireSelector } from './selectors.mjs';
 import { styleOf } from './style.mjs';
 
 export const HTML = 'http://www.w3.org/1999/xhtml';
@@ -396,11 +399,10 @@ export class ServerNode extends ServerEventTarget {
 
   /** The children now. Unlike a browser's list, it doesn't follow later changes. */
   get childNodes() {
-    /** @type {ServerNode[] & { item?: (index: number) => ServerNode | null }} */
+    /** @type {ServerNode[]} */
     const nodes = [];
     for (let node = this.#first; node !== null; node = node.#next) nodes.push(node);
-    nodes.item = (index) => nodes[index] ?? null;
-    return nodes;
+    return listOf(nodes);
   }
 
   get ownerDocument() {
@@ -414,7 +416,8 @@ export class ServerNode extends ServerEventTarget {
   /** The root of the tree, which is `document` for a node in a page. */
   getRootNode() {
     const root = rootOf(this);
-    return root.nodeType === DOCUMENT_NODE ? /** @type {ServerNode} */ (/** @type {unknown} */ (globalThis.document)) : root;
+    if (root.nodeType !== DOCUMENT_NODE) return root;
+    return /** @type {ServerNode | undefined} */ (/** @type {unknown} */ (globalThis.document)) ?? root;
   }
 
   hasChildNodes() {
@@ -476,8 +479,10 @@ export class ServerNode extends ServerEventTarget {
    * @returns {T}
    */
   insertBefore(node, before) {
-    if (before !== null && before.#parent !== this) throw new Error('The reference node is not a child of this node.');
-    if (node.contains(this)) throw new Error('A node cannot hold itself.');
+    if (before !== null && before.#parent !== this) {
+      throw new DOMException('The reference node is not a child of this node.', 'NotFoundError');
+    }
+    if (node.contains(this)) throw new DOMException('A node cannot hold itself.', 'HierarchyRequestError');
     withReactions(() => {
       const reference = before === node ? node.#next : before;
       for (const one of node instanceof ServerFragment ? node.childNodes : [node]) this.#insert(one, reference);
@@ -527,7 +532,9 @@ export class ServerNode extends ServerEventTarget {
    * @returns {T}
    */
   removeChild(node) {
-    if (/** @type {ServerNode} */ (node).#parent !== this) throw new Error('The node to remove is not a child of this node.');
+    if (/** @type {ServerNode} */ (node).#parent !== this) {
+      throw new DOMException('The node to remove is not a child of this node.', 'NotFoundError');
+    }
     withReactions(() => {
       this.#detach(node);
     });
@@ -608,7 +615,30 @@ export class ServerNode extends ServerEventTarget {
     });
   }
 
-  normalize() {}
+  normalize() {
+    for (const node of [...walk(this)]) {
+      if (!(node instanceof ServerText) || node.parentNode === null) continue;
+      const next = node.nextSibling;
+      if (node.data === '') node.remove();
+      else if (next instanceof ServerText) {
+        next.data = node.data + next.data;
+        node.remove();
+      }
+    }
+  }
+
+  /** @param {ServerNode | null} other @returns {boolean} */
+  isEqualNode(other) {
+    if (other === null || this.nodeType !== other.nodeType || this.nodeValue !== other.nodeValue) return false;
+    if (this instanceof ServerElement && other instanceof ServerElement) {
+      if (this.localName !== other.localName || this.namespaceURI !== other.namespaceURI) return false;
+      const names = this.getAttributeNames();
+      if (names.length !== other.getAttributeNames().length) return false;
+      if (names.some((name) => this.getAttributeNS(null, name) !== other.getAttributeNS(null, name))) return false;
+    }
+    const [mine, theirs] = [this.childNodes, other.childNodes];
+    return mine.length === theirs.length && mine.every((node, at) => node.isEqualNode(theirs[at] ?? null));
+  }
 
   /** @param {boolean} [deep] @returns {ServerNode} */
   cloneNode(deep = false) {
@@ -627,7 +657,7 @@ export class ServerNode extends ServerEventTarget {
   /* ParentNode, for elements, fragments and documents. */
 
   get children() {
-    return this.childNodes.filter((node) => node instanceof ServerElement);
+    return listOf(this.childNodes.filter((node) => node instanceof ServerElement));
   }
 
   get childElementCount() {
@@ -660,13 +690,15 @@ export class ServerNode extends ServerEventTarget {
 
   /** @param {string} selector @returns {ServerElement | null} */
   querySelector(selector) {
+    requireSelector(selector);
     for (const element of descendants(this)) if (matches(element, selector, this)) return element;
     return null;
   }
 
   /** @param {string} selector @returns {ServerElement[]} */
   querySelectorAll(selector) {
-    return [...descendants(this)].filter((element) => matches(element, selector, this));
+    requireSelector(selector);
+    return listOf([...descendants(this)].filter((element) => matches(element, selector, this)));
   }
 
   /** @param {string} id */
@@ -677,8 +709,21 @@ export class ServerNode extends ServerEventTarget {
 
   /** @param {string} name */
   getElementsByTagName(name) {
-    return [...descendants(this)].filter((element) => name === '*' || element.localName === name.toLowerCase());
+    return listOf([...descendants(this)].filter((element) => name === '*' || element.localName === name.toLowerCase()));
   }
+
+  /** @param {string} names */
+  getElementsByClassName(names) {
+    const wanted = names.split(/\s+/u).filter(Boolean);
+    return listOf([...descendants(this)].filter((element) => wanted.every((name) => element.classList.contains(name))));
+  }
+}
+
+/** A list with the method a browser's lists have. @template T @param {T[]} nodes @returns {T[] & { item: (index: number) => T | null }} */
+function listOf(nodes) {
+  return Object.defineProperty(/** @type {T[] & { item: (index: number) => T | null }} */ (nodes), 'item', {
+    value: (/** @type {number} */ index) => nodes[index] ?? null,
+  });
 }
 
 /** The top of the tree `node` is in. @param {ServerNode} node */
@@ -1230,14 +1275,22 @@ export class ServerHTMLElement extends ServerElement {
   }
 
   focus() {
-    const page = /** @type {{ activeElement?: unknown } | undefined} */ (/** @type {unknown} */ (globalThis.document));
-    if (page !== undefined && this.isConnected) page.activeElement = this;
+    if (this.isConnected && isFocusable(this)) moveFocus(this);
   }
 
-  blur() {}
+  blur() {
+    if (focused() === this) moveFocus(null);
+  }
 
   click() {
-    this.dispatchEvent(new Event('click', { bubbles: true, cancelable: true, composed: true }));
+    if (this.matches(':disabled')) return;
+    const press = pressed(this);
+    const passed = this.dispatchEvent(eventOf('PointerEvent', 'click', { bubbles: true, cancelable: true, composed: true, detail: 1 }));
+    if (!passed) press?.undo();
+    else if (press?.changed === true && this.isConnected) {
+      this.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      this.dispatchEvent(new Event('change', { bubbles: true }));
+    }
   }
 
   get innerText() {
@@ -1248,19 +1301,76 @@ export class ServerHTMLElement extends ServerElement {
     this.textContent = text;
   }
 
+  get contentEditable() {
+    const written = this.getAttribute('contenteditable')?.toLowerCase();
+    if (written === '' || written === 'true') return 'true';
+    return written === 'false' || written === 'plaintext-only' ? written : 'inherit';
+  }
+
+  set contentEditable(value) {
+    if (value === 'inherit') this.removeAttribute('contenteditable');
+    else this.setAttribute('contenteditable', value);
+  }
+
   get isContentEditable() {
-    return this.hasAttribute('contenteditable');
+    const nearest = /** @type {ServerHTMLElement | null} */ (this.closest('[contenteditable]'));
+    return nearest !== null && nearest.contentEditable !== 'false';
   }
 
   get offsetParent() {
     return null;
   }
+}
 
-  showPopover() {}
-  hidePopover() {}
-  togglePopover() {
-    return false;
-  }
+// A script reads these names, and no class of the standard starts with "Server".
+Object.defineProperty(ServerHTMLElement, 'name', { value: 'HTMLElement' });
+
+/** What takes the focus without a `tabindex`. */
+const FOCUSABLE = 'a[href], area[href], button, input:not([type="hidden" i]), select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable]';
+
+/** What a page that isn't drawn can know to be out of sight. */
+const OUT_OF_SIGHT = '[hidden], [inert], dialog:not([open]), details:not([open]) > :not(summary)';
+
+/** @param {ServerElement} element */
+function isFocusable(element) {
+  if (element.matches(':disabled') || element.closest(OUT_OF_SIGHT) !== null) return false;
+  const panel = element.closest('[popover]');
+  if (panel !== null && !panel.matches(':popover-open')) return false;
+  return element.hasAttribute('tabindex') || element.matches(FOCUSABLE);
+}
+
+/** The running page's document, which holds what has the focus. */
+const page = () => /** @type {{ activeElement: unknown, body: unknown } | undefined} */ (/** @type {unknown} */ (globalThis.document));
+
+/** @returns {ServerHTMLElement | null} */
+function focused() {
+  const active = page()?.activeElement;
+  return active instanceof ServerHTMLElement && active !== page()?.body ? active : null;
+}
+
+/** @param {ServerHTMLElement | null} next */
+function moveFocus(next) {
+  const document = page();
+  const previous = focused();
+  if (document === undefined || previous === next) return;
+  document.activeElement = next;
+  /** @param {ServerHTMLElement | null} element @param {string} type @param {ServerHTMLElement | null} relatedTarget */
+  const tell = (element, type, relatedTarget) => {
+    element?.dispatchEvent(eventOf('FocusEvent', type, { bubbles: type.startsWith('focus') && type !== 'focus', composed: true, relatedTarget }));
+  };
+  tell(previous, 'blur', next);
+  tell(previous, 'focusout', next);
+  if (focused() !== next) return;
+  tell(next, 'focus', previous);
+  tell(next, 'focusin', previous);
+}
+
+/** Give the focus to what an opened element holds for it. @param {ServerHTMLElement} element @param {boolean} orItself */
+function focusInside(element, orItself) {
+  const inside = [element, .../** @type {ServerHTMLElement[]} */ (element.querySelectorAll('*'))].filter(isFocusable);
+  const wanted = inside.find((one) => one.hasAttribute('autofocus'));
+  if (wanted !== undefined) wanted.focus();
+  else if (orItself) moveFocus(inside[0] ?? element);
 }
 
 for (const name of ['offsetWidth', 'offsetHeight', 'offsetTop', 'offsetLeft']) {
@@ -1306,8 +1416,7 @@ const ATTRIBUTE_OF = { htmlFor: 'for', defaultValue: 'value', defaultChecked: 'c
 /** @type {Reflected} */
 const EVERY = {
   text: ['title', 'lang', 'dir', 'nonce', 'accessKey', 'enterKeyHint', 'inputMode', 'autocapitalize'],
-  flag: ['hidden', 'inert', 'autofocus', 'draggable'],
-  number: ['tabIndex'],
+  flag: ['hidden', 'inert', 'autofocus'],
 };
 
 /** @type {Record<string, Reflected>} */
@@ -1383,16 +1492,13 @@ function reflect(prototype, { text = [], flag = [], number = [], url = [] }) {
     element.setAttribute(attribute, value);
   };
   for (const name of text) define(name, (element, attribute) => element.getAttribute(attribute) ?? '', write);
-  for (const name of number) {
-    define(name, (element, attribute) => Number(element.getAttribute(attribute) ?? (name === 'tabIndex' ? -1 : 0)), write);
-  }
+  for (const name of number) define(name, (element, attribute) => Number(element.getAttribute(attribute) ?? 0), write);
   for (const name of flag) {
     define(
       name,
-      (element, attribute) => element.hasAttribute(attribute) && element.getAttribute(attribute) !== 'false',
+      (element, attribute) => element.hasAttribute(attribute),
       (element, attribute, value) => {
-        if (attribute === 'draggable') element.setAttribute(attribute, String(Boolean(value)));
-        else element.toggleAttribute(attribute, Boolean(value));
+        element.toggleAttribute(attribute, Boolean(value));
       },
     );
   }
@@ -1415,66 +1521,146 @@ function reflect(prototype, { text = [], flag = [], number = [], url = [] }) {
 
 reflect(ServerHTMLElement.prototype, EVERY);
 
-/**
- * The class of each built-in element that code names or that reflects attributes.
- *
- * @type {Record<string, { name: string, tags: readonly string[] }>}
- */
-const BUILT_IN = Object.fromEntries(
-  Object.entries({
-    HTMLAnchorElement: ['a'],
-    HTMLAreaElement: ['area'],
-    HTMLAudioElement: ['audio'],
-    HTMLBodyElement: ['body'],
-    HTMLButtonElement: ['button'],
-    HTMLCanvasElement: ['canvas'],
-    HTMLDetailsElement: ['details'],
-    HTMLDialogElement: ['dialog'],
-    HTMLDivElement: ['div'],
-    HTMLFieldSetElement: ['fieldset'],
-    HTMLFormElement: ['form'],
-    HTMLHeadElement: ['head'],
-    HTMLHeadingElement: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
-    HTMLHtmlElement: ['html'],
-    HTMLIFrameElement: ['iframe'],
-    HTMLImageElement: ['img'],
-    HTMLInputElement: ['input'],
-    HTMLLabelElement: ['label'],
-    HTMLLIElement: ['li'],
-    HTMLLinkElement: ['link'],
-    HTMLMetaElement: ['meta'],
-    HTMLMeterElement: ['meter'],
-    HTMLOListElement: ['ol'],
-    HTMLOptGroupElement: ['optgroup'],
-    HTMLOptionElement: ['option'],
-    HTMLOutputElement: ['output'],
-    HTMLParagraphElement: ['p'],
-    HTMLProgressElement: ['progress'],
-    HTMLScriptElement: ['script'],
-    HTMLSelectElement: ['select'],
-    HTMLSourceElement: ['source'],
-    HTMLSpanElement: ['span'],
-    HTMLStyleElement: ['style'],
-    HTMLTableCellElement: ['td', 'th'],
-    HTMLTableElement: ['table'],
-    HTMLTableRowElement: ['tr'],
-    HTMLTextAreaElement: ['textarea'],
-    HTMLTimeElement: ['time'],
-    HTMLTitleElement: ['title'],
-    HTMLUListElement: ['ul'],
-    HTMLVideoElement: ['video'],
-  }).map(([name, tags]) => [name, { name, tags }]),
+/** What the keyboard reaches without a `tabindex`. */
+const REACHED = 'a[href], area[href], button, input, select, textarea, summary, iframe, [contenteditable]';
+
+Object.defineProperties(ServerHTMLElement.prototype, {
+  tabIndex: {
+    /** @this {ServerHTMLElement} */
+    get() {
+      const written = Number.parseInt(this.getAttribute('tabindex') ?? '', 10);
+      return Number.isNaN(written) ? (this.matches(REACHED) ? 0 : -1) : written;
+    },
+    /** @this {ServerHTMLElement} @param {unknown} value */
+    set(value) {
+      this.setAttribute('tabindex', value);
+    },
+    configurable: true,
+  },
+  draggable: {
+    /** @this {ServerHTMLElement} */
+    get() {
+      const written = this.getAttribute('draggable')?.toLowerCase();
+      return written === 'true' || (written !== 'false' && this.matches('img, a[href]'));
+    },
+    /** @this {ServerHTMLElement} @param {unknown} value */
+    set(value) {
+      this.setAttribute('draggable', Boolean(value));
+    },
+    configurable: true,
+  },
+});
+
+/** The properties that reflect `role` and the `aria-` attributes. Each is null without its attribute. */
+const ARIA =
+  'Atomic AutoComplete BrailleLabel BrailleRoleDescription Busy Checked ColCount ColIndex ColIndexText ColSpan Current Description Disabled Expanded HasPopup Hidden Invalid KeyShortcuts Label Level Live Modal MultiLine MultiSelectable Orientation Placeholder PosInSet Pressed ReadOnly Relevant Required RoleDescription RowCount RowIndex RowIndexText RowSpan Selected SetSize Sort ValueMax ValueMin ValueNow ValueText';
+
+for (const [name, attribute] of [
+  ['role', 'role'],
+  ...ARIA.split(' ').map((state) => [`aria${state}`, `aria-${state.toLowerCase()}`]),
+]) {
+  Object.defineProperty(ServerElement.prototype, String(name), {
+    /** @this {ServerElement} */
+    get() {
+      return this.getAttribute(String(attribute));
+    },
+    /** @this {ServerElement} @param {unknown} value */
+    set(value) {
+      if (value === null || value === undefined) this.removeAttribute(String(attribute));
+      else this.setAttribute(String(attribute), value);
+    },
+    configurable: true,
+  });
+}
+
+/** The class of each built-in element, by the name a script knows it by. @type {Record<string, string>} */
+const BUILT_IN = {
+  HTMLAnchorElement: 'a',
+  HTMLAreaElement: 'area',
+  HTMLBRElement: 'br',
+  HTMLBaseElement: 'base',
+  HTMLBodyElement: 'body',
+  HTMLButtonElement: 'button',
+  HTMLCanvasElement: 'canvas',
+  HTMLDListElement: 'dl',
+  HTMLDataElement: 'data',
+  HTMLDataListElement: 'datalist',
+  HTMLDetailsElement: 'details',
+  HTMLDialogElement: 'dialog',
+  HTMLDivElement: 'div',
+  HTMLEmbedElement: 'embed',
+  HTMLFieldSetElement: 'fieldset',
+  HTMLFormElement: 'form',
+  HTMLHRElement: 'hr',
+  HTMLHeadElement: 'head',
+  HTMLHeadingElement: 'h1 h2 h3 h4 h5 h6',
+  HTMLHtmlElement: 'html',
+  HTMLIFrameElement: 'iframe',
+  HTMLImageElement: 'img',
+  HTMLInputElement: 'input',
+  HTMLLIElement: 'li',
+  HTMLLabelElement: 'label',
+  HTMLLegendElement: 'legend',
+  HTMLLinkElement: 'link',
+  HTMLMapElement: 'map',
+  HTMLMenuElement: 'menu',
+  HTMLMetaElement: 'meta',
+  HTMLMeterElement: 'meter',
+  HTMLModElement: 'ins del',
+  HTMLOListElement: 'ol',
+  HTMLObjectElement: 'object',
+  HTMLOptGroupElement: 'optgroup',
+  HTMLOptionElement: 'option',
+  HTMLOutputElement: 'output',
+  HTMLParagraphElement: 'p',
+  HTMLPictureElement: 'picture',
+  HTMLPreElement: 'pre',
+  HTMLProgressElement: 'progress',
+  HTMLQuoteElement: 'blockquote q',
+  HTMLScriptElement: 'script',
+  HTMLSelectElement: 'select',
+  HTMLSlotElement: 'slot',
+  HTMLSourceElement: 'source',
+  HTMLSpanElement: 'span',
+  HTMLStyleElement: 'style',
+  HTMLTableCaptionElement: 'caption',
+  HTMLTableCellElement: 'td th',
+  HTMLTableColElement: 'col colgroup',
+  HTMLTableElement: 'table',
+  HTMLTableRowElement: 'tr',
+  HTMLTableSectionElement: 'thead tbody tfoot',
+  HTMLTextAreaElement: 'textarea',
+  HTMLTimeElement: 'time',
+  HTMLTitleElement: 'title',
+  HTMLTrackElement: 'track',
+  HTMLUListElement: 'ul',
+};
+
+/** The elements of the standard without a class of their own. */
+const PLAIN = new Set(
+  (
+    'abbr address article aside b bdi bdo cite code dd dfn dt em figcaption figure footer header hgroup i kbd main mark ' +
+    'nav noscript rp rt ruby s samp search section small strong sub summary sup u var wbr ' +
+    'acronym basefont big center nobr noembed noframes plaintext rb rtc strike tt'
+  ).split(' '),
 );
 
 /** @type {Map<string, typeof ServerHTMLElement>} */
 const classes = new Map([['template', /** @type {typeof ServerHTMLElement} */ (/** @type {unknown} */ (ServerTemplateElement))]]);
 
-/** The built-in classes by the name a script knows them by. @type {Record<string, typeof ServerHTMLElement>} */
-export const elementClasses = { HTMLTemplateElement: /** @type {typeof ServerHTMLElement} */ (classes.get('template')) };
+/** @param {string} name @param {typeof ServerHTMLElement} [parent] */
+const classNamed = (name, parent = ServerHTMLElement) => /** @type {typeof ServerHTMLElement} */ ({ [name]: class extends parent {} }[name]);
 
-for (const { name, tags } of Object.values(BUILT_IN)) {
-  const element = { [name]: class extends ServerHTMLElement {} }[name];
-  if (element === undefined) continue;
+/** The built-in classes by the name a script knows them by. @type {Record<string, typeof ServerHTMLElement>} */
+export const elementClasses = {
+  HTMLTemplateElement: /** @type {typeof ServerHTMLElement} */ (classes.get('template')),
+  HTMLUnknownElement: classNamed('HTMLUnknownElement'),
+  HTMLMediaElement: classNamed('HTMLMediaElement'),
+};
+
+/** @param {string} name @param {readonly string[]} tags @param {typeof ServerHTMLElement} [parent] */
+function defineBuiltIn(name, tags, parent) {
+  const element = classNamed(name, parent);
   elementClasses[name] = element;
   for (const tag of tags) {
     classes.set(tag, element);
@@ -1482,48 +1668,69 @@ for (const { name, tags } of Object.values(BUILT_IN)) {
     if (reflected !== undefined) reflect(element.prototype, reflected);
   }
 }
+for (const [name, tags] of Object.entries(BUILT_IN)) defineBuiltIn(name, tags.split(' '));
+defineBuiltIn('HTMLAudioElement', ['audio'], elementClasses.HTMLMediaElement);
+defineBuiltIn('HTMLVideoElement', ['video'], elementClasses.HTMLMediaElement);
 
-/**
- * @param {WeakMap<ServerElement, unknown>} values
- * @param {ServerElement} element
- * @param {(element: ServerElement) => unknown} initial
- */
-function valueIn(values, element, initial) {
-  return values.has(element) ? values.get(element) : initial(element);
-}
-
-/* The state of a control that no attribute holds. A page starts with what its markup says. */
-/** @param {string} name @param {string} property @param {(element: ServerElement) => unknown} initial */
-function stateful(name, property, initial) {
-  /** @type {WeakMap<ServerElement, unknown>} */
-  const values = new WeakMap();
-  Object.defineProperty(elementClasses[name]?.prototype, property, {
-    get() {
-      return valueIn(values, /** @type {ServerElement} */ (this), initial);
+/* The parts of a link's address, which its `href` holds. */
+for (const name of ['HTMLAnchorElement', 'HTMLAreaElement']) {
+  const { prototype } = /** @type {typeof ServerHTMLElement} */ (elementClasses[name]);
+  for (const part of /** @type {const} */ (['hash', 'host', 'hostname', 'pathname', 'port', 'protocol', 'search', 'username', 'password'])) {
+    Object.defineProperty(prototype, part, {
+      /** @this {{ href: string }} */
+      get() {
+        return URL.canParse(this.href) ? new URL(this.href)[part] : part === 'protocol' ? ':' : '';
+      },
+      /** @this {{ href: string }} @param {unknown} value */
+      set(value) {
+        if (!URL.canParse(this.href)) return;
+        const url = new URL(this.href);
+        url[part] = String(value);
+        this.href = url.href;
+      },
+      configurable: true,
+    });
+  }
+  Object.defineProperties(prototype, {
+    origin: {
+      /** @this {{ href: string }} */
+      get() {
+        return URL.canParse(this.href) ? new URL(this.href).origin : '';
+      },
+      configurable: true,
     },
-    set(value) {
-      values.set(/** @type {ServerElement} */ (this), typeof value === 'boolean' ? value : String(value ?? ''));
+    toString: {
+      /** @this {{ href: string }} */
+      value() {
+        return this.href;
+      },
+      configurable: true,
     },
-    configurable: true,
   });
 }
-stateful('HTMLInputElement', 'value', (element) => element.getAttribute('value') ?? '');
-stateful('HTMLInputElement', 'checked', (element) => element.hasAttribute('checked'));
-stateful('HTMLInputElement', 'indeterminate', () => false);
-stateful('HTMLTextAreaElement', 'value', (element) => element.textContent ?? '');
-stateful('HTMLSelectElement', 'value', (element) => element.querySelector('option')?.getAttribute('value') ?? '');
-stateful('HTMLOptionElement', 'selected', (element) => element.hasAttribute('selected'));
-
-/** The form of a control, by nesting. */
-for (const name of ['HTMLButtonElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLTextAreaElement']) {
-  Object.defineProperty(elementClasses[name]?.prototype, 'form', {
-    get() {
-      return /** @type {ServerElement} */ (this).closest('form');
-    },
-    configurable: true,
-  });
-}
-
+Object.defineProperty(elementClasses.HTMLAnchorElement?.prototype, 'text', {
+  /** @this {ServerElement} */
+  get() {
+    return this.textContent;
+  },
+  /** @this {ServerElement} @param {string} text */
+  set(text) {
+    this.textContent = text;
+  },
+  configurable: true,
+});
+Object.defineProperty(elementClasses.HTMLButtonElement?.prototype, 'type', {
+  /** @this {ServerElement} */
+  get() {
+    const written = this.getAttribute('type')?.toLowerCase();
+    return written === 'reset' || written === 'button' ? written : 'submit';
+  },
+  /** @this {ServerElement} @param {unknown} value */
+  set(value) {
+    this.setAttribute('type', value);
+  },
+  configurable: true,
+});
 Object.defineProperty(elementClasses.HTMLIFrameElement?.prototype, 'srcdoc', {
   /** @this {ServerElement} */
   get() {
@@ -1534,6 +1741,14 @@ Object.defineProperty(elementClasses.HTMLIFrameElement?.prototype, 'srcdoc', {
     this.setAttribute('srcdoc', markup.read(value, 'srcdoc'));
   },
   configurable: true,
+});
+
+defineControls(elementClasses);
+defineOverlays({
+  HTMLElement: ServerHTMLElement,
+  HTMLDialogElement: /** @type {typeof ServerHTMLElement} */ (elementClasses.HTMLDialogElement),
+  focused,
+  focusInside,
 });
 
 /* ── Creating and copying ──────────────────────────────────────────────── */
@@ -1558,7 +1773,8 @@ export function createElement(localName, namespace = HTML, live = true) {
       upgrading.pop();
     }
   }
-  const known = classes.get(localName) ?? ServerHTMLElement;
+  const plain = PLAIN.has(localName) || localName.includes('-');
+  const known = classes.get(localName) ?? (plain ? ServerHTMLElement : /** @type {typeof ServerHTMLElement} */ (elementClasses.HTMLUnknownElement));
   return new known(localName);
 }
 
