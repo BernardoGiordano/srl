@@ -15,6 +15,7 @@
 
 import { parse, parseFragment } from 'parse5';
 
+import { dataAttribute, validAttribute, validQualified, validTokens } from './names.mjs';
 import { matches } from './selectors.mjs';
 import { styleOf } from './style.mjs';
 
@@ -45,6 +46,14 @@ export const errors = {
     throw error;
   },
 };
+
+/**
+ * What reads a value a page writes as markup. A page whose policy requires Trusted Types
+ * refuses text. The page module sets it.
+ *
+ * @type {{ read: (value: unknown, sink: string) => string }}
+ */
+export const markup = { read: (value) => String(value) };
 
 export class ServerEventTarget {
   /** @type {Registration[]} */
@@ -813,10 +822,8 @@ export class ServerDocumentNode extends ServerNode {
 
 /* ── Elements ──────────────────────────────────────────────────────────── */
 
-/** @param {unknown} name */
-function kebab(name) {
-  return String(name).replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`);
-}
+/** Write an attribute whose name the parser read or another element holds. @type {(element: ServerElement, name: string, value: string) => void} */
+let writeAttribute;
 
 export class ServerElement extends ServerNode {
   #localName;
@@ -827,6 +834,12 @@ export class ServerElement extends ServerNode {
 
   /** @type {ReturnType<typeof styleOf> | undefined} */
   #style;
+
+  static {
+    writeAttribute = (element, name, value) => {
+      element.#write(name, value);
+    };
+  }
 
   /**
    * @param {string} localName
@@ -894,7 +907,11 @@ export class ServerElement extends ServerNode {
 
   /** @param {string} name @param {unknown} value */
   setAttribute(name, value) {
-    const key = this.#key(name);
+    this.#write(this.#key(validAttribute(name)), value);
+  }
+
+  /** @param {string} key @param {unknown} value */
+  #write(key, value) {
     const before = this.#attributes.get(key) ?? null;
     const text = String(value);
     withReactions(() => {
@@ -905,7 +922,11 @@ export class ServerElement extends ServerNode {
 
   /** @param {string} name */
   removeAttribute(name) {
-    const key = this.#key(name);
+    this.#remove(this.#key(name));
+  }
+
+  /** @param {string} key */
+  #remove(key) {
     const before = this.#attributes.get(key);
     if (before === undefined) return;
     withReactions(() => {
@@ -923,6 +944,7 @@ export class ServerElement extends ServerNode {
 
   /** @param {string} name @param {boolean} [force] */
   toggleAttribute(name, force) {
+    validAttribute(name);
     const on = force ?? !this.hasAttribute(name);
     if (!on) this.removeAttribute(name);
     else if (!this.hasAttribute(name)) this.setAttribute(name, '');
@@ -931,12 +953,27 @@ export class ServerElement extends ServerNode {
 
   /** @param {string | null} _namespace @param {string} name @param {unknown} value */
   setAttributeNS(_namespace, name, value) {
-    this.setAttribute(name, value);
+    this.#write(validQualified(name, validAttribute), value);
+  }
+
+  /** The written name of an attribute, whatever its prefix is. @param {string} localName */
+  #named(localName) {
+    return [...this.#attributes.keys()].find((key) => key === localName || key.endsWith(`:${localName}`));
   }
 
   /** @param {string | null} _namespace @param {string} name */
   getAttributeNS(_namespace, name) {
-    return this.getAttribute(name);
+    return this.#attributes.get(this.#named(name) ?? '') ?? null;
+  }
+
+  /** @param {string | null} _namespace @param {string} name */
+  hasAttributeNS(_namespace, name) {
+    return this.#named(name) !== undefined;
+  }
+
+  /** @param {string | null} _namespace @param {string} name */
+  removeAttributeNS(_namespace, name) {
+    this.#remove(this.#named(name) ?? '');
   }
 
   get id() {
@@ -984,16 +1021,17 @@ export class ServerElement extends ServerNode {
 
   /** @returns {Record<string, string | undefined>} */
   get dataset() {
+    /** @param {string | symbol} name */
+    const written = (name) => `data-${String(name).replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)}`;
     return new Proxy(/** @type {Record<string, string | undefined>} */ ({}), {
-      get: (_target, name) =>
-        typeof name === 'symbol' ? undefined : (this.getAttribute(`data-${kebab(name)}`) ?? undefined),
-      has: (_target, name) => this.hasAttribute(`data-${kebab(name)}`),
+      get: (_target, name) => (typeof name === 'symbol' ? undefined : (this.getAttribute(written(name)) ?? undefined)),
+      has: (_target, name) => this.hasAttribute(written(name)),
       set: (_target, name, value) => {
-        this.setAttribute(`data-${kebab(name)}`, value);
+        this.setAttribute(dataAttribute(String(name)), value);
         return true;
       },
       deleteProperty: (_target, name) => {
-        this.removeAttribute(`data-${kebab(name)}`);
+        this.removeAttribute(written(name));
         return true;
       },
     });
@@ -1024,7 +1062,7 @@ export class ServerElement extends ServerNode {
 
   /** @param {string} html */
   set innerHTML(html) {
-    this.replaceChildren(fragmentOf(String(html), this));
+    this.replaceChildren(fragmentOf(markup.read(html, 'innerHTML'), this));
   }
 
   /** @returns {string} */
@@ -1034,7 +1072,7 @@ export class ServerElement extends ServerNode {
 
   /** @param {string} html */
   set outerHTML(html) {
-    this.replaceWith(fragmentOf(String(html), this.parentElement ?? this));
+    this.replaceWith(fragmentOf(markup.read(html, 'outerHTML'), this.parentElement ?? this));
   }
 
   /** @param {'beforebegin' | 'afterbegin' | 'beforeend' | 'afterend'} position @param {ServerNode} node */
@@ -1047,7 +1085,7 @@ export class ServerElement extends ServerNode {
 
   /** @param {'beforebegin' | 'afterbegin' | 'beforeend' | 'afterend'} position @param {unknown} html */
   insertAdjacentHTML(position, html) {
-    this.#insertAt(position, fragmentOf(String(html), this));
+    this.#insertAt(position, fragmentOf(markup.read(html, 'insertAdjacentHTML'), this));
   }
 
   /** @param {'beforebegin' | 'afterbegin' | 'beforeend' | 'afterend'} position @param {ServerElement} element */
@@ -1137,11 +1175,12 @@ class TokenList {
 
   /** @param {...string} tokens */
   add(...tokens) {
-    this.#write([...new Set([...this.#tokens(), ...tokens])]);
+    this.#write([...new Set([...this.#tokens(), ...validTokens(tokens)])]);
   }
 
   /** @param {...string} tokens */
   remove(...tokens) {
+    validTokens(tokens);
     this.#write(this.#tokens().filter((token) => !tokens.includes(token)));
   }
 
@@ -1155,6 +1194,7 @@ class TokenList {
 
   /** @param {string} token @param {string} next */
   replace(token, next) {
+    validTokens([token, next]);
     if (!this.contains(token)) return false;
     this.#write(this.#tokens().map((one) => (one === token ? next : one)));
     return true;
@@ -1249,7 +1289,7 @@ export class ServerTemplateElement extends ServerHTMLElement {
 
   /** @override @param {string} html */
   set innerHTML(html) {
-    this.content.replaceChildren(fragmentOf(String(html), this));
+    this.content.replaceChildren(fragmentOf(markup.read(html, 'innerHTML'), this));
   }
 }
 
@@ -1484,6 +1524,18 @@ for (const name of ['HTMLButtonElement', 'HTMLInputElement', 'HTMLSelectElement'
   });
 }
 
+Object.defineProperty(elementClasses.HTMLIFrameElement?.prototype, 'srcdoc', {
+  /** @this {ServerElement} */
+  get() {
+    return this.getAttribute('srcdoc') ?? '';
+  },
+  /** @this {ServerElement} @param {unknown} value */
+  set(value) {
+    this.setAttribute('srcdoc', markup.read(value, 'srcdoc'));
+  },
+  configurable: true,
+});
+
 /* ── Creating and copying ──────────────────────────────────────────────── */
 
 /**
@@ -1523,7 +1575,7 @@ export function copy(node, deep, live) {
   else if (node instanceof ServerComment) made = new ServerComment(node.data);
   else if (node instanceof ServerElement) {
     const element = createElement(node.localName, node.namespaceURI, live);
-    for (const { name, value } of node.attributes) element.setAttribute(name, value);
+    for (const { name, value } of node.attributes) writeAttribute(element, name, value);
     if (element instanceof ServerTemplateElement && node instanceof ServerTemplateElement && deep) {
       for (const child of node.content.childNodes) element.content.appendChild(copy(child, true, false));
     }
@@ -1654,7 +1706,7 @@ function nodeFrom(parsed) {
   if (parsed.tagName === undefined) return null;
   const element = createElement(parsed.tagName, parsed.namespaceURI, false);
   for (const { name, value, prefix } of parsed.attrs ?? []) {
-    element.setAttribute(prefix === undefined || prefix === '' ? name : `${prefix}:${name}`, value);
+    writeAttribute(element, prefix === undefined || prefix === '' ? name : `${prefix}:${name}`, value);
   }
   if (element instanceof ServerTemplateElement) fill(element.content, parsed.content);
   else fill(element, parsed);

@@ -83,6 +83,7 @@ after(async () => {
 const jobOf = (upstream) => ({
   publicDir: join(temporary, 'public'),
   shell: '<!doctype html><html><head></head><body><app-root></app-root></body></html>',
+  csp: '',
   entry: 'assets/entry.js',
   chunks: [
     { path: 'assets/entry.js', imports: [] },

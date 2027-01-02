@@ -81,6 +81,7 @@ export async function createRenderer({
     {
       publicDir,
       shell,
+      csp: report.security.csp,
       entry: report.entry,
       chunks: report.chunks.map(({ path, imports }) => ({ path, imports })),
       upstreams: upstreams.map((upstream) => (typeof upstream === 'string' ? parseUpstream(upstream) : upstream)),

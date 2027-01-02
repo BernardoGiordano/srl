@@ -60,6 +60,7 @@ import { Page, currentPage, installGlobals, languagesOf, outsidePages } from './
  * @typedef {{
  *   publicDir: string,
  *   shell: string,
+ *   csp: string,
  *   entry: string,
  *   chunks: ReadonlyArray<Pick<ArtifactChunk, 'path' | 'imports'>>,
  *   upstreams: ReadonlyArray<{ prefix: string, origin: string }>,
@@ -101,6 +102,7 @@ const upstreams = /** @type {Upstream[]} */ (
 const site = {
   publicDir: job.publicDir,
   shell: job.shell,
+  csp: job.csp,
   upstreams,
   ask: job.recordReads ? asker(upstreams, documentLanguage(job.shell)) : null,
 };

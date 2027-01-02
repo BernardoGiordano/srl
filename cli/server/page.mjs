@@ -41,9 +41,12 @@ import {
   documentOf,
   elementClasses,
   errors,
+  markup,
   namespaceOf,
   registry,
 } from './dom.mjs';
+import { validElement, validQualified } from './names.mjs';
+import { TrustedHTML, TrustedScript, TrustedScriptURL, trustedTypesUnder } from './trusted-types.mjs';
 
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 /** @import { RouteRead } from '../delivery/document-head.mjs' */
@@ -51,9 +54,9 @@ import {
 /** @import { Ask, RecordedRead } from '../delivery/render-record.mjs' */
 
 /**
- * What every page of one artifact shares.
+ * What every page of one artifact shares. `csp` is the policy its documents carry.
  *
- * @typedef {{ publicDir: string, shell: string, upstreams: readonly Upstream[], ask: Ask | null }} Site
+ * @typedef {{ publicDir: string, shell: string, csp: string, upstreams: readonly Upstream[], ask: Ask | null }} Site
  */
 
 /**
@@ -160,6 +163,9 @@ export class Page {
 
   /** What `history.state` holds. @type {unknown} */
   state = null;
+
+  /** The Trusted Types policies it made. @type {Set<string>} */
+  policies = new Set();
 
   /** What the page asked for, for its document's head. @type {RouteRead[]} */
   reads = [];
@@ -659,12 +665,12 @@ class PageDocument extends ServerDocumentNode {
 
   /** @param {string} name */
   createElement(name) {
-    return createElement(String(name).toLowerCase());
+    return createElement(validElement(name).toLowerCase());
   }
 
   /** @param {string | null} namespace @param {string} name */
   createElementNS(namespace, name) {
-    return createElement(name, namespaceOf(namespace));
+    return createElement(validQualified(name, validElement), namespaceOf(namespace));
   }
 
   /** @param {unknown} data */
@@ -897,6 +903,9 @@ export function installGlobals(site, cell) {
     };
   const setPageTimeout = timers(native.setTimeout);
 
+  const { factory, markup: trustedMarkup } = trustedTypesUnder(site.csp, () => currentPage().policies);
+  markup.read = trustedMarkup;
+
   /** @type {Record<string, unknown>} */
   const globals = {
     window: globalThis,
@@ -949,6 +958,10 @@ export function installGlobals(site, cell) {
     reportError: (/** @type {unknown} */ error) => {
       currentPage().fail(error);
     },
+    trustedTypes: factory,
+    TrustedHTML,
+    TrustedScript,
+    TrustedScriptURL,
     EventTarget: ServerEventTarget,
     Node: ServerNode,
     Element: ServerElement,

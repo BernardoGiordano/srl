@@ -72,8 +72,8 @@ const RENDERERS = {
 /** @typedef {ChromeSite & { entry: string, chunks: readonly ArtifactChunk[] }} RendererSite */
 
 /** Each page loads the modules anew, as a browser does for each document. @param {RendererSite} site */
-function nodeRenderer({ publicDir, shell, entry, chunks, upstreams, recordReads, timeout }) {
-  return renderPool({ publicDir, shell, entry, chunks, upstreams, recordReads, timeout, isolated: true });
+function nodeRenderer({ publicDir, shell, csp, entry, chunks, upstreams, recordReads, timeout }) {
+  return renderPool({ publicDir, shell, csp, entry, chunks, upstreams, recordReads, timeout, isolated: true });
 }
 
 /**
