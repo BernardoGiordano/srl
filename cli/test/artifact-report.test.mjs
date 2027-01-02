@@ -140,7 +140,7 @@ void test('a report of another version says which one it is and what to do', () 
   const { documents: _documents, ...shell } = shellReport();
   const remote = remoteReport();
   const older =
-    /report version 1 is too old\. srl 1\.3 and later need version 2, so build this (artifact|Remote) again with the @srljs\/cli you run now\.$/u;
+    /report version 1 is too old\. srl 2\.0 and later need version 2, so build this (artifact|Remote) again with the @srljs\/cli you run now\.$/u;
   const newer =
     /report version 3 is newer than version 2, which this @srljs\/cli reads\. Upgrade @srljs\/cli, or build this (artifact|Remote) again\.$/u;
 

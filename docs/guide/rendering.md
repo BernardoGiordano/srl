@@ -13,7 +13,7 @@ decides what a visitor sees until then. Each route can use its own mode.
 | HTTP status | 200 for every URL | 200 for every URL | 200 for every URL | The route's own, and 404 for a URL that names nothing |
 | The host runs | A file server | A file server | A file server, and a command after each edit | A Node server |
 | It costs | The visitor waits for JavaScript and data | Build time for each page | Build time, and a job that follows each edit | Server time for each view, with no shared cache |
-| In 1.3 | Stable | Stable | Stable | [Experimental](#what-experimental-means) |
+| In 2.0 | Stable | Stable | Stable | [Experimental](#what-experimental-means) |
 
 Start with nothing ahead, and give a route another mode when it needs one.
 
@@ -370,7 +370,7 @@ and data in the first response, with a real status.
 
 ### What experimental means
 
-Rendering per request is experimental in 1.3. That is `serveArtifact` with `render: true`, and
+Rendering per request is experimental in 2.0. That is `serveArtifact` with `render: true`, and
 `createRenderer`, which it runs. No production site has run either yet. The options, the
 responses and what a page can render may change in a minor release. Pin `@srljs/core` and
 `@srljs/cli` to one exact version, and read [Upgrading](upgrading.md) before you take the
@@ -508,7 +508,7 @@ that page's URL, as in a browser.
 
 ### Known limits
 
-These hold for rendering per request in 1.3.
+These hold for rendering per request in 2.0.
 [ADR-0162](../adr/0162-a-thread-renders-pages-over-a-dom-of-its-own.md) records the
 renderer and the reasons.
 

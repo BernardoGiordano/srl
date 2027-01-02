@@ -13,7 +13,7 @@ package to every project it writes.
 You need Node.js 22 or later, npm, and Git.
 
 ```bash
-npx @srljs/cli@1.3.0-ssr.6 new my-app
+npx @srljs/cli@2.0.0 new my-app
 cd my-app
 npm install
 npm run dev
@@ -160,7 +160,7 @@ describes template modes and artifact verification.
 
 The build renders no page unless you ask. `srl build --prerender /about` writes that
 route as HTML, `--pages` writes every page the application's routes list, `srl prerender` writes it again after an edit, and `serveArtifact()` with
-`render: true` renders one for each request. The last is experimental in 1.3. The
+`render: true` renders one for each request. The last is experimental in 2.0. The
 [rendering guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/rendering.md)
 says when each fits and when none does.
 

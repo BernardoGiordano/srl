@@ -41,7 +41,7 @@ Its source is in [`example/`](example/).
 Create a project with Node.js 22 or later.
 
 ```bash
-npx @srljs/cli@1.3.0-ssr.6 new my-app
+npx @srljs/cli@2.0.0 new my-app
 cd my-app
 npm install
 npm run dev
@@ -125,7 +125,7 @@ the artifact and its deployment checks.
 
 Pages render in the browser unless you ask for more. The build can prerender a
 route to HTML, and a Node server can render one for each request, which is
-experimental in 1.3. The [rendering guide](docs/guide/rendering.md) helps you
+experimental in 2.0. The [rendering guide](docs/guide/rendering.md) helps you
 choose.
 
 ## Work in this repository

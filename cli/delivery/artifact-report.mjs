@@ -373,7 +373,7 @@ function admitVersion({ version, kind, public: root }, where) {
   if (Number(version) < REPORT_VERSION) {
     refuse(
       where,
-      `report version ${String(version)} is too old. srl 1.3 and later need version ` +
+      `report version ${String(version)} is too old. srl 2.0 and later need version ` +
         `${String(REPORT_VERSION)}, so build this ${subject} again with the @srljs/cli you run now.`,
     );
   }

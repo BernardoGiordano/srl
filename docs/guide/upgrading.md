@@ -4,7 +4,7 @@ This page lists what an application and its host change between releases, newest
 first. Each release starts with the steps every application takes. The sections
 after them say who they concern, so you can skip the others.
 
-## From 1.2 to 1.3
+## From 1.2 to 2.0
 
 An application that changes nothing but the version takes these steps. They are
 the same from every 1.2 release.
@@ -12,7 +12,7 @@ the same from every 1.2 release.
 1. Install both packages at the same version and run the checks.
 
    ```bash
-   npm install --save-exact @srljs/core@1.3 @srljs/cli@1.3
+   npm install --save-exact @srljs/core@2.0 @srljs/cli@2.0
    npx srl check
    ```
 
@@ -47,12 +47,12 @@ starts the application on any URL. `index.html` now answers `/` alone, so that
 # 1.2
 try_files $uri /index.html;
 
-# 1.3
+# 2.0
 try_files $uri $uri/index.html /index.csr.html /index.html;
 ```
 
 - The last name serves a release that 1.2 built, which has no `index.csr.html`.
-  You can change the rule before the first 1.3 deploy, and a rollback keeps
+  You can change the rule before the first 2.0 deploy, and a rollback keeps
   working. Without that name nginx answers 500 on every deep link of a 1.2
   release. Drop it when you no longer keep one.
 - Send `/index.csr.html` with the headers you send with `/index.html`, such as the
@@ -72,14 +72,14 @@ shows the home page at every unknown URL, and `verify-http` fails.
 ### Artifacts and Remotes
 
 This concerns every built artifact, because `artifact.json` is now version 2. A
-1.3 tool refuses another version, names the file and says to build again. The
+2.0 tool refuses another version, names the file and says to build again. The
 tools are `srl release`, `srl remote-release prepare`, `srl verify-http`,
 `srl prerender`, `createRenderer()` and the build's `--remote-report` and
 `--compose-from`.
 
 - Build every application again. Nothing converts an old artifact.
-- Build every Remote again, and give its new report to the shell's build. A 1.3
-  shell refuses a Remote that 1.2 built, and a 1.2 shell refuses one that 1.3
+- Build every Remote again, and give its new report to the shell's build. A 2.0
+  shell refuses a Remote that 1.2 built, and a 1.2 shell refuses one that 2.0
   built, so upgrade a shell and its Remotes together.
 - Leave the releases a host keeps as they are. `srl activate`, `srl retention`,
   `srl verify-release` and the same steps of `srl remote-release` read
@@ -90,7 +90,7 @@ tools are `srl release`, `srl remote-release prepare`, `srl verify-http`,
 
 This concerns a script or a CI job that passes arguments to any `srl` command.
 
-1.2 ignored an argument it didn't know and ran anyway. 1.3 exits 1 and does
+1.2 ignored an argument it didn't know and ran anyway. 2.0 exits 1 and does
 nothing when it meets one of these.
 
 | Argument | Example | What to do |
@@ -117,7 +117,7 @@ do nothing. The new worker installs at their next visit and takes over once ever
 tab of the application has closed, as any update does.
 
 Registration waits for the first view. 1.2 registered as soon as it was called.
-1.3 waits until the page has loaded, `startApplication()` has ended and an
+2.0 waits until the page has loaded, `startApplication()` has ended and an
 attached router has settled its first navigation.
 
 - Code that awaits the call now runs later, after the first view.
@@ -164,13 +164,13 @@ records both rules.
 - Keep `/index.html` as the last name in [the host's rewrite](#the-hosts-rewrite).
 - Select the kept release with `srl activate`. Building it again takes the 1.2
   packages.
-- Verify it with the CLI that built it, because 1.3 refuses its report.
+- Verify it with the CLI that built it, because 2.0 refuses its report.
 
   ```bash
   npx @srljs/cli@1.2.4 verify-http <artifact> https://example.com
   ```
 
-- Leave the service worker alone. A visitor who has the 1.3 worker gets the 1.2
+- Leave the service worker alone. A visitor who has the 2.0 worker gets the 1.2
   worker as an ordinary update.
 
 ### From a 1.3 prerelease
@@ -206,7 +206,7 @@ records both rules.
   value that is dropped leaves a mark
   ([When the page goes live](rendering.md#when-the-page-goes-live)).
 
-### What 1.3 adds
+### What 2.0 adds
 
 None of this is needed to upgrade.
 

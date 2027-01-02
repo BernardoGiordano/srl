@@ -332,7 +332,7 @@ process.once('SIGTERM', () => void site.close());
 - A backend reads `X-Forwarded-For` as the visitor sent it, unless the proxy in front writes
   that header.
 
-The module is new in 1.3 and stable as shown. It is experimental with `render: true`.
+The module is new in 2.0 and stable as shown. It is experimental with `render: true`.
 [ADR-0164](../adr/0164-one-module-hosts-an-artifact.md) records the host.
 
 #### What the server needs installed
