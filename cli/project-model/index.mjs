@@ -1,5 +1,5 @@
 /**
- * One interpretation of this project's source.
+ * One interpretation of this project's source. ADR-0038.
  *
  *   node cli/project-model/index.mjs [--app example] [--element ui-table] [--json]
  *                                    [--custom-elements]
@@ -9,24 +9,12 @@
  * projection buckets their markup renders, which tags each may name, which templates
  * exist and which definition claims them, which names templates may use without an
  * import, and every declaration static analysis cannot read. Applications and their
- * mounts come from cli/layout.mjs, and this module consumes them rather than
- * re-deriving physical layout.
+ * mounts come from cli/layout.mjs.
  *
- * Three tools need these answers, and separately they agree only by luck. ADR-0038,
- * ADR-0093. One model also gives an AI agent or an editor the same answer the build
- * uses, where `--json` is the whole index and `--element` is one element and its
- * dependencies.
+ * It does not model routes, injection tokens or remote grants.
  *
- * It deliberately does not model routes, injection tokens or remote grants.
- * Custom-element and template identity is the fact three consumers already needed,
- * and the rest would be a model with one consumer, which is a data structure looking
- * for a reason.
- *
- * Message references are carried, and message meaning is not. A module record says
- * which keys its source names and where, because the parse that finds an element
- * definition is already reading those call sites. What a key resolves to, which
- * bundle owns it and whether it exists belong to cli/message-catalog/, which reads
- * this model rather than parsing the project a second time.
+ * A module record says which message keys its source names and where. What a key resolves to
+ * belongs to cli/message-catalog/, which reads this model.
  */
 
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
@@ -502,14 +490,11 @@ function resolveElementSurfaces(elements, parsedModules) {
  * The fields of one class that cover a method of the same name.
  *
  * A field is installed with [[Define]], so it creates an own property that hides the
- * method instead of overriding it. Nothing complains. The definition is accepted, the
- * element registers, and the first call reaches a string. This is the diagnostic the
- * runtime raises on the first instance, moved to the line that declared the field.
- * ADR-0115.
+ * method, and the first call reaches the field's value.
  *
- * A field whose value no static read can resolve is a warning, never an error. The value may
- * well be a function, and calling a working component broken is how a diagnostic teaches
- * authors to ignore it.
+ * A field whose value no static read can resolve is a warning, because the value may be a
+ * function. `this.render = 'x'` in a constructor creates the same property, and only the
+ * runtime sees it.
  *
  * @param {import('./parse.mjs').RawField[]} fields
  * @param {Set<string>} methods

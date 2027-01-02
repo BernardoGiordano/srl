@@ -1,15 +1,10 @@
 /**
  * What the generated worker precaches, what it refuses to touch, and what it deletes.
  *
- * Every case is a literal report rather than a built application, for the reason
- * `document-head.test.mjs` states: the rule is a function of one report and nothing
- * else, so asserting it needs no Vite, no browser and no artifact on disk.
+ * Every case is a literal report, because the worker is a function of one report.
  *
- * Deletion is the exception, and `activated()` is why. Which caches survive an
- * activation is not a property of the source text. It is what the handler does when
- * an origin hands it a list of names, so that one rule is asserted by running the
- * generated handler against a `CacheStorage` stand-in rather than by matching a
- * regular expression against the file.
+ * Deletion is asserted by running the generated handler against a `CacheStorage` stand-in,
+ * in `activated()`.
  */
 
 import assert from 'node:assert/strict';
@@ -190,7 +185,7 @@ void test('it never claims a Remote, an API call or a write', () => {
   // The three conditions that return without responding. Asserted on the source
   // because the alternative is a service worker integration test for a rule that is
   // a property of the text. What this file must not do is answer for bytes it did
-  // not build. ADR-0016, ADR-0017, ADR-0026.
+  // not build. ADR-0016, ADR-0017.
   assert.match(source, /request\.method !== 'GET'/u);
   assert.match(source, /url\.origin !== self\.location\.origin/u);
   assert.ok(!source.includes('/remotes/'), 'a Remote is nowhere in the policy');
@@ -225,7 +220,7 @@ void test('activation retires this Application\'s own old cache', async () => {
 void test('activation leaves every cache this Application does not own', async () => {
   // An origin is shared. A second Application deployed beside this one, a Remote
   // that caches its own bytes, and a cache a page opened itself all sit in the same
-  // `CacheStorage`, and none of them is this worker's to delete. ADR-0016, ADR-0026.
+  // `CacheStorage`, and none of them is this worker's to delete. ADR-0016.
   const source = serviceWorkerSource(facts());
   const current = cacheNameOf(source);
   const foreign = ['srl:another-app:0123456789abcdef', 'remote-billing:v1', 'user-owned-cache'];

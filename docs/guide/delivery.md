@@ -25,14 +25,8 @@ network, and `--allowed-host <hostname>` adds a name such as one from
 `srl <command> --help` prints the same and does nothing else. A value follows its flag after
 a space or an equals sign, so `--prerender /` and `--prerender=/` mean the same.
 
-A command reads its whole command line before it does anything else. It exits 1, names the
-argument and does nothing in each of these cases.
-
-- It doesn't know a flag. The message suggests the nearest one it knows.
-- A flag has no value, or a value the flag doesn't take.
-- An argument belongs to no flag.
-- A flag has no effect beside the others. `srl build` refuses `--renderer` without
-  `--prerender` or `--pages`, `--base` without `--remote`, and `--worker` with `--remote`.
+A command that doesn't accept its whole command line names the argument, exits 1 and does
+nothing else.
 
 ## Where a build writes
 
@@ -92,14 +86,10 @@ remote's templates are announced by that remote's entry after its guard runs.
 
 Responses use `Cache-Control: no-cache` and ETags. A reload can reuse unchanged
 files after revalidation. The development update session sends a saved file's
-browser URL to open pages. Template edits revise mounted components, component
-style edits replace their rules, and linked stylesheet edits swap their links.
-Other edits reload the page. A reconnecting page receives missed edits or a
-reload after the server restarts.
-
-A bare `python3 -m http.server` cannot mount the application and library at
-their required paths on one origin. The CLI dev server and the example backend
-both use `cli/origin/` for that mapping.
+browser URL to open pages. Template edits and component class edits revise mounted
+components, component style edits replace their rules, and linked stylesheet edits
+swap their links. Other edits reload the page. A reconnecting page receives missed
+edits or a reload after the server restarts.
 
 ## Styles in development
 
@@ -162,7 +152,7 @@ when a package ships no file a browser can load, or when you changed the file.
 
 The build hashes and pins every stylesheet it compiles. A stylesheet on another
 `https:` origin, such as a web font service's, stays when it carries the author's own
-pin, and the build refuses it otherwise. ADR-0139.
+pin, and the build refuses it otherwise. ADR-0129.
 
 ```html
 <link
@@ -179,7 +169,7 @@ fails.
 
 The collection's `/components/style.css` and the palette are optional, for an
 application that renders none of the collection, and so is the manifest's `i18n`
-section. ADR-0138.
+section.
 
 A built document can't load a file only the development server has. The build fails when
 a script, stylesheet, image or inline script in any document names `/src/`, `/lib/` or
@@ -190,22 +180,10 @@ rule.
 
 ## Entry document and worker
 
-The production build adds a manifest preload and modulepreload hints for the
-entry graph and root component. Each hint uses the same integrity digest as
-the module request. Hints move transfer earlier without changing evaluation
-order or the startup steps.
-
-```html
-<link rel="preload" href="/app.manifest.json" as="fetch" crossorigin>
-<link rel="modulepreload" href="/assets/app-root-BetDmK3e.js"
-      crossorigin integrity="sha384-…">
-```
-
-The build puts the application's small startup modules in one chunk named
-`startup`. It holds what the entry module imports statically, such as services.
-The library keeps its own chunk, and so does any module over 10 KB of source.
-Changing one service makes a returning visitor download that chunk again.
-[ADR-0156](../adr/0156-small-startup-modules-share-a-chunk.md) has the
+The production build writes preload hints for the manifest, the entry graph and the
+root component. It also puts the application's small startup modules in one chunk
+named `startup`, so changing one service makes a returning visitor download that
+chunk again. [ADR-0156](../adr/0156-small-startup-modules-share-a-chunk.md) has the
 measurements.
 
 The build also generates `public/sw.js` from the artifact report. It
@@ -219,8 +197,8 @@ Navigations go to the network first, through navigation preload. The worker
 keeps each document a navigation brings, and its install keeps the page that
 registered it. Offline, a page the visitor loaded opens from that copy, and
 any other path gets the fallback.
-[ADR-0154](../adr/0154-the-worker-keeps-the-pages-a-visitor-opens.md) records
-why route documents are not precached.
+[ADR-0088](../adr/0088-the-service-worker-is-generated-from-the-artifact-report.md)
+records why route documents are not precached.
 
 An application opts into registration after startup.
 
@@ -470,55 +448,9 @@ pins for Element stylesheets owned by a source remote, including imported module
 outside its entry directory. Update those pins when changing remote CSS. Unpinned local
 shell Element stylesheets keep their development behavior.
 
-Browsers apply import-map pins only to modules, and some engines ignore them.
-Before the first remote loads, the runtime imports two control modules from
-fixed data URLs whose pins match their bytes. It then imports the same bytes
-under the digest of zero bytes, which cannot match. Remotes load only when both
-controls import and the mismatch is refused, which Chromium logs as one console
-error. An engine that runs the mismatch runs no remotes, and the error names the
-engine. Any other failure refuses remotes too, and the next remote retries the
-check. The probe URLs and pins are part of the library's import-map fragment,
-so `srl importmap` prints them.
-
-## Example deployment
-
-The live [Meridian demo](https://srl-example.santella.dev) serves readable
-source. nginx serves the application, library, and components and proxies
-`/auth` and `/api` to the Node process on the same hostname. The process
-runs `example/server/server.mjs --api-only`, so it does not need the CLI
-static adapter in the deployed tree. The workflow deploys after repository
-checks pass.
-
-## Publishing the packages
-
-`source/` is published as `@srljs/core`; `cli/` is the separate toolchain
-package. The core tarball serves two consumers.
-
-| Consumer | Resolution | Files |
-|---|---|---|
-| Browser with an import map | Published import-map fragment | Source modules, components, and sibling templates. |
-| Node or a bundler | Package `exports` | Generated core and component bundles with declarations. |
-
-In this repository, run the package build and repository checks before
-inspecting a tarball.
-
-```bash
-npm run package
-npm run check
-cd source && npm pack --dry-run
-```
-
-`source/dist/` is generated. An export marked `@internal` stays available
-through its source module path but leaves the flat bundle namespace. The
-package build checks that another bundle does not still import that name.
-
-## Vendored dependencies
-
-The browser loads committed Lit, signals, and development Tailwind files from
-`source/lib/vendor/`. Their provenance and hashes live beside them.
-Import-map integrity pins apply to these same-origin files in the browser.
-This repository's `npm run vendor` checks the committed bytes, and its fetch
-mode refuses a download whose hash differs from the recorded value.
+Some engines ignore import-map pins. Before the first remote loads, the runtime
+checks that this one enforces them, and a remote loads only if it does. The check
+includes a pin that must fail, which Chromium logs as one console error.
 
 ## Third-party notices
 
@@ -546,6 +478,3 @@ The production Tailwind input uses `source(none)` and explicit scan paths.
 This keeps the vendored browser compiler out of the scan. Tailwind also scans
 comments for class names, so examples of utility classes in source comments
 can add unused CSS.
-
-Class interpolation works for groups of Tailwind classes.
-`classMap` keys pass through `DOMTokenList` and must each be one token.

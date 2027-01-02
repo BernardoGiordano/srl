@@ -1,27 +1,17 @@
 /**
  * The browser suite's stand-in for `example/server/`.
  *
- * This application is the one with a real backend, so a stub here needs justifying
- * rather than assuming. The reason is what the runner is. It serves the repository's
- * files over one origin and runs the suite inside the page. It is not the application's
- * server, and pointing the suite at a separately started Node process would make
- * `npm test` depend on a second thing being up, in the right state, on the right port.
+ * The runner serves the repository's files over one origin and runs the suite inside the
+ * page, so the suite can't depend on a second process. Only HTTP is faked. A `Set-Cookie`
+ * cannot be faked from JavaScript, so `sessionOf` is a variable instead.
  *
- * The boundary that is faked is the one the framework says to fake, which is HTTP and
- * nothing else. The router is real, the guards are real, the session is real, the
- * components are real, and every response below is a real HTTP shape. A `Set-Cookie`
- * cannot be faked from JavaScript, so `sessionOf` is a variable instead, and that is the
- * one place this diverges from the server it stands in for.
- *
- * What it does reproduce, because the suite asserts on it:
+ * The suite asserts on what this reproduces:
  *
  *   - the three `/auth` endpoints the BFF token store expects, including a CSRF token;
- *   - 403 for a scope the session does not carry, so the guard tests are not the only thing
- *     keeping a viewer out;
- *   - one 401 followed by success, so `authorizedFetch`'s refresh-and-retry is exercised
- *     rather than described;
- *   - server-side paging on `/api/orders`, because the orders screen is written against it;
- *   - a persisted order-status write, so shared record refresh is exercised end to end;
+ *   - 403 for a scope the session does not carry;
+ *   - one 401 followed by success, for `authorizedFetch`'s refresh-and-retry;
+ *   - server-side paging on `/api/orders`;
+ *   - a persisted order-status write, for the shared record refresh;
  *   - 120 stock movements, so the movements screen's window has more rows than it
  *     renders and the journey suite can scroll one.
  */

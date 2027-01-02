@@ -5,7 +5,6 @@ import { isNavigating } from '@core/navigation/router.js';
 
 /**
  * Tracks which release the tab is running and whether the origin has moved on.
- * ADR-0089.
  *
  * Every artifact emits `build.json` with its application name, commit and build date. A
  * tab left open across a deploy keeps running old chunks until one of them 404s. The
@@ -15,8 +14,9 @@ import { isNavigating } from '@core/navigation/router.js';
  * whether to reload, since a forced reload can destroy unsaved work.
  *
  * The check runs at commit boundaries, when `isNavigating` falls back to `false`. That
- * is when the DOM changes (ADR-0002) and when the application can act. Checks are
- * throttled, so a busy minute costs one request.
+ * is when the DOM changes (ADR-0002) and when the application can act. A timer
+ * would ask while the user is reading. Checks are throttled, so a busy minute costs one
+ * request. A tab that stays on one screen never reaches a boundary and isn't told.
  *
  * A release is identified by the application name, commit and source date. A build of
  * an uncommitted tree has no commit or date, so such a document gives no answer. Once a

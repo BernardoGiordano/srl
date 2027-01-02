@@ -6,11 +6,9 @@
 
 ## Context
 
-Elements had no stylesheets of their own. The example repeated rules like `app-card { display: block }` in two files and asked readers to keep them in sync.
-
 A scoped stylesheet applies to its Element and to the markup the Element's own template renders. Projected markup keeps the caller's styles, a nested card answers for itself, and a component can't restyle the page around it.
 
-Cascade layers outrank specificity. Tailwind v4 puts utilities in `@layer utilities`, and an unlayered rule beats every layered one. The collection's `:where()` defaults were unlayered, so they beat the utilities they were meant to lose to.
+Cascade layers outrank specificity. Tailwind v4 puts utilities in `@layer utilities`, and an unlayered rule beats every layered one, even under `:where()`.
 
 Four alternatives were rejected.
 
@@ -35,11 +33,7 @@ An Element opts in with `styles: true`, and its stylesheet is the module's sibli
 | Production | The build turns `styles: true` into a virtual CSS module and folds every chunk's rules into one stylesheet |
 | Development edit | `reviseStylesheet` replaces the adopted sheet's rules in place |
 
-`npm run verify` refuses a missing or unscopable stylesheet at its line and column.
-For a source remote, it also requires a matching page pin for each Element-owned
-stylesheet in the remote's import graph or entry directory, including modules reached
-outside that directory. The browser passes that pin to Fetch before scoping or adopting
-the rules. A changed response refuses the remote before its Element is defined.
+`npm run verify` refuses a missing or unscopable stylesheet at its line and column. For a source remote, it also requires the page's pin for every Element stylesheet the remote reaches. The browser fetches under that pin before it scopes or adopts a rule, so changed bytes refuse the remote before its Element is defined (ADR-0129).
 
 ## Consequences
 

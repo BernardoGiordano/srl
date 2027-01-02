@@ -2,22 +2,24 @@
 
 - Status: accepted
 - Date: 2026-08-31
-- Affects: `cli/origin/`, `cli/dev/serve.mjs`, `cli/delivery/prerender.mjs`, `cli/server/host.mjs`, `cli/test/support/artifact-origin.mjs`, `tools/benchmark/origin.mjs`, `example/server/static.mjs`, `web-test-runner.config.mjs`
+- Affects: `cli/origin/`, `cli/dev/serve.mjs`, `cli/delivery/prerender.mjs`, `cli/server/host.mjs`, `cli/testing/web-test-runner.mjs`, `cli/test/support/artifact-origin.mjs`, `tools/benchmark/origin.mjs`, `example/server/static.mjs`
 
 ## Context
 
-Five servers in this repository serve an srl application: the dev server, the benchmark origin, the artifact test origin, the test runner's rewrite and the example's static server. Each once answered the same questions on its own. Which mount claims a URL? May the path leave the mount? What does a directory return? When does a missing path fall back to `index.html`? What is the `Content-Type`?
+Every server of an srl application answers the same questions. Which mount claims a URL? May the path leave the mount? What does a directory return? When does a missing path fall back to `index.html`? What is the `Content-Type`? The dev server, the host of a built artifact, the prerender, the benchmark, the test origins and the example's server all need the answers.
 
-The answers drifted. The history fallback disagreed three ways, and the traversal guard, the toolchain's one security rule, had no test. An adopter also had no origin to run browser tests against.
+Answers written once per server drift. The traversal guard is a security rule, and it has to be tested once for all of them. An adopter also needs an origin to run browser tests against.
 
 ## Decision
 
-`cli/origin/index.mjs` owns the rules and is published. An adapter supplies up to four options.
+`cli/origin/index.mjs` owns the rules and is published. An adapter states only what makes it different.
 
 - `route` handles the adapter's own endpoints, before static files.
 - `transform` supplies a body to send instead of the file.
 - `headers` adds response headers.
 - `fallback` names the document a navigation gets when no file matches, or is a function that answers the navigation.
+- `allowedHosts` names the hostnames it answers beyond the loopback names and IP addresses (ADR-0131).
+- `revision` goes into each `ETag`, so two deploys whose files share a size and a time stay apart.
 
 The origin enforces these shared rules.
 
@@ -28,11 +30,11 @@ The origin enforces these shared rules.
 - A file carries a weak `ETag` built from its size and mtime, and a matching `If-None-Match` gets a 304.
 - A file is sent from one open handle, which also states its size, so a file replaced meanwhile can't give a wrong length. A browser that hangs up closes the file.
 
-The origin has no `proxy` option. `srl serve --proxy <prefix>=<origin>` enters the forwarding rule in `cli/origin/forwarding.mjs` through the dev server's own `route`, and the prerender and the host of a built artifact enter it the same way (ADR-0149, ADR-0164). The rule forwards the request and passes status and headers back unchanged, rewriting only `Host`. The prefix isn't stripped and matches whole path segments, so `/api` never matches `/apiary`. The proxy runs before the method check and the fallback, so `POST /api/session` reaches the backend and a missing endpoint 404s from the backend. An application whose session is a backend cookie develops on one origin, the same way it deploys.
+The origin has no `proxy` option, because one would put each caller's deployment in every caller's interface. An adapter that forwards enters the rule in `cli/origin/forwarding.mjs` through its own `route` (ADR-0149). A `route` runs before the method check and the fallback, so `POST /api/session` reaches the backend, and a missing endpoint gets the backend's own 404. An application whose session is a backend cookie develops on one origin, the same way it deploys.
 
 ## Consequences
 
 - Each server keeps only what makes it different, such as proxying, gzip, a cache policy or a tampered byte for a test.
 - `cli/test/origin.test.mjs` tests the shared rules without a browser.
-- Development servers send `no-cache`, so a reload revalidates instead of downloading everything again.
+- Development servers send `no-cache`, so a reload revalidates and doesn't download everything again.
 - An edit that changes neither size nor mtime is missed until the file is touched.

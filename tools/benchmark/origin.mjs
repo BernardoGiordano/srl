@@ -1,33 +1,21 @@
 /**
- * The origin under measurement, one adapter over `cli/origin/`.
+ * The origin under measurement, one adapter over `cli/origin/`. ADR-0075.
  *
- * A benchmark that serves the application differently from production measures the
- * benchmark's server. The mount table, the traversal refusal, the directory index and
- * the history fallback are therefore the shared ones from `cli/origin/index.mjs`, the
- * same rules the development server and the artifact test origin answer with
- * (ADR-0075). A built artifact goes out by the cache classes and the policy of its own
- * report, which `artifactOrigin` reads as a production host does (ADR-0164). What is
- * stated here is only what a measurement needs differently:
+ * A built artifact goes out by the cache classes and the policy of its own report, which
+ * `artifactOrigin` reads as a production host does. ADR-0164. This adds what a measurement
+ * needs differently.
  *
- *   1. No live-reload injection. The bytes the browser gets here are the bytes on
- *      disk, which is what nginx sends.
- *   2. A production cache policy for source delivery too, rather than the dev server's
- *      `no-store`, so /lib/vendor is immutable and everything else is `no-cache`. Warm
- *      startup only means something if the second load can revalidate the way a
- *      production reload does.
- *   3. gzip, at nginx's default level, cached per file so the numbers are browser
- *      delivery rather than repeated compression work.
+ *   1. No live-reload injection.
+ *   2. A production cache policy for source delivery too, so /lib/vendor is immutable and
+ *      everything else is `no-cache`. Warm startup then revalidates as a production reload
+ *      does.
+ *   3. gzip, at nginx's default level, cached per file.
  *
- * One extra mount exists, at /__benchmark/, and it is why this file is not simply
- * `srl serve` with a flag. The workload modules the page imports are tooling, they
- * must not sit inside an application or the library, and they still have to arrive
- * over the same origin as the code they measure. The harness page itself is generated
- * rather than checked in, because its import map is the application's own, read from
- * that application's index.html at start-up. A copy would be a fourth import map to
- * keep in step with the other three.
+ * One extra mount exists, at /__benchmark/, because the workload modules have to arrive over
+ * the same origin as the code they measure. The harness page is generated, because its
+ * import map is the application's own, read from its index.html at start-up.
  *
- * The port is ephemeral. A fixed port is a benchmark that fails when a dev server
- * is running, and there is nothing to bookmark here.
+ * The port is ephemeral, so a running dev server doesn't get in the way.
  */
 
 import { createHash } from 'node:crypto';
@@ -62,16 +50,10 @@ const GZIP_TYPES = new Set([
  * The page's Content-Security-Policy, built the way a production deployment
  * builds its own.
  *
- * Two details that are easy to get wrong and were:
- *
- *   1. An inline import map is an inline script as far as CSP is concerned, so
- *      `script-src 'self'` alone blocks it and every bare specifier then fails to
- *      resolve. The production header carries sha256 hashes for exactly this
- *      reason; this one hashes the map it just generated.
- *   2. The Trusted Types policy list is the production one, not the test runner's.
- *      The runner adds `test-harness` for its fixture strings; a benchmark does
- *      without, so no workload can reach a DOM sink by a route an application
- *      could not use.
+ *   1. An inline import map is an inline script, so `script-src 'self'` alone
+ *      blocks it. This hashes the map it just generated.
+ *   2. The Trusted Types policy list is the production one. The test runner adds
+ *      `test-harness` for its fixture strings, and a benchmark does without.
  *
  * @param {string} importMap The exact inline script content, which is what is hashed.
  * @returns {string}
@@ -288,20 +270,16 @@ function createReleaseSimulation(artifact) {
 
 /**
  * An artifact workload that walks lazy application routes needs the application's
- * backend answering behind this origin. It reuses the browser suite's HTTP fake, so
- * route JavaScript still performs ordinary same-origin requests while the benchmark
- * avoids coupling artifact delivery numbers to a database or a live account.
+ * backend answering behind this origin. It reuses the browser suite's HTTP fake, so delivery
+ * numbers depend on no database or live account.
  *
- * The adapter is declared, not named here. An application points `backend` in its
- * benchmark.json at a module exporting `installFakeServer`, normally the very module
- * its browser suite installs, so the benchmark cannot drift from what the suite
- * asserts. An application that declares none runs against static bytes alone.
+ * An application points `backend` in its benchmark.json at a module exporting
+ * `installFakeServer`, normally the one its browser suite installs. An application that
+ * declares none runs against static bytes alone.
  *
- * Signing in is separate and optional. An application that wants the authenticated
- * variant exports `benchmarkSignIn(fetch, origin)` beside it. Guessing a credential
- * shape is the one thing this must not do, so a workload that asks to be signed in
- * against an application whose backend declares no sign-in fails and says which export
- * is missing.
+ * An application that wants the authenticated variant exports
+ * `benchmarkSignIn(fetch, origin)` beside it. A workload that asks to be signed in against an
+ * application without one fails and names the missing export.
  *
  * @param {{ name: string, dir: string }} app
  * @param {{ publicDir: string } | undefined} artifact

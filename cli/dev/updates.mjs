@@ -1,41 +1,23 @@
 /**
  * One development update session. What changed on disk, as the URL a browser knows
- * it by, delivered to every tab with that page open.
- *
- * Answering with the word "reload" throws the identity away. The watcher knows which
- * file an editor wrote, and a debounce that turns three writes into one event can
- * lose which files were in it, leaving the browser nothing to do with "something
- * changed" but start the page again. An edited `.html` file is a revision the page
- * can apply
- * ([ADR-0111](../../docs/adr/0111-development-edits-update-the-running-page.md)), and
- * that needs the identity.
- *
- * What this owns, so that neither adapter repeats it:
+ * it by, delivered to every tab with that page open. ADR-0111.
  *
  *   identity     an absolute path becomes the URL it is served at, by reversing the
- *                same mount table `cli/origin/` resolves forward.
- *   batching     a multi-file save is one update carrying every URL, not one
- *                update per file racing the others through one connection.
+ *                mount table `cli/origin/` resolves forward.
+ *   batching     a multi-file save is one update carrying every URL.
  *   the stream   the event stream, the injected tag that reads it, and the module
  *                that decides what each changed URL means.
  *   gaps         a batch carries an id, and a reconnecting browser says which one it
- *                had. Anything it missed is replayed, and anything older than the
+ *                had. Anything it missed is replayed. Anything older than the
  *                retained window, or from a previous process, is a reload.
- *   failures     the way back. The page posts each failure it sees as a diagnostic,
- *                and the session prints it with the file the URL names, so a
- *                blank page reaches the terminal. ADR-0125. Only a same-origin
+ *   failures     the page posts each failure it sees as a diagnostic, and the session
+ *                prints it with the file the URL names. ADR-0125. Only a same-origin
  *                JSON post is read, and every printed string is encoded, because
  *                any page the developer has open can send one. ADR-0131.
  *   disposal     watchers, the pending timer and open connections all end with
- *                `close()`. Without cancellation a suite that started a server and
- *                closed it would keep a recursive watch of the repository for the
- *                life of the process.
+ *                `close()`.
  *
- * Policy about what a change means is not here. The session says
- * `/src/app-root.html` changed, and `update-client.js` decides that an `.html` file
- * is a template revision, a `.css` file is a stylesheet swap, a `.js` file is a
- * component revision and anything else is a reload. ADR-0075 keeps development policy
- * in the development adapter, and this is the seam inside it.
+ * What a change means is decided in `update-client.js`.
  */
 
 import { readFile, stat, watch } from 'node:fs/promises';

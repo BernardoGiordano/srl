@@ -195,7 +195,8 @@ function escapeRegExp(value) {
 /**
  * Flatten a route tree into one compiled matcher per leaf, each carrying its chain of
  * routes from the root. Flattening once at configuration time keeps "first match
- * wins" literal.
+ * wins" literal. A matcher that walked the tree would need a rule for a parent whose
+ * children all failed to match.
  *
  * A child's path joins its parent's, so `/settings` plus `users` matches
  * `/settings/users`, and a child path of `''` matches the parent's URL. A parameter

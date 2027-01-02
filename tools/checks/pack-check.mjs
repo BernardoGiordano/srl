@@ -3,27 +3,16 @@
  *
  *   node tools/checks/pack-check.mjs [--keep]
  *
- * Every other check in this repository runs against the checkout, where `cli/` is a
- * sibling of `source/` and both are inside the repository the tools operate on. A
- * consumer has none of that. The two packages are real directories under
- * `node_modules`, the repository is the working directory, and `@srljs/core/lib/...` is
- * a resolver question rather than a relative path.
+ * In a consumer's repository the two packages are directories under `node_modules` and
+ * `@srljs/core/lib/...` is a resolver question. Nothing in the checkout has that shape.
+ * ADR-0067, ADR-0098.
  *
- * That difference has already broken the build once. An import-map resolver that skips
- * every importer under `node_modules` is right while the library is a sibling directory
- * and wrong the moment it is installed, because it hands every `@core/` import in the
- * framework to a resolver that cannot see an import map. Nothing in the checkout can
- * notice, because in the checkout the condition is false. ADR-0067, ADR-0068.
- *
- * So this builds the layout instead of assuming it. tools/fixtures/installed-layout.mjs
- * packs both workspaces and installs them the way a consumer does. The probe then does
- * eight things.
+ * tools/fixtures/installed-layout.mjs packs both workspaces and installs them. The probe
+ * then does eight things.
  *
  *   1. Runs the published `srl new` from a launcher install, as `npx @srljs/cli new`
  *      does, and installs the project from the manifest it wrote. The install refuses
- *      a manifest that pins anything but the versions this checkout proves. The shape
- *      lives in cli/scaffold/, which `srl new` and this probe both cross, so a
- *      consumer's first command is the thing under test. ADR-0073, ADR-0122.
+ *      a manifest that pins anything but the versions this checkout proves. ADR-0122.
  *   2. Adds a styled component with `srl generate component`, puts it on the home
  *      page, and commits with `git add .`, which the scaffolded .gitignore has to keep
  *      out of node_modules and dist.
@@ -45,12 +34,10 @@
  *      its package, and every record the package cites is in its own docs/adr/.
  *      ADR-0121.
  *
- * It does not cover remotes, i18n or the release transport. Those are checked in the
- * checkout, and none of them is where the installed shape differs.
+ * The checkout covers remotes, i18n and the release transport, where the installed shape
+ * makes no difference.
  *
- * Every step's verdict is a `Diagnostic`, and cli/diagnostics/index.mjs prints them.
- * The probe is expensive enough that a caller wanting to know which step failed should
- * not have to scrape a terminal for it. ADR-0072, ADR-0098.
+ * Every step's verdict is a `Diagnostic`. ADR-0072, ADR-0098.
  */
 
 import { execFile, spawn } from 'node:child_process';
@@ -89,14 +76,11 @@ function refuse(code, message) {
  * The project, scaffolded and installed by the published toolchain.
  *
  * The launcher runs `srl new` the way npx does, from an install outside the project,
- * so the application must reach the library through the project's own node_modules
- * rather than through the directory the CLI ran from. Written here, the fixture would
- * be a second description of a contract the toolchain enforces. ADR-0073, ADR-0122.
+ * so the application must reach the library through the project's own node_modules.
+ * ADR-0122.
  *
- * Through the installed bin rather than by import. Imported, the scaffold would find the
- * library beside `cli/` in this checkout and paste that import map. Run from the
- * launcher, it reads the installed package, so the fixture is made of the bytes under
- * test.
+ * It runs the installed bin. An imported scaffold would find the library beside `cli/` in
+ * this checkout and paste that import map.
  *
  * @param {string} probe
  * @param {string[]} tarballs
@@ -133,7 +117,7 @@ async function create(probe, tarballs) {
     info('pack/install', '`npm install` resolved the scaffolded manifest', { group: GROUP }),
   ];
 
-  // The editor resolves `$schema` against the manifest's own directory. ADR-0123.
+  // The editor resolves `$schema` against the manifest's own directory. ADR-0010.
   const manifestDir = join(project, APP);
   const { $schema: schema } = JSON.parse(await readFile(join(manifestDir, 'app.manifest.json'), 'utf8'));
   found.push(
@@ -210,16 +194,12 @@ const TYPED = 'typed-consumer';
 /**
  * A TypeScript consumer of the installed package, resolving through `exports` alone.
  *
- * Not an srl application. This one is the second audience, somebody with a bundler and
- * no import map, and the question is whether `import { … } from '@srljs/core'` carries
- * types when the only thing pointing at them is the package's own map. The tsconfig
- * therefore extends nothing, declares no `paths`, and names no directory in this
- * checkout, because an alias here would answer the question with the arrangement it is
- * asking about. ADR-0066.
+ * This one has a bundler and no import map. The tsconfig extends nothing, declares no
+ * `paths`, and names no directory in this checkout, so only the package's own map can point
+ * at the types. ADR-0066.
  *
- * The two `@ts-expect-error` lines are the assertion, and they are stronger than a
- * passing typecheck. tsc fails an unused directive, so a declaration that resolved to
- * `any`, or did not resolve at all, refuses the run rather than sailing through it.
+ * The two `@ts-expect-error` lines are the assertion. tsc fails an unused directive, so a
+ * declaration that resolved to `any` refuses the run.
  *
  * @param {string} project
  * @returns {Promise<void>}
@@ -274,25 +254,21 @@ const STRICT = 'strict-consumer';
 const HARNESS = './testing/harness.js';
 
 /**
- * A strict consumer of the import-map audience, typechecked as one whole program.
+ * A strict consumer of the import-map audience, typechecked as one whole program. ADR-0066.
  *
- * `srl new` writes a tsconfig with `strict` off, which is not what an application runs.
- * This one extends the same published base with `strict` on, `skipLibCheck` off and
- * `@types/node` loaded. Whatever the program reads from this package is then checked
- * under the consumer's options, and the typecheck passes only with no diagnostics at all.
+ * `srl new` writes a tsconfig with `strict` off. This one extends the same published base
+ * with `strict` on, `skipLibCheck` off and `@types/node` loaded, and passes only with no
+ * diagnostics at all.
  *
- * Its module re-exports every module under every prefix the installed manifest declares,
- * by the specifier an application writes, plus the test harness by its subpath. A module
- * the scaffold happens not to import is covered all the same, so a missing declaration or
- * a type that fails under `strict` refuses the run. ADR-0066.
+ * Its module re-exports every module under every prefix the installed manifest declares, by
+ * the specifier an application writes, plus the test harness by its subpath.
  *
- * Importing every module directly also puts each one a single import from the consumer,
- * where `maxNodeModuleJsDepth` never elides anything. A clean typecheck therefore cannot
- * tell a declaration from a module tsc read as JavaScript, so the caller lists the
- * program's files too, and `javascript` names the library files it may find there.
+ * Each module is then one import from the consumer, where `maxNodeModuleJsDepth` never
+ * elides anything, and a clean typecheck can't tell a declaration from JavaScript. So the
+ * caller lists the program's files too, and `javascript` names the library files it may find
+ * there.
  *
- * The two `@ts-expect-error` lines prove the imports are typed rather than `any`, for the
- * reason given on the typed consumer above.
+ * The two `@ts-expect-error` lines prove the imports are typed, as above.
  *
  * @param {string} project
  * @returns {Promise<{ modules: number, javascript: string[] }>} How many library modules

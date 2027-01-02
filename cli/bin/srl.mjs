@@ -1,22 +1,16 @@
 #!/usr/bin/env node
 
 /**
- * One entry point for the toolchain, so a consumer types `srl build --app web`
- * rather than `node node_modules/@srljs/cli/delivery/build.mjs --app web`.
+ * The one entry point of the toolchain.
  *
  * `cli/commands/table.mjs` names each command, its module and what it takes. The command
  * line is read here, before the module loads, so help and a refusal load no compiler and no
  * bundler. ADR-0168.
  *
- * The dispatch is an `import()` rather than a spawn, so there is one process, no second Node
- * startup, and an error keeps the stack of the tool that threw. The line below rewriting
- * `process.argv` is what lets that work. Each tool decides whether it is the program by
- * comparing `process.argv[1]` with its own path, and under this dispatcher the answer is yes.
- * The path is derived from this file's own URL, so it resolves through the same symlinks as
- * the module's `import.meta`.
- *
- * The vendor refresh and the bundle build are no commands, because they act on the library's
- * own committed bytes and are not in this package.
+ * The dispatch is an `import()`, so an error keeps the stack of the tool that threw. Each
+ * tool decides whether it is the program by comparing `process.argv[1]` with its own path,
+ * so the line below rewrites `process.argv`. The path comes from this file's own URL and
+ * resolves through the same symlinks as the module's `import.meta`.
  */
 
 import { fileURLToPath } from 'node:url';

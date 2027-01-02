@@ -76,16 +76,3 @@ attribute checks do not supply those observations.
 | One build each | A passing engine is the build named in the matrix, not every version of it. Nothing here says anything about an older or newer one. |
 
 <!-- /generated:browsers-limits -->
-
-## Adding an engine
-
-Add the engine and its next-control key to `ENGINES` in
-`cli/test/support/journey/engines.mjs`, then record a run. A declared engine that
-cannot run fails the suite.
-
-## Adding a step
-
-Write a step once in `cli/test/support/journey/journey.mjs` for every engine.
-Steps press keys and read observable page state. They do not call component
-methods or inspect private fields. Add new readings to `observer.mjs` and type
-them in `types.d.ts`.

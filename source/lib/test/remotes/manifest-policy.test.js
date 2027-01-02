@@ -2,18 +2,14 @@ import { admitManifest } from '@core/remotes/manifest-policy.js';
 import { assert, present } from '../harness.js';
 
 /**
- * Manifest admission, tested as policy rather than as field validation.
+ * Manifest admission, tested as policy.
  *
- * Every case here is a document whose fields are individually well-formed and whose
- * combination is not. A token endpoint that is a valid string pointing at somebody
- * else's origin, two remotes that each declare a legal mount, a locale list that turns a
- * legal bundle pattern into a path outside the application. Those are the failures a
- * per-field check cannot see, and they are why the whole document is admitted in one
- * place before anything downstream is built.
+ * Every case is a document whose fields are individually well-formed and whose combination
+ * is not, such as two remotes that each declare a legal mount, or a locale list that turns a
+ * legal bundle pattern into a path outside the application.
  *
- * The pins come from a literal here rather than from the page, because this suite is the
- * policy's and `remotes/mfe.test.js` covers the browser adapter that reads the real
- * import map. Both go through this module.
+ * The pins come from a literal here. `remotes/mfe.test.js` covers the browser adapter that
+ * reads the real import map.
  */
 
 const PIN = 'sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -447,7 +443,7 @@ describe('manifest admission', () => {
   describe('absent sections', () => {
     it('admits an empty document as a plain application', () => {
       // No remotes, no API and one locale, which is what an application that mounts
-      // nothing and signs nobody in actually has. ADR-0123.
+      // nothing and signs nobody in actually has. ADR-0010.
       const admitted = admitDocument({});
       assert.sameArray([...admitted.remotes], []);
       assert.equal(admitted.auth, undefined);

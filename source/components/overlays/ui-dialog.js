@@ -17,24 +17,17 @@ import { optionalAttr } from '../internal/dom.js';
  *       …heading, prose and the buttons that answer it…
  *     </ui-dialog>
  *
- * It is a native `<dialog>`.
+ * It is a native `<dialog>`, which brings the top layer, the inert page, the `::backdrop` and
+ * focus return. ADR-0029. `aria-modal` is absent, because `showModal()` already matches
+ * `:modal`.
  *
- * Top layer, an inert page behind it, a real `::backdrop` and focus return are all
- * specified and implemented, where a `role="dialog"` div re-implements four of
- * them badly and the fifth not at all. ADR-0029. `aria-modal` is deliberately
- * absent, because `showModal()` already matches `:modal` and the attribute is the
- * version of that claim which can be wrong.
+ * `open` belongs to the consumer. Escape and a backdrop click ask, with `cancel` always
+ * prevented, and the element answers by lowering its own `open` and emitting `close`.
+ * `mandatory` refuses even to ask, which a discard prompt needs. ADR-0029.
  *
- * `open` belongs to the consumer. Escape and a backdrop click do not close
- * anything by themselves. They ask, with `cancel` always prevented, and the
- * element answers by lowering its own `open` and emitting `close`, so a screen
- * that binds `[.open]` stays the single source of truth. `mandatory` refuses even
- * to ask, which is the case a discard prompt needs. ADR-0030.
- *
- * Every word and every class inside the panel is the consumer's, as is the panel's
- * own box through `panel-class`. What this element keeps is the layer, which is
- * full-viewport, centred and transparent. That is the one place this collection's
- * stylesheet claims layout, and the note in `style.css` says why.
+ * Every word and every class inside the panel is the consumer's, as is the panel's own box
+ * through `panel-class`. This element keeps the layer, which is full-viewport, centred and
+ * transparent. The note in `style.css` says why.
  */
 export class UiDialog extends SignalElement {
   static properties = {

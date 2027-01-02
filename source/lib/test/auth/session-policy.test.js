@@ -14,19 +14,12 @@ import { assert } from '../harness.js';
 /**
  * Session admission, tested as the trust boundary it is.
  *
- * The case that motivates the whole module is a token endpoint answering HTTP 200 with
- * a body missing the fields a session needs. Without admission that produces a client
- * session whose every field is `undefined`, an `isAuthenticated` signal reading true,
- * and an `Authorization: Bearer undefined` on the next request. The server still refuses
- * that request, so it is never a server bypass, but the client has already let the user
- * past its guards and has no way back.
+ * A token endpoint can answer HTTP 200 with a body missing the fields a session needs.
+ * Without admission that gives an `isAuthenticated` signal reading true and an
+ * `Authorization: Bearer undefined` on the next request.
  *
- * No endpoint's payload shape is tested here, because the library has none. A store maps
- * its own backend's fields and calls `sessionFrom`, and the stores under
- * `example/src/auth/` are tested against their own server. This file owns the last step
- * every store funnels through, and the classification. That classification is not
- * decoration, because `AuthSession` schedules refreshes without a human present and
- * needs "the grant is refused" apart from "nobody answered".
+ * The library has no endpoint payload shape of its own, so none is tested here. The stores
+ * under `example/src/auth/` are tested against their own server.
  */
 
 const GOOD_FIELDS = {

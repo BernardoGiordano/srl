@@ -1,18 +1,14 @@
 /**
- * The validation lane, one thread whose only work is diagnostics.
+ * The validation lane, one thread whose only work is diagnostics. ADR-0090.
  *
- * A template check is one synchronous compiler call, so the thread that runs it is the
- * thread that stops answering. This one is not the protocol thread. Overlays arrive as
- * messages and are applied in order, and a check answers with the diagnostics for one
- * document or says it was cancelled. ADR-0090.
+ * A template check is one synchronous compiler call, which would stop the protocol thread.
+ * Overlays arrive as messages and are applied in order, and a check answers with the
+ * diagnostics for one document or says it was cancelled.
  *
- * Cancellation cannot be a message, because a message is only read between checks. It
- * is a shared integer holding the highest check the parent has abandoned, which the
- * compiler's own token reads while it works.
+ * A message is only read between checks, so cancellation is a shared integer. It holds the
+ * highest check the parent has abandoned, and the compiler's own token reads it.
  *
- * Nothing here decides when to check. `analysis.mjs` owns that and owns this thread's
- * lifetime. This file is the isolated half of one module rather than an interface of
- * its own.
+ * `analysis.mjs` decides when to check and owns this thread's lifetime.
  */
 
 import { parentPort, workerData } from 'node:worker_threads';

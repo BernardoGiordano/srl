@@ -120,7 +120,7 @@ helps you choose.
 
 This package ships the documentation for its version. `llms.txt` at the package
 root lists every guide, reference page, and decision record under `docs/`. A
-source comment that cites `ADR-0042` refers to `docs/adr/0042-*.md`. The
+source comment that cites `ADR-0002` refers to `docs/adr/0002-*.md`. The
 [repository](https://github.com/BernardoGiordano/srl) holds the same pages and a
 working example.
 

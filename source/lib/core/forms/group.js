@@ -14,8 +14,8 @@ import { whenSettled } from '@core/forms/settled.js';
  * name. There is no base class.
  *
  * Paths are dotted, like `contacts.0.email`. The same string appears in
- * `firstInvalid`, in a 422 body, in `applyErrors` and on `<ui-field name>`, so
- * `focusInvalidField` finds the control with one `querySelector`.
+ * `firstInvalid`, in a 422 body, in `applyErrors` and on `<ui-field name>`, where
+ * `focusInvalidField` looks for it.
  *
  * The second argument lists validators over the group's value, such as "the end day
  * may not precede the start day". Their code belongs to the group, and

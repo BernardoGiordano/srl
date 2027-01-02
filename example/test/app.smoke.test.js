@@ -8,15 +8,9 @@ import { expireAccessToken, installFakeEventSource, installFakeServer, requested
 /**
  * End-to-end smoke test for the operations application.
  *
- * It boots the real entry point in a real browser, with the real manifest fetch, the
- * real import map, the real router with its three levels of layout route, the real
- * session over the `bff` token store and the real components. Nothing is stubbed except
- * HTTP and `EventSource`, and `fake-server.js` says why those two and nothing more.
- *
- * This is the test that proves the wiring, rather than that the pieces work. If the startup
- * order in `main.js` is wrong, if the manifest fails validation, if a lazy route points at a
- * module that does not define its element, or if a guard and its redirect target disagree,
- * only this notices.
+ * It boots the real entry point in a real browser and proves the wiring, such as the startup
+ * order in `main.js`, the manifest, the lazy routes, and a guard and its redirect target.
+ * Only HTTP and `EventSource` are stubbed, and `fake-server.js` says why.
  */
 
 /** @type {HTMLElement | null} */

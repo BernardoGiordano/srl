@@ -3,7 +3,7 @@
  *
  * A benchmark needs to own the sample loop, collect garbage and read a heap, and
  * @web/test-runner offers none of the three, which is why this is not a test-runner
- * plugin. ADR-0045. Both halves still run the same source over one origin, which is
+ * plugin. ADR-0044. Both halves still run the same source over one origin, which is
  * the property that matters.
  *
  * The network is blocked at the network stack rather than by request interception,
@@ -134,16 +134,13 @@ function findChrome() {
 
 /**
  * `init` runs at document start, before the page's own scripts and before the import
- * map is parsed, which is the only place a startup measurement can be taken from. By
- * the time Node could evaluate anything, the application has already booted. It is
- * therefore plain script rather than a module, and must not import, because bare
- * specifiers do not resolve yet.
+ * map is parsed, so it can time startup. It is plain script and must not import, because
+ * bare specifiers do not resolve yet.
  *
- * `network` is the other thing that has to be in place before the first byte moves.
- * The harness resolves no host, so a request costs nothing to make and a serial chain
- * reads like a flat one, which is why depth rather than duration is the gated delivery
- * fact (ADR-0082). A workload that wants the round trip back asks for it here, in
- * stated conditions, and pays it on every request the page makes. ADR-0100.
+ * `network` is also in place before the first byte moves. The harness resolves no host, so a
+ * request costs nothing and depth is the gated delivery fact (ADR-0082). A workload that
+ * wants the round trip back asks for it here, in stated conditions, and pays it on every
+ * request the page makes. ADR-0082.
  *
  * @param {Browser} browser
  * @param {string} originUrl
@@ -259,15 +256,11 @@ async function domCounters(session) {
  * Watch what the page fetches, counting requests and encoded bytes and noting anything
  * that tried to leave this origin.
  *
- * `Network.enable` rather than request interception, because interception turns the
- * cache off. Cache state comes back on the response event, so a warm load reports
- * the same request with `fromCache` set instead of vanishing from the count.
+ * `Network.enable`, because request interception turns the cache off. A warm load reports
+ * the same request with `fromCache` set.
  *
- * `requestWillBeSent` carries an initiator, the parser, script or preload scanner
- * that asked for it, and dropping it is what makes a serial hop invisible. A request
- * count and a byte total are identical whether twenty transfers happen in one round
- * trip or in twenty. It is kept here and turned into a chain depth by `chain.mjs`,
- * which is the fact the delivery work is about. ADR-0082.
+ * `requestWillBeSent` carries the parser, script or preload scanner that asked for a
+ * request. `chain.mjs` turns that into a chain depth. ADR-0082.
  *
  * @param {CDPSession} session
  * @param {string} originUrl

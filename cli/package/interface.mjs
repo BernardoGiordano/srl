@@ -1,22 +1,13 @@
 /**
  * What the library publishes, derived from the library's own manifest.
  *
- * The package is the library's own directory, `source/` in this repository and
- * node_modules/@srljs/core in a repository that installed it. Its package.json
- * declares the mounts a browser sees, the bare specifier prefixes source is written
- * against, and the vendored runtime dependencies. This module is the only thing that
- * reads that manifest. The dev server, the test-runner origin, the benchmark origin,
- * the verifier, the build and the deployment all ask here rather than restating the
- * table.
+ * The package is `source/` in this repository and node_modules/@srljs/core in a repository
+ * that installed it. Its package.json declares the mounts a browser sees, the bare specifier
+ * prefixes and the vendored runtime dependencies. Only this module reads that manifest.
+ * cli/layout.mjs holds what is true of the repository instead.
  *
- * The split from cli/layout.mjs is what this file is for. The package's facts live
- * here, the repository's live there, and only the second are true of this repository
- * in particular. ADR-0033. That gives a consumer outside this repository something
- * to import, and makes extracting the library a file move.
- *
- * Zero dependencies, and the manifest is read synchronously at load, so importing
- * this module gives constants rather than promises and works before `npm install`
- * like the rest of cli/.
+ * Zero dependencies, and the manifest is read synchronously at load, so importing this
+ * module gives constants and works before `npm install`.
  */
 
 import { createHash } from 'node:crypto';
@@ -45,14 +36,11 @@ function neighbour() {
 /**
  * The library's directory when this package was installed from the registry.
  *
- * `@srljs/cli` is published separately from `@srljs/core`, because the build needs
- * Vite, parse5 and tsc and a browser consumer of the library must not install them.
- * In an installed tree the two are siblings under node_modules and neither candidate
- * above exists. The resolver knows where the peer went, and asking it is the only
- * thing that survives npm's hoisting, pnpm's store and a linked checkout alike.
+ * The resolver knows where the peer went under npm's hoisting, pnpm's store and a linked
+ * checkout alike.
  *
- * Empty rather than throwing when there is no peer, because a standalone checkout
- * has none and the neighbour candidates are the answer there.
+ * Empty when there is no peer, because a standalone checkout has none and the neighbour
+ * candidates are the answer there.
  */
 function installedPeer() {
   try {
@@ -486,22 +474,14 @@ function requirePrefixDir(bundle, prefix) {
 /**
  * The `exports` map the manifest implies.
  *
- * Derived rather than authoritative. package.json states `exports` literally,
- * because npm reads that file and not this one, and tools/checks/verify-deps.mjs
- * compares the two. A bundle added to `srl.bundles` and forgotten in `exports` fails
- * a check instead of shipping a package whose registry consumers cannot reach half
- * of it.
+ * npm reads the literal `exports` in package.json, and tools/checks/verify-deps.mjs compares
+ * the two.
  *
- * The raw `lib/` and `components/` trees are deliberately absent. They ship, and
- * they are what the import-map consumer loads, but every module in them names
- * `@core/` and friends, so an `exports` entry pointing a bundler at one would
- * advertise a subpath that throws on its first import. The bundles are that
- * consumer's entry, and `./dist/*` reaches the minified pair by name.
+ * The raw `lib/` and `components/` trees are absent. Every module in them names `@core/` and
+ * friends, so a bundler pointed at one would fail on its first import. `./dist/*` reaches the
+ * minified pair by name.
  *
- * A bundle's subpath is conditional rather than a bare string so that the same
- * entry carries its declaration. `types` comes first because conditions are matched
- * in order and a resolver that took `default` would answer a type question with
- * JavaScript. ADR-0066.
+ * `types` comes first in a subpath, because conditions are matched in order. ADR-0066.
  *
  * @returns {Record<string, string | Record<string, string>>}
  */
@@ -531,7 +511,7 @@ export async function subresourceIntegrity(file) {
 export const IMPORT_MAP_FILE = join(LIB, 'importmap.json');
 export const IMPORT_MAP_URL = `${mountedUrl(MANIFEST.srl.mounts['/lib/'])}importmap.json`;
 
-/** The JSON Schema for `app.manifest.json`, generated from the admission policy. ADR-0123. */
+/** The JSON Schema for `app.manifest.json`, generated from the admission policy. ADR-0010. */
 export const MANIFEST_SCHEMA_FILE = join(LIB, 'core', 'remotes', 'app.manifest.schema.json');
 
 /**

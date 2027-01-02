@@ -7,12 +7,9 @@ import { readTokenResponse, revoke } from './memory-store.js';
 /**
  * DPoP: sender-constrained tokens, RFC 9449.
  *
- * THIS FILE IS APPLICATION CODE, DELIBERATELY
- *
- * The endpoint, the `grant_type` bodies and the OAuth field names below are a
- * contract with *this* application's authorization server. The library supplies
- * the `TokenStore` seam, the two error types and `sessionFrom()`, and asserts
- * nothing about the wire.
+ * This file is application code. The endpoint, the `grant_type` bodies and the OAuth field
+ * names below are a contract with this application's authorization server. The library
+ * supplies the `TokenStore` seam, the two error types and `sessionFrom()`.
  *
  * Two shortcuts keep the sample short, and a real deployment replaces both.
  *
@@ -22,17 +19,14 @@ import { readTokenResponse, revoke } from './memory-store.js';
  *   and 9) answers with `use_dpop_nonce` and a `DPoP-Nonce` header, which this store
  *   reports as a refused grant. Keep the latest header value and send it as `nonce`.
  *
- * Read this before choosing this strategy. The private key is `extractable: false` and
- * lives as a live `CryptoKey` in IndexedDB, so an attacker with script execution on
- * this origin cannot steal it. They do not need to, because they can call
- * `crypto.subtle.sign()` with the same key handle and have the browser mint proofs for
- * them. "Non-extractable" is not the same claim as "XSS-safe", and no configuration of
- * this file changes that. ADR-0025.
+ * The private key is `extractable: false` and lives as a `CryptoKey` in IndexedDB. An
+ * attacker with script execution on this origin cannot steal it, and can still call
+ * `crypto.subtle.sign()` with the same key handle to mint proofs. No configuration of this
+ * file changes that. ADR-0021.
  *
  * Use this to defeat token theft, alongside a strict CSP, Subresource Integrity and
- * Trusted Types. A captured token is useless without the key, proofs are bound to one
- * method and URI, and exfiltration off-origin is impossible. If XSS is the threat you
- * actually need to close, use the BFF strategy instead.
+ * Trusted Types. A captured token is useless without the key, and proofs are bound to one
+ * method and URI. If XSS is the threat you need to close, use the BFF strategy instead.
  *
  * @implements {TokenStore}
  */

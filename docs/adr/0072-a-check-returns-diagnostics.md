@@ -19,7 +19,7 @@ Each check used to print its findings as it found them and return a count or an 
 - `severity` is `error` (fails the run), `warning` (reported only) or `info` (a check that passed).
 - `code` is a stable, namespaced id such as `deps/undeclared-specifier`, so tests and filters survive a reworded message.
 
-Every check returns `Diagnostic[]` and prints nothing. `cli/diagnostics/index.mjs` is the only formatter, and it has two outputs. The terminal report sends progress to stdout and refusals to stderr, and `--json` prints one document. Every check gets `--json` without implementing it.
+Every check returns `Diagnostic[]` and prints nothing. `cli/diagnostics/` is the only place that formats a finding, and it has two outputs. The terminal report sends progress to stdout and refusals to stderr, and `--json` prints one document. Every check gets `--json` without implementing it.
 
 ## Consequences
 

@@ -2,8 +2,6 @@
  * Write the head of every document the build serves, naming the transfers the browser
  * is going to need in the document that starts them.
  *
- * There are two heads, because a document knows its route or it doesn't.
- *
  *   withEntryHints  The fallback answers any URL. Its head names what every start
  *                   needs, which is the manifest, the entry's static closure and the
  *                   root module.
@@ -13,23 +11,12 @@
  *                   router wrote for the route. ADR-0157. It also runs the rules for a
  *                   page that arrives rendered. ADR-0169.
  *
- * The build computes the whole module graph in `chunks[].imports` and
- * `chunks[].dynamicImports`, validates it, and writes it to `artifact.json`. The
- * document is produced by `productionHtml`, a `transformIndexHtml` with
- * `order: 'pre'`, which runs before a single chunk has been emitted and therefore
- * cannot name one. Without this module a cold start discovers its own dependency
- * graph one round trip at a time. Fetch the entry, evaluate it, learn the root
- * module's URL, fetch that, evaluate it, learn the next one. Around twenty serial
- * round trips deliver ten kilobytes of JavaScript.
+ * Without these hints a cold start discovers its module graph one round trip at a time.
  *
- * Nothing here changes evaluation order. `@core/application/runtime.js` imports the
- * root module dynamically because a static import is evaluated before any of the
- * startup steps run, and that constraint is about evaluation. A `modulepreload` moves
- * only the transfer, so the bytes arrive while the seven startup steps run and step 7
- * gets a module that is already fetched and compiled. ADR-0080.
+ * A `modulepreload` moves only the transfer. `@core/application/runtime.js` still imports the
+ * root module dynamically, after the startup steps it depends on. ADR-0080.
  *
- * Pure, and deliberately so, with a report in and a document out. A hint list is
- * asserted without running Vite over an application.
+ * Pure, with a report in and a document out.
  */
 
 import { parse, serialize } from 'parse5';
@@ -102,17 +89,12 @@ const RELEASE = '/build.json';
 /**
  * Every transfer a start needs whatever its route, in the order to begin them.
  *
- * Two groups, in the order the browser should begin them. The manifest comes first,
- * because it is startup step 2, it is small, and otherwise it is not requested until
- * the entry chunk has been fetched and evaluated. Then the module graph, which is the
- * entry's static closure the browser needs before it may evaluate the entry at all,
- * followed by the root module and its own static closure. The root module is the one
- * dynamic import the document can predict, because `startApplication`'s last step
- * always makes it.
+ * The manifest comes first, because startup step 2 reads it and nothing else requests it
+ * before the entry has run. The entry's static closure follows, then the root module and its
+ * static closure. The root module is the one dynamic import the document can predict.
  *
- * Route chunks are not here. The fallback answers every URL, so it can't know which
- * route a visitor lands on, and preloading all of them would trade a round trip for
- * the whole application's bytes. `routeHints` adds them where the route is known.
+ * Route chunks are not here, because the fallback can't know which route a visitor lands on.
+ * `routeHints` adds them where the route is known.
  *
  * @param {HeadFacts} facts
  * @returns {Hint[]}

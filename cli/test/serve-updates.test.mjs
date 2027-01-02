@@ -13,28 +13,16 @@ import { serveOrigin } from '../origin/index.mjs';
 /**
  * What the development server tells a browser when a file changes.
  *
- * Every assertion here is about something the word "reload" cannot carry. The watcher
- * knows which file an editor wrote, a debounce that makes three writes one event can
- * throw away which files were in it, and a browser that misses an event while
- * reconnecting needs a way to ask what it missed.
- *
- * Each case is one way delivery can be wrong while still looking like it works:
- *
- *   the wrong name      a path on disk announced as a path on disk, which names no
- *                       URL the page ever fetched
- *   a split batch       two files saved together arriving as two updates, the second
- *                       overtaking the first through one connection
- *   a temporary file    the scratch half of an atomic save announced as an edit,
- *                       which the browser answers with the reload this exists to avoid
- *   a silent gap        an edit made while the browser was reconnecting, lost with
- *                       no evidence in either process
- *   a stale session     a restarted server answering a browser's id from the process
- *                       before it, which numbers its batches from 1 as well
+ *   the wrong name      a path on disk, which names no URL the page ever fetched
+ *   a split batch       two files saved together arriving as two updates
+ *   a temporary file    the scratch half of an atomic save announced as an edit
+ *   a silent gap        an edit made while the browser was reconnecting
+ *   a stale session     a restarted server answering an id from the process before
+ *                       it, which numbers its batches from 1 as well
  *   a watch that outlives its server
  *
- * Real files, real notifications and a real socket throughout. The subject is what
- * the filesystem reports and what arrives over the wire, and a stubbed watcher would
- * assert the stub.
+ * The files, the notifications and the socket are real, because the subject is what the
+ * filesystem reports and what arrives over the wire.
  */
 
 /** The coalescing window these cases state rather than race. */

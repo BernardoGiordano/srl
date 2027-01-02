@@ -67,7 +67,7 @@ customElements.define('fine-grained-element', FineGrainedElement);
 /* ── Fields that cover a method ──────────────────────────────────────────────
  *
  * `render = 'state'` is an own data property that hides `SignalElement.prototype.render`
- * instead of overriding it, and the first update calls a string. ADR-0115.
+ * instead of overriding it, and the first update calls a string.
  *
  * `npm run typecheck` rejects this shape too, which is why the fixtures below carry
  * `@ts-expect-error`. It rejects it only where it has the base class's types: a project

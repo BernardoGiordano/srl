@@ -11,18 +11,13 @@ import { optionalAttr } from '../internal/dom.js';
  *       <svg class="group-data-collapsed/sidebar:rotate-180">…</svg>
  *     </ui-sidebar-toggle>
  *
- * It finds what it controls with `closest()` rather than being handed a
- * reference or reading a shared singleton. That is what makes two sidebars on one
- * page work, and it is the same lookup Angular's element injector does for a
- * directive that wants its host component.
+ * It finds what it controls with `closest()`, so two sidebars on one page work.
+ * `for="drawer"` targets the enclosing `<ui-app-shell>` instead, for a hamburger in the
+ * header.
  *
- * `for="drawer"` targets the enclosing `<ui-app-shell>` instead, which is what a
- * hamburger in the header wants. Same component, different ancestor.
- *
- * It renders its own `<button>`, because the alternative is `role="button"` plus
- * keydown handling on the host, which is a worse button. That is the convention
- * across this collection. The component owns the semantic element, the consumer
- * styles it through a `*-class` property, and the host stays free for layout.
+ * It renders its own `<button>`. Across this collection the component owns the semantic
+ * element, the consumer styles it through a `*-class` property, and the host stays free for
+ * layout.
  */
 export class UiSidebarToggle extends SignalElement {
   static properties = {

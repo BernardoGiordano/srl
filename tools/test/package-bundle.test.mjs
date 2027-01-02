@@ -48,22 +48,15 @@ for (const file of [...BUNDLE_FILES, ...DEFERRED_FILES, ...BUNDLE_DECLARATIONS])
 /**
  * The emitted declarations, as a program.
  *
- * Built once, from the barrels a `types` condition points at, under the options a
- * bundler consumer would use. No library prefix is mapped and no path leads back
- * into the checkout, so a declaration that still named `@core/` resolves to nothing
- * here exactly as it would there. Every question below about the published type
- * surface is asked of this program rather than of the files that produced it, for
- * the same reason every question about the JavaScript is asked of the emitted bytes.
+ * Built once, from the barrels a `types` condition points at, under the options a bundler
+ * consumer would use. No library prefix is mapped and no path leads back into the checkout,
+ * so a declaration that still named `@core/` resolves to nothing here.
  *
- * The two `dependencies` are the exception, and they are mapped rather than resolved
- * because of where the bytes are. The suite builds into a temporary directory with no
- * `node_modules` above it, while a consumer who installed this package has both of them
- * beside it. Only the names the manifest declares are mapped, so a bundle that reached
- * for a third package fails here.
+ * The two `dependencies` are mapped, because the suite builds into a temporary directory with
+ * no `node_modules` above it. Only the names the manifest declares are mapped, so a bundle
+ * that reached for a third package fails.
  *
- * `skipLibCheck` is off on purpose. It is on almost everywhere else because a
- * dependency's declarations are not this repository's problem. Here the tree is the
- * artifact under test, and skipping it would pass a tree whose every file was wrong.
+ * `skipLibCheck` is off, because the tree is the artifact under test.
  */
 const declarations = ts.createProgram(
   BUNDLE_DECLARATIONS.map((file) => join(OUT, basename(file))),

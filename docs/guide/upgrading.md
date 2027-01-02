@@ -142,8 +142,8 @@ navigation loads from the origin, under its path, and answers with it offline.
 
 To check, open a few pages and look at the cache named `srl:<app>:…` in the
 browser's developer tools.
-[ADR-0154](../adr/0154-the-worker-keeps-the-pages-a-visitor-opens.md) records
-both rules.
+[ADR-0088](../adr/0088-the-service-worker-is-generated-from-the-artifact-report.md)
+records both rules.
 
 ### Application code
 
@@ -220,15 +220,9 @@ The modules of `@srljs/cli` that the guides import now carry type declarations, 
 A route can have its page ready before the application starts.
 [Rendering](rendering.md) says when to choose each way, and when to choose none.
 
-- [Prerendering](rendering.md#prerendered-documents) is stable. `srl build --prerender`
-  writes a route's page at build time, and `srl prerender` writes it again after an edit.
-- A route can [say which pages it has](routing.md#the-pages-a-route-has) with `pages`. Then
-  `--pages` renders them all, and a refresh adds new pages and removes the ones that are gone.
-  Nothing reads `pages` without that flag.
+- [Prerendering](rendering.md#prerendered-documents) is stable, also for
+  [the pages a route lists](routing.md#the-pages-a-route-has).
 - [Rendering on a server](rendering.md#rendering-on-a-server) is experimental.
-  No production site has run it yet, so its options, its responses and
-  what it can render may change in a minor release. Pin both packages to an exact version
-  if you use it, and read its [known limits](rendering.md#known-limits) first.
 
 `createCookieStorage()` keeps the theme and the language in cookies, so a server
 can read them. Moving to it resets what each visitor saved, because it never

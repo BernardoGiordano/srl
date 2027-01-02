@@ -106,25 +106,15 @@ export const fallbackStage = ({ fallback }) => Promise.resolve([fallback]);
  */
 
 /**
- * How a built application's templates reach the browser. All three emit one
- * immutable, hash-named file per template, and differ only in how the browser
- * learns which URLs it needs. That difference is the whole cost. A component names
- * its own template, so a URL is unknowable until that component's module has
- * arrived, and nine components in one chunk are otherwise nine requests in a row.
+ * How a built application's templates reach the browser. All three emit one immutable,
+ * hash-named file per template, and differ in how the browser learns the URLs. ADR-0081.
  *
- *   split       The manifest names every template and startup starts them all, so
- *               discovery is done before the first component module evaluates. The
- *               default, and the wrong trade only at zero latency.
- *   split-lazy  The manifest names none of them and each component fetches its own.
- *               A visitor downloads the markup of the routes they open and nothing
- *               else, and pays a round trip per component to find out what that is.
- *   bundle      Additionally emits the single `templates-<hash>.json` the manifest
- *               points at, seeded at startup. One request and the fewest bytes,
- *               since fifty separately compressed files share no dictionary,
- *               against a cache entry that any one template's change invalidates
- *               whole.
- *
- * ADR-0081.
+ *   split       The manifest names every template by chunk. Startup starts the entry
+ *               group, and every other group starts with its chunk. The default.
+ *   split-lazy  The manifest names none and each component fetches its own, so a visitor
+ *               pays a round trip per component and downloads only the routes they open.
+ *   bundle      Also emits one `templates-<hash>.json`, seeded at startup. One request and
+ *               the fewest bytes, and any template's change invalidates all of it.
  */
 const TEMPLATE_DELIVERY = new Set(['split', 'split-lazy', 'bundle']);
 
@@ -979,15 +969,12 @@ function sharedOutputs(app, chunks, entries) {
  * What a delivery announces to the runtime, which is a bundle to seed from, a list
  * of files to start, or neither.
  *
- * One function, because the shell's manifest and a Remote's descriptor answer the
- * same question and must not drift. A Remote whose markup the shell never starts,
- * or starts twice, is a difference nothing else in the build would catch. They
- * spell the answer differently, `templateBundle` against a Remote's `templates`, so
- * the naming stays at the two call sites and only the facts are shared.
+ * The shell's manifest and a Remote's descriptor both take their answer from here. They
+ * spell it differently, `templateBundle` against a Remote's `templates`, so the naming stays
+ * at the two call sites.
  *
- * The branch is on `delivery` rather than on whether a bundle URL came back,
- * because the two split modes emit byte-identical artifacts and differ only here.
- * ADR-0081.
+ * The branch is on `delivery`, because the two split modes emit byte-identical artifacts and
+ * differ only here. ADR-0081.
  *
  * @param {ArtifactTemplates | null} templates
  * @param {string} [base] Prefix for the emitted paths; a Remote's publication base.
@@ -1002,28 +989,15 @@ function templateAnnouncement(templates, base = '/') {
 /**
  * Group the emitted templates by the chunk whose modules name them.
  *
- * Both halves of the join are already in the process. `TemplateAsset.module` is the
- * absolute path of the module that called `defineComponent`, and
- * `chunkRelationships` has already reduced every module of every chunk to the same
- * repository-relative name. Without the join the manifest flattens fifty URLs into
- * one list sorted by tag, and a list with no shape leaves the runtime one move,
- * which is to start all of it at equal priority before any route is known.
+ * `entry` holds every template named by a module the entry document already preloads, which
+ * is the set `entryHints` names. Every other chunk has a group of its own, keyed
+ * `chunk:<emitted path>`, so a consumer about to fetch a chunk can start its markup too.
  *
- * There are two kinds of group. `entry` is every template named by a module the
- * entry document already preloads, meaning the entry chunk, its static closure, and
- * the chunks it imports dynamically together with theirs. That is exactly the set
- * `entryHints` names, deliberately, because the templates a first paint needs are
- * the ones whose code the document was already fetching. Everything else is one
- * group per chunk, keyed `chunk:<emitted path>`, so a consumer that knows which
- * chunk it is about to fetch can start that chunk's markup beside it rather than an
- * application's worth of markup at boot.
+ * `entry` sorts first, so a list flattened from these groups begins with the templates that
+ * matter soonest.
  *
- * `entry` sorts first, so the flattened list a consumer derives from these groups
- * still begins with the templates that matter soonest.
- *
- * A naming module no chunk claims is a build failure. The alternative is a template
- * that belongs to no group and is therefore announced nowhere, which puts ADR-0081's
- * serial chain back on one component and hides it from outside. ADR-0081.
+ * A naming module no chunk claims fails the build, because its template would be announced
+ * nowhere. ADR-0081.
  *
  * @param {BuildApplication} app
  * @param {TemplateAsset[]} assets
@@ -1080,26 +1054,12 @@ function groupTemplates(app, assets, chunks, entry) {
  * The runtime manifest, with the remotes this build composed and whichever template
  * key the chosen delivery answers for.
  *
- * At most one of the two keys, and both are replaced rather than passed through.
- * An application that configured `/templates.json` by hand would otherwise ship a
- * manifest naming a file this artifact does not contain, and a startup step that
- * fetches it, misses, and quietly costs a round trip.
- *
  *   bundle      `templateBundle`, the one JSON startup seeds the whole cache from.
- *   split       `templateFiles`, every emitted template named by the URL its
- *               component will ask for, so startup can put them in flight together
- *               instead of the browser learning each one from the module that just
- *               arrived. A list of the files rather than a copy of them.
- *   split-lazy  Neither. The files are there and nothing announces them, so each is
- *               discovered by the component that needs it.
+ *   split       `templateGroups`, every emitted template by the chunk that names it.
+ *   split-lazy  An empty `templateFiles`. Each component discovers its own template.
  *
- * The branch is on `delivery` rather than on whether a bundle URL came back,
- * because the two split modes emit byte-identical artifacts and differ only here.
- * ADR-0081.
- *
- * `i18n.bundleFiles` arrives the same way and for the same reason. It names files
- * this build emitted, so a value found in the source document describes some other
- * artifact and is replaced rather than merged. ADR-0083.
+ * These keys and `i18n.bundleFiles` name files this build emitted, so a value found in the
+ * source manifest is replaced. ADR-0081, ADR-0083.
  *
  * @param {BuildApplication} app
  * @param {string} publicDir
@@ -1415,29 +1375,19 @@ async function productionCss(app, stage, entry) {
 }
 
 /**
- * What the compiled stylesheet is checked against, read from the application's
- * index.html: the utility classes its shell names, and whether it links the
- * collection's stylesheet.
+ * What the compiled stylesheet is checked against, read from the application's index.html:
+ * the utility classes its shell names, and whether it links the collection's stylesheet.
  *
- * The utilities are every plain class token on `<html>` and `<body>`.
+ * A Tailwind run whose `@source` globs resolved against the wrong directory emits a
+ * stylesheet, exits 0 and has scanned nothing. Every page renders the classes on `<html>` and
+ * `<body>`, so a stylesheet carrying none of them didn't read the application.
  *
- * What the compiled stylesheet is checked against, derived from the application
- * rather than named in this file, because the class one application happens to put
- * on its body is not a fact about the tool. The check exists for the trap in
- * docs/guide/delivery.md. A Tailwind run whose `@source` globs resolved against the
- * wrong directory emits a stylesheet, exits 0, and has scanned nothing, which looks
- * like a build that worked and a site with no styles. The shell's own classes are
- * the ones every page of that application renders, so a stylesheet carrying none of
- * them cannot have read the application.
+ * Tokens with a variant or an opacity, such as `sm:flex` or `text-ink/50`, are left out,
+ * because the emitted selector escapes them.
  *
- * Tokens with a variant or an opacity, such as `sm:flex` or `text-ink/50`, are left
- * out. They are escaped in the emitted selector, and matching them would mean
- * reproducing Tailwind's escaping here to test something the plain tokens beside
- * them already answer.
- *
- * An application that renders none of the collection's elements leaves out its
- * stylesheet, and then the compiled output owes none of the collection's tokens.
- * ADR-0138.
+ * An application that renders none of the collection's elements leaves out its stylesheet,
+ * and then the compiled output owes none of the collection's tokens. An application that
+ * renders them without linking it is not caught here.
  *
  * @param {BuildApplication} app
  * @returns {Promise<{ utilities: string[], collection: boolean }>}
@@ -1684,14 +1634,12 @@ async function emitLicenses(stage, publicDir) {
 
 /**
  * Let Vite consume the real application HTML after removing source-delivery-only nodes.
- * parse5 owns HTML syntax; this code owns only which application facts survive production.
  * Shared source-delivery facts are counted exactly, except the default palette, which an
  * application may replace. Application-specific duplicated nodes opt out with
- * `data-artifact="source-only"`, so this module never learns their contents.
+ * `data-artifact="source-only"`.
  *
- * Subtractive, and only subtractive. `order: 'pre'` runs this before a chunk has been
- * emitted, so nothing here can name one; what the document says about the module graph
- * is written later, from the graph itself, by `document-head.mjs`. ADR-0080.
+ * `order: 'pre'` runs this before a chunk has been emitted, so nothing here can name one.
+ * `document-head.mjs` writes what the document says about the module graph. ADR-0080.
  *
  * Exported for tests.
  *
@@ -1767,7 +1715,7 @@ export function productionHtml(app) {
 
         const facts = { ...removed, entry, root, noscript };
         // The collection's stylesheet and its palette are optional, for an application
-        // that renders none of the collection. ADR-0138.
+        // that renders none of the collection.
         const drift = Object.entries(facts).filter(
           ([name, count]) => count !== 1 && !((name === 'theme' || name === 'themePalette') && count === 0),
         );
@@ -1832,23 +1780,13 @@ function htmlAttribute(node, name) {
 
 /**
  * Emit every locale bundle as an immutable, hash-named file, and return the mapping
- * from the URL the manifest declares to the file that answers for it.
- *
- * Everything under `assets/` is hash-named and served for a year. A locale bundle
- * at a stable URL like `/i18n/en.json` has to be served `private, no-cache`, so
- * every load revalidates it, and it sits in startup step 4, on the critical path,
- * before the first render. This mapping makes locale bundles immutable too, and it
- * goes where the runtime already reads its locales from. ADR-0083.
+ * from the URL the manifest declares to the file that answers for it. ADR-0083.
  *
  * The emitted path mirrors the declared one beneath `assets/`, so `/i18n/en.json`
- * becomes `/assets/i18n/en-<hash>.json`. Uniqueness is inherited from a URL the
- * manifest has already admitted rather than invented here, and the existing
- * `immutable` rule covers the result without a per-asset exception.
+ * becomes `/assets/i18n/en-<hash>.json`.
  *
- * Every declared bundle must exist. The runtime tolerates a missing one, because a
- * half-translated locale is a normal state while translating, but an artifact that
- * shipped without a file its own manifest names would tolerate it silently,
- * forever. A manifest without `i18n` declares none, and the artifact carries none.
+ * Every declared bundle must exist. The runtime tolerates a missing one while a locale is
+ * being translated, and an artifact would then ship without it and say nothing.
  *
  * @param {BuildApplication} app
  * @param {string} publicDir
@@ -1960,7 +1898,7 @@ async function emitSecurity(app, site, chunks, shared, pins, remoteAssets) {
   for (const link of stylesheets) {
     const href = htmlAttribute(link, 'href');
     // Another origin's stylesheet, such as a font service's, carries the author's own
-    // pin, which the browser checks. Its bytes never pass through this build. ADR-0139.
+    // pin, which the browser checks. Its bytes never pass through this build. ADR-0129.
     const external = externalStylesheet(link);
     if (external !== null) {
       styleOrigins.push(external);
@@ -2154,13 +2092,8 @@ async function verifyImportMap(app, site, source) {
 }
 
 /**
- * Prove the emitted document is the production one, and name the stylesheet it
- * loads.
- *
- * The name is returned rather than merely asserted because it has a second reader:
- * the generated service worker precaches it. The rules below already establish that
- * there is exactly one, that it is hash-named and that the document loads it, which
- * is everything a precache entry needs to be true. ADR-0088.
+ * Prove the emitted document is the production one, and name the stylesheet it loads. The
+ * generated service worker precaches that stylesheet. ADR-0088.
  *
  * Every document passes the same checks. Only the fallback must hold an empty root,
  * because a prerendered document holds its route's render there. A document loads the
@@ -2172,7 +2105,7 @@ async function verifyImportMap(app, site, source) {
  * @param {ArtifactSite} site
  * @param {readonly string[]} styled the Elements whose scoped rules the graph imported
  * @param {boolean} collection the application links the collection's stylesheet, so
- *   its tokens must be in the compiled one. ADR-0138.
+ *   its tokens must be in the compiled one.
  * @returns {Promise<string | null>} the stylesheet's URL, or null for a document with none
  */
 async function verifyBrowserRoot(app, site, styled, collection) {
@@ -2256,16 +2189,13 @@ function verifyScopedRules(app, css, styled) {
 const ELEMENT_STYLESHEET = '\0element-stylesheet:';
 
 /**
- * Inject explicit built template URLs into every bundled `defineComponent` call.
- * Source stays untouched, and only Vite's in-memory module text changes. TypeScript
- * AST ranges make
- * object formatting irrelevant and keep strings or comments containing the same words
- * out of the transform.
+ * Inject explicit built template URLs into every bundled `defineComponent` call. Only Vite's
+ * in-memory module text changes. TypeScript AST ranges keep strings and comments that
+ * contain the same words out of the transform.
  *
  * A styled Element is declared `styles: 'bundled'` instead of `true`, and its module
  * imports a virtual CSS module holding its rules scoped by the same function the browser
- * uses. The stylesheet is therefore part of whichever chunk needs the Element, and
- * `cssCodeSplit: false` folds every chunk's rules into the one stylesheet. ADR-0119.
+ * uses. `cssCodeSplit: false` folds every chunk's rules into the one stylesheet. ADR-0119.
  *
  * @param {BuildApplication} app
  * @param {import('../project-model/types.js').ProjectModel} model
@@ -2653,15 +2583,10 @@ function isBare(specifier) {
 
 /**
  * Whether a module doing the importing is a third-party dependency resolving its own
- * internals, which the import map has nothing to say about and Vite resolves the
- * ordinary way.
+ * internals, which Vite resolves the ordinary way.
  *
- * Living under node_modules is the signal, and the library is the exception. When
- * the package was installed from the registry rather than checked out beside the
- * application, every module of it sits under node_modules and every one of them
- * imports `@core/`, the prefixes only the import map resolves. Excluding it here on
- * the strength of its path would leave the framework's own imports to a resolver
- * that cannot see the map, which fails the build on the first `@core/` it meets.
+ * A module under node_modules is one, unless it belongs to the library. An installed library
+ * sits there too, and it imports `@core/` prefixes that only the import map resolves.
  *
  * @param {string | undefined} importer
  * @returns {boolean}
@@ -2864,21 +2789,16 @@ async function inventory(site) {
 }
 
 /**
- * How long one emitted file may be cached, decided by where it sits and how it is
- * named. Two rules and an allowlist cover it. Anything hash-named under `assets/` is
- * immutable because its URL changes with its bytes. The report's documents, the two
- * small JSON files startup reads and the service worker are revalidated because
- * their URLs never change. Everything else is `unknown`, which `verifyPayload`
- * refuses.
+ * How long one emitted file may be cached, decided by where it sits and how it is named.
+ * Anything hash-named under `assets/` is immutable. The documents, the two small JSON files
+ * startup reads and the service worker keep their URLs and are revalidated. Everything else
+ * is `unknown`, which `verifyPayload` refuses.
  *
- * `sw.js` is in the second group for the reason it cannot be in the first. A
- * registration names one URL for the lifetime of an origin, so the worker is the one
- * script here whose name may not move with its bytes. ADR-0088.
+ * A registration names `sw.js` for the lifetime of an origin, so the worker's name may not
+ * move with its bytes. ADR-0088.
  *
- * The `i18n/` clause is a Remote's rather than an application's. A shell emits its
- * locale bundles hash-named under `assets/` (ADR-0083), while a Remote's are
- * published under a base that already carries its release, so the file inside its
- * artifact keeps the URL its descriptor declares.
+ * The `i18n/` clause is a Remote's. A Remote is published under a base that carries its
+ * release, so its locale bundles keep the URLs its descriptor declares. ADR-0083.
  *
  * @param {string} path
  * @param {ReadonlySet<string>} documentPaths the inventory paths of the report's documents

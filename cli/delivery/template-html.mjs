@@ -1,60 +1,31 @@
 /**
- * Minify one component template, and prove the minified bytes parse to the same
- * thing the source did.
+ * Minify one component template, and prove the minified bytes parse to the same thing the
+ * source did. ADR-0070.
  *
- * A template is authored HTML, indented to be read and commented to be understood.
- * The runtime compiler reads it through a tree that has no comments, so every byte
- * of that indentation and every comment is paid for over the wire and thrown away
- * on arrival. In this repository's own applications it is a third of the markup.
- *
- * Development serves the authored bytes and production serves these, so the "same
- * compiler over the same bytes" property that makes the optional bundle
- * behaviour-preserving (ADR-0042) does not hold for the artifact build. A proof
- * carried out on every template on every build replaces it. `templateShape` reduces
- * source and output to the same token stream the compiler cares about, meaning
- * elements, their attributes, and text with runs of whitespace normalised, and
- * `minifyTemplate` throws when the two disagree. A transform that deletes a node,
- * reorders one, drops an attribute, or eats the one space between two words fails
- * the build rather than the page. ADR-0070.
+ * `templateShape` reduces source and output to the token stream the compiler cares about,
+ * and `minifyTemplate` throws when the two disagree.
  *
  * What it does:
  *
- *   - Drops comments, which the template reader leaves out anyway
- *     (`source/lib/core/template/reader.js`).
- *   - Collapses each run of ASCII whitespace in text to one space. Conservative
- *     on purpose, because a run is never removed. `a<span> </span>b` and
- *     `a<span></span>b` are two different renderings, and only the author knows
- *     which was meant.
+ *   - Drops comments, which the template reader leaves out anyway.
+ *   - Collapses each run of ASCII whitespace in text to one space. A run is never removed,
+ *     because `a<span> </span>b` and `a<span></span>b` render differently.
  *   - Collapses whitespace in `class`, which is a token list.
  *   - Trims the template's own leading and trailing whitespace.
  *
- * It leaves alone everything inside an element whose whitespace is significant,
- * which is `pre`, `textarea`, `script`, `style`, and any element that says so in
- * markup the build can read, such as `style="white-space: pre-wrap"` or a
- * Tailwind `whitespace-pre`, `whitespace-pre-line`, `whitespace-pre-wrap` or
- * `whitespace-break-spaces` class. Preservation inherits, so the whole subtree is
- * left verbatim, comments included.
+ * It leaves alone everything inside `pre`, `textarea`, `script`, `style`, and any element
+ * with `style="white-space: pre-wrap"` or a Tailwind `whitespace-pre`,
+ * `whitespace-pre-line`, `whitespace-pre-wrap` or `whitespace-break-spaces` class. It can't
+ * see a stylesheet, so an element a class of the application's own makes preformatted has its
+ * whitespace collapsed.
  *
- * The one thing it cannot see is a stylesheet. An element made preformatted by a
- * class of the application's own, with no such token in it, has its literal
- * whitespace collapsed. Both escape hatches above are markup the author writes on
- * the element, and `<pre>` is the one to reach for first.
+ * `{{ ... }}` bodies are lifted out before parsing and put back after, by the reader the
+ * runtime compiler uses, because `{{ a < b }}` would otherwise parse as a tag. ADR-0146.
  *
- * `{{ ... }}` bodies are lifted out before parsing and put back after, by the same
- * reader the runtime compiler uses, because `{{ a < b }}` in text would otherwise be
- * parsed as a tag. The proof compares the tree that reader builds, through parse5,
- * which is the tree the compiler would walk. ADR-0146.
- *
- * parse5 owns HTML syntax here, as it does for `index.html` (ADR-0041). Its
- * normalisations, such as an implied `<tbody>`, lowercased attribute names and
- * `selected` becoming `selected=""`, are the ones a browser's own parser performs on
- * the same bytes, which makes a re-serialised tree safe to ship.
- *
- * A dropped start tag is the exception. parse5 6 parses `<select>` content by the
- * rules from before customizable select, and drops a `<button>` or a `<div>` there
- * that a current browser keeps. Source and output lose the same element, so the proof
- * can't see it. A template where parsing dropped a start tag ships as authored, which
- * is the bytes development serves. ADR-0132.
+ * parse5 normalises as a browser's parser does, with one exception. parse5 6 drops a
+ * `<button>` or a `<div>` inside `<select>` that a current browser keeps. Source and output
+ * lose the same element, so the proof can't see it. A template where parsing dropped a start
+ * tag ships as authored. ADR-0132.
  */
 
 import { parseFragment, serialize } from 'parse5';
@@ -129,16 +100,12 @@ export function minifyTemplate(source) {
  * What the compiler will see, as a token stream of every element with its
  * attributes and every text run with its whitespace normalised.
  *
- * The one thing this is not allowed to be is a description of the transform.
- * Adjacent text nodes are joined because the DOM renders them as one. Runs of
- * whitespace are normalised because that is the change under test. A run that
- * existed still has to exist, which is what makes "collapse, never delete"
- * checkable. An element, an attribute, a word or an expression has to survive byte
- * for byte, and text inside a verbatim element has to survive exactly.
+ * Adjacent text nodes are joined because the DOM renders them as one. A run of whitespace
+ * that existed still has to exist. An element, an attribute, a word or an expression has to
+ * survive byte for byte, and so does text inside a verbatim element.
  *
- * The tokens come from the template tree, not from compiled output. Compiled strings
- * join text and markup, so a whitespace rule there couldn't tell `<pre>` text from
- * the rest.
+ * The tokens come from the template tree. Compiled strings join text and markup, so a
+ * whitespace rule there couldn't tell `<pre>` text from the rest.
  *
  * @param {string} source
  * @returns {string[]}

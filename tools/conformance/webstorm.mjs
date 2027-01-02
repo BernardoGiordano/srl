@@ -1,21 +1,18 @@
 /**
  * WebStorm, with the packed plugin installed, opening the fixture projects. ADR-0097.
  *
+ *   npm run conformance -- --webstorm
+ *
  * A JetBrains IDE gives an outside observer no way to ask for a completion, so this
  * adapter answers the session scenarios only. Those are whether an installed plugin
  * starts the project's own toolchain, stays quiet about projects that are not srl, and
- * leaves nothing running. The rest of the scenarios are reported `unavailable` rather
- * than silently dropped, which is what makes the gap between the two editors readable.
+ * leaves nothing running. The rest are reported `unavailable`.
  *
- * It needs an IDE installed and licensed, so it runs locally rather than in CI.
+ * It needs an IDE installed and licensed, so it runs locally. `SRL_WEBSTORM_HOME` names the
+ * directory holding `MacOS/` or `bin/` when the IDE is not where this looks.
  *
- *   npm run conformance -- --webstorm
- *
- * `SRL_WEBSTORM_HOME` names the directory holding `MacOS/` or `bin/` when the IDE is not
- * where this looks. The plugins, system and log directories are the run's own, so the
- * only plugin loaded is the one under test. The configuration directory is the IDE's
- * own, because that is where its licence is, so a run leaves the same trace in it that
- * opening a project by hand would. `SRL_WEBSTORM_CONFIG` names another one.
+ * The plugins, system and log directories are the run's own. The configuration directory is
+ * the IDE's own, because its licence is there. `SRL_WEBSTORM_CONFIG` names another one.
  */
 
 import { execFile, spawn } from 'node:child_process';

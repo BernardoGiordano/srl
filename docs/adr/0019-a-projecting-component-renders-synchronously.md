@@ -7,7 +7,7 @@
 ## Context
 
 Projection captures an element's authored children by *removing* them from the DOM, and
-they only come back at the end of the first render (ADR-0020). Lit schedules that render
+they only come back at the end of the first render. Lit schedules that render
 asynchronously, so until the next microtask the children sit in no document at all.
 
 That window is visible to ordinary application code. A parent's `firstUpdated` runs before
@@ -17,9 +17,10 @@ that never attaches, rather than an error anybody can read.
 
 ## Decision
 
-A component with captured content calls Lit's `performUpdate()` at the end of
-`connectedCallback`, which is Lit's documented way to close that window. Elements with no
-projected content keep the asynchronous default.
+A component that holds detached nodes calls Lit's `performUpdate()` as the last step of its
+connect, which is Lit's documented way to close that window. Detached nodes are captured
+content, or the views a host kept from a render the page arrived with (ADR-0150). Every
+other element keeps the asynchronous default.
 
 ## Consequences
 

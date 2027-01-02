@@ -1,25 +1,17 @@
 /**
  * Which authoring form a document is written in, and what each editor feature may ask
- * of it.
+ * of it. ADR-0090.
  *
- * This project supports two authored forms over one Element identity, an external srl
- * template and inline Lit templates inside a JavaScript module. They share tag identity
- * and element nesting and nothing else, because srl directives, bindings and
- * interpolation are not Lit syntax. Building an srl semantic snapshot for every URI
- * would offer `*for`, `(click)` and `[.rows]` inside JavaScript, where none of them
- * mean anything, and would read a tag written in a comment or a string as markup.
+ * The two forms are an external srl template and inline Lit templates inside a JavaScript
+ * module. They share tag identity and element nesting. srl directives, bindings and
+ * interpolation mean nothing in Lit.
  *
- * Classification and routing live here so no editor feature decides a dialect for
- * itself. Each form is an adapter behind one view, and the binding surface each one
- * completes, describes and resolves belongs to the adapter rather than to the feature
- * asking. srl writes `[.row-key]="expr"` and Lit writes `.rowKey=${expr}` for the same
- * property of the same element. ADR-0090.
+ * Each form is an adapter behind one view, and the adapter owns the binding surface it
+ * completes, describes and resolves. srl writes `[.row-key]="expr"` and Lit writes
+ * `.rowKey=${expr}` for the same property of the same element.
  *
- * What a feature asks the view for is deliberately narrower for Lit. A substitution is
- * the module's own JavaScript, so TypeScript already completes, types and navigates
- * it, and answering there again would put a second, worse completion list over a
- * correct one. The view therefore reports a substitution as the binding that owns it
- * and stops.
+ * A Lit substitution is the module's own JavaScript, which TypeScript already completes and
+ * types. The view reports it as the binding that owns it and stops.
  */
 
 import { litSource, TemplateSemantics } from './semantics.mjs';
@@ -278,15 +270,10 @@ function emptyView() {
 /**
  * Custom elements this module's inline markup names and its `uses` list does not carry.
  *
- * `uses` is what makes an element exist in the browser, and markup built in JavaScript
- * depends on it exactly as markup in a template file does. Only elements the project
- * model knows are reported, because a tag it has never seen may belong to a library
- * this list does not govern, and calling that a missing `uses` entry would be a
- * guess.
+ * Only elements the project model knows are reported, because a tag it has never seen may
+ * belong to another library.
  *
  * A bare `customElements.define` has no `uses` list, so it has no entry to be missing.
- * Its imports are what register the tags its markup names, and reading those the way
- * `defineComponent` is read would report a rule it never opted into.
  *
  * @param {TemplateSemantics | null} semantics
  * @param {ProjectModel} model

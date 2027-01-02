@@ -210,11 +210,6 @@ whole took 490.0 ms, so a screen can ask `<ui-table>` to render a window
 ([ADR-0107](../adr/0107-a-window-bounds-what-a-table-renders.md)). Sticky
 columns remain the table's steepest measured cost.
 
-The editor suite's own sample policy, and the first numbers it produced, are in
-[ADR-0096](../adr/0096-the-editor-latency-claim-is-a-workload-not-an-assertion.md). A
-workload the baseline does not carry is listed as unmeasured below rather than quoted from
-there.
-
 ## What the numbers do not cover
 
 The runner lists workloads it has not measured and explains each gap.

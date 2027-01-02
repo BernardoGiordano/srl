@@ -163,16 +163,9 @@ document and the page.
 
 ## Template loading
 
-The manifest chooses how templates enter the cache.
-
-- `templateBundle` fetches a combined bundle. A missing bundle slows startup
-  but does not stop it.
-- `templateGroups` starts the entry group early. Other groups start when a
-  component in their chunk first asks for a template.
-- `templateFiles` starts the development templates without chunk grouping.
-
-With `--templates split-lazy`, the manifest carries none of these keys and the
-step has no template work.
+The manifest chooses how templates enter the cache. The
+[delivery guide](delivery.md#templates-in-a-built-artifact) describes each mode. A
+missing bundle slows startup but does not stop it.
 
 ## Timings and failure
 

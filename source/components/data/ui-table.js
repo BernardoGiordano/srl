@@ -368,19 +368,13 @@ export class UiTable extends SignalElement {
 
   /**
    * Everything derived from the column declarations and the user's configuration
-   * of them, computed once per change to either.
+   * of them, kept until `#presentationRevision` moves.
    *
-   * The template asks for `visibleColumns` once per row and `cellStyle` once per
-   * cell, so at 10,000 rows and four columns these getters ran 10,000 and 40,000
-   * times for one render, each rebuilding a key map, an ordered array and, for a
-   * sticky column, a walk over the visible columns to sum the widths in front of
-   * it. None of that depends on the row. It depends on the columns, their order,
-   * which are hidden, their widths and their sticky sides, and each of those has
-   * one place it changes.
+   * The template asks for `visibleColumns` once per row and `cellStyle` once per cell, and
+   * neither depends on the row.
    *
-   * So the projection is kept until `#presentationRevision` moves. The styles fill
-   * in lazily because a table with no sticky column never needs the string, and
-   * the offsets are computed one pass per side rather than one walk per column.
+   * The styles fill in lazily, because a table with no sticky column never needs them. The
+   * offsets are computed one pass per side.
    *
    * @type {ColumnPresentation | undefined}
    */

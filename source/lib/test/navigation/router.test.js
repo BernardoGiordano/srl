@@ -380,7 +380,7 @@ describe('router attachment', () => {
     app = null;
     unmountAll();
 
-    // The shell upgrades over its own render and keeps the routed view. ADR-0143.
+    // The shell upgrades over its own render and keeps the routed view. ADR-0150.
     const shell = mount(page);
     const snapshot = present(shell.querySelector('main > test-user-view'));
     assert.equal(shell.querySelectorAll('main').length, 1);

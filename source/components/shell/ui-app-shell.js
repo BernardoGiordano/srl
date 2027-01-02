@@ -7,26 +7,20 @@ import { currentPath } from '@core/navigation/router.js';
  * The outermost region of an enterprise layout, with a sidebar beside everything
  * else and an off-canvas drawer on small screens.
  *
- * It renders no wrapper of its own. The host is the flex (or grid) container,
- * the application puts the classes on it, and the two `<x-content>` markers are
- * `display: contents`, so the projected sidebar and the projected main column
- * are the direct flex items.
- *
  *     <ui-app-shell class="flex min-h-screen" backdrop-class="fixed inset-0 z-20 bg-black/40">
  *       <ui-sidebar slot="sidebar" class="...">…</ui-sidebar>
  *       <div class="flex min-w-0 flex-1 flex-col">…</div>
  *     </ui-app-shell>
  *
- * What it owns:
+ * It renders no wrapper. The host is the flex or grid container, and the two `<x-content>`
+ * markers are `display: contents`, so the projected sidebar and main column are the direct
+ * flex items.
  *
- *  - `data-drawer-open` on the host, so the sidebar's off-canvas position stays a
- *    CSS concern through `group-data-drawer-open:translate-x-0`, rather than a
- *    class list this component would have to know about.
- *  - Escape closes the drawer.
- *  - A navigation closes the drawer, because a menu that stays over the page
- *    the user just navigated to is the single most common bug in this layout.
- *  - A backdrop element, rendered only while the drawer is open, whose classes
- *    the application supplies.
+ *  - `data-drawer-open` on the host lets CSS place the sidebar, as in
+ *    `group-data-drawer-open:translate-x-0`.
+ *  - Escape and a navigation close the drawer.
+ *  - A backdrop element is rendered only while the drawer is open, and the application
+ *    supplies its classes.
  */
 export class UiAppShell extends SignalElement {
   static properties = {

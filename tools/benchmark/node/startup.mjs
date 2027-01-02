@@ -1,29 +1,19 @@
 /**
  * Startup and delivery workloads, measuring what it costs to open the application.
  *
- * They are driven from Node because a startup measurement cannot be taken from inside
- * a page that has already started. By the time Node could evaluate anything, the
- * import map has been parsed, the root module has run and the first route has settled.
- * The stopwatch is installed at document start instead, before the page's own scripts,
- * and Node only reads what it recorded.
+ * The stopwatch is installed at document start, before the page's own scripts, and Node
+ * reads what it recorded.
  *
- * First route settlement means the first element inside the shell's outlet. It is
- * observed through a MutationObserver rather than by importing the router, for two
- * reasons. At document start no bare specifier resolves yet, and an application's
- * first view appearing is the fact a user experiences. It is the same moment
- * `navigationSettled()` resolves for the entry navigation, arrived at without needing
- * the router's cooperation.
+ * First route settlement means the first element inside the shell's outlet, observed through
+ * a MutationObserver, because no bare specifier resolves at document start. It is the moment
+ * `navigationSettled()` resolves for the entry navigation.
  *
- * The same load answers the delivery questions, so they are one workload rather than
- * two loads measuring the same page. How many native module requests an entry route
- * costs, how many encoded bytes arrive, and how much of that is the development
- * Tailwind that production replaces with a compiled stylesheet.
+ * The same load answers the delivery questions, which are how many native module requests an
+ * entry route costs, how many encoded bytes arrive, and how much of that is the development
+ * Tailwind.
  *
- * `chainDepth` is the third delivery fact, and the only one of the three that moves
- * when a transfer stops being discovered and starts being announced. The harness
- * resolves no host, so no request pays a real round trip and neither a count nor a
- * byte total can tell a flat graph from a serial one. `../chain.mjs` derives it from
- * the initiator each request already carries. ADR-0082.
+ * `chainDepth` is the one delivery fact that moves when a transfer is announced instead of
+ * discovered. `../chain.mjs` derives it. ADR-0082.
  */
 
 import { join } from 'node:path';
@@ -40,15 +30,11 @@ const LOAD_TIMEOUT_MS = 30_000;
 /**
  * The startup steps the runtime publishes, in the order it runs them.
  *
- * `source/lib/core/application/runtime.js` owns both the order and the
- * `srl:startup:` measure prefix; this list is what turns those measures into
- * declared metrics with a unit, and a step the runtime adds without a line here is
- * simply not gated. Repeated rather than imported because the harness reads the
- * page's performance timeline, not the library's module graph. ADR-0084.
+ * `source/lib/core/application/runtime.js` owns the order and the `srl:startup:` measure
+ * prefix. This list turns those measures into declared metrics with a unit. It is repeated
+ * here because the harness reads the page's performance timeline.
  *
- * Exported so a test can hold it against the runtime's own `StartupStep` union. A step
- * added there and not here reports in the browser's timeline and gates nothing, which
- * is the exact shape of silence this list exists to end.
+ * Exported so a test can hold it against the runtime's own `StartupStep` union.
  *
  * @type {readonly string[]}
  */
@@ -375,7 +361,7 @@ const NAVIGATE_ROUTE_TOUR = `async (input) => {
  * ordinary broadband or good mobile connection and a round trip a user would not call
  * slow. The numbers are fixed rather than sampled because repeatability is what they
  * are for. A chain that grows a hop costs 40 ms more here on every machine, which is
- * the fact `chainDepth` stands in for everywhere else in this harness. ADR-0100.
+ * the fact `chainDepth` stands in for everywhere else in this harness. ADR-0082.
  */
 const JOURNEY_NETWORK = {
   latencyMs: 40,
@@ -431,7 +417,7 @@ const JOURNEY = `async (input) => {
  * One journey, under stated network conditions, reported as one sample.
  *
  * Cold every time, because the cache is off and the page is new, so the sample is what
- * a user opening the deployed application for the first time pays. ADR-0100.
+ * a user opening the deployed application for the first time pays. ADR-0082.
  *
  * @param {NodeWorkloadContext} context
  * @param {{ path: string, tag: string }} route

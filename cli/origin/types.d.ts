@@ -44,15 +44,12 @@ export interface TransformContext {
 
 /**
  * A body to send instead of the file on disk, plus whatever headers describe it
- * being different, such as `Content-Encoding: gzip` for the benchmark or nothing at
- * all for an injected script tag. `Content-Length` is the origin's to set.
+ * being different, such as `Content-Encoding: gzip`. `Content-Length` is the origin's to
+ * set.
  *
- * A transformed body carries no `ETag` unless one is stated here. The origin's own
- * validator is built from the file's size and mtime, and those describe the file
- * rather than what a transform made of it. A body that also depends on the adapter's
- * configuration would be revalidated against something that configuration does not
- * change. A transform that knows its bytes are a pure function of the file it was
- * handed may say so by setting `ETag` itself.
+ * A transformed body carries no `ETag` unless one is stated here, because the origin's own
+ * validator describes the file. A transform whose bytes are a pure function of the file it
+ * was handed may set `ETag` itself.
  */
 export interface Representation {
   body: Buffer;

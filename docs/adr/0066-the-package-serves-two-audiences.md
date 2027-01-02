@@ -29,6 +29,8 @@ A module keeps an export out of a bundle's flat namespace by marking it `@intern
 
 Types come from one declaration tree in `dist/types/`, emitted from the JSDoc. Each bundle has a barrel declaration beside it, and `exports` lists `types` before `default`. The published `tsconfig.base.json` maps every prefix into `dist/types/`, so a source consumer also type-checks against declarations and no depth setting is involved. This repository edits the modules the tree is built from, so it uses `source/tsconfig.source.json`, which differs from the base only in `paths`.
 
+A project extends `tsconfig.base.json` and never copies its `paths`. A `paths` block replaces the inherited one and doesn't merge with it, so a copy can drift from the import map. `npm run verify` fails when this repository's root config declares its own.
+
 ## Consequences
 
 - `dist/` is generated and not committed. `npm run verify` fails if `exports` names a missing file.

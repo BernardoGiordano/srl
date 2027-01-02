@@ -1,15 +1,11 @@
 /*
- * Bare specifiers, not relative paths, and this is not a style choice.
+ * Import by bare specifier here, never by relative path.
  *
  * Module identity is URL identity. The code under test imports
  * `@core/foundation/inject.js`, which the import map resolves to
- * /lib/core/foundation/inject.js. Reaching the same file from here as
- * '../core/foundation/inject.js' resolves to /source/lib/core/foundation/inject.js and
- * evaluates a second copy of the module, with its own injector. The test then provides
- * AuthSession into one registry while remote-host.js reads from the other, and every
- * assertion fails with "No provider for AuthSession", a failure that looks like a
- * missing beforeEach and is really two modules with the same source and different
- * identities.
+ * /lib/core/foundation/inject.js. '../core/foundation/inject.js' resolves to
+ * /source/lib/core/foundation/inject.js and evaluates a second copy with its own injector.
+ * Every assertion then fails with "No provider for AuthSession".
  */
 import { provide } from '@core/foundation/inject.js';
 import { locale, setLocale } from '@core/localization/i18n.js';

@@ -8,7 +8,7 @@ import { assert, mount, present, settled, unmountAll } from '../harness.js';
 
 /**
  * A host that upgrades over its own earlier render, as every host of a prerendered
- * page does. ADR-0143.
+ * page does. ADR-0150.
  *
  * `mount(element.outerHTML)` is the prerender in small, because the parser builds
  * fresh instances that already hold a render. A clone does the same and keeps node

@@ -1,9 +1,5 @@
 /**
- * Fetch and verify the library's vendored runtime dependencies.
- *
- * No application needs this script. `source/lib/vendor` is committed, so a clone
- * runs with no npm install, no network and no tooling. This exists for the two
- * maintenance operations that do need the network:
+ * Fetch and verify the library's vendored runtime dependencies. ADR-0032.
  *
  *   node tools/delivery/vendor.mjs                verify committed bytes against the hashes
  *   node tools/delivery/vendor.mjs --fetch        re-download and verify before writing
@@ -12,30 +8,19 @@
  *   node tools/delivery/vendor.mjs --write-licenses
  *                                        regenerate LICENSES.md from node_modules
  *
- * The verify mode is offline and is what `npm run verify` calls. It answers one
- * question. Do the files in this repository still match the hashes the browser will
- * enforce? A mismatch means either a bad merge or someone editing a vendored file by
- * hand, and both are worth failing a build over.
+ * No application needs this script, because `source/lib/vendor` is committed. The verify mode
+ * is offline and is what `npm run verify` calls.
  *
- * It checks the notices because these bytes are committed, so this repository
- * redistributes them, and both MIT and BSD-3-Clause require the notice to travel with
- * the copy. Two of the three files carry no notice of their own. signals-core.mjs has
- * no header at all, and tailwind-browser.js contains only the banner string it injects
- * into compiled CSS. LICENSES.md is therefore where the notices live, and it is checked
- * the same way the bytes are, against the LICENSE of the exact pinned version in
- * node_modules, because a notice nobody verifies drifts away from the code it covers on
- * the first upgrade. The production build carries its own generated
- * THIRD_PARTY_LICENSES.md, and this covers the source-delivery path, which ships these
- * files verbatim and runs no build at all.
+ * It checks the notices too. This repository redistributes these bytes, both MIT and
+ * BSD-3-Clause require the notice to travel with the copy, and two of the three files carry
+ * none. LICENSES.md holds them and is checked against the LICENSE of the exact pinned
+ * version in node_modules. The production build generates its own THIRD_PARTY_LICENSES.md.
  *
- * It checks every application because the vendored bytes live with the library while
- * the hashes the browser enforces live in each application's index.html, which is where
- * the import map is. The invariant is that every application mounting this /lib agrees
- * with it, and checking one index.html would not see two of them disagreeing.
+ * It checks every application, because the hashes the browser enforces live in each one's
+ * index.html.
  *
- * The fetch mode refuses to write anything whose downloaded bytes do not match the
- * hash already recorded, so upgrading a dependency is a two-step operation with the
- * new hash in a diff a human approves. ADR-0032.
+ * The fetch mode refuses bytes that do not match the recorded hash, so an upgrade puts the
+ * new hash in a diff a human approves.
  *
  * Uses only node:crypto, node:fs and global fetch. Nothing from npm.
  */

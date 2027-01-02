@@ -1,16 +1,11 @@
 /**
  * One finding, one shape, two adapters.
  *
- * Every check here returns `Diagnostic[]` and prints nothing. This module turns that
- * list into output, either a terminal report for a person or a JSON document for CI,
- * an editor or an agent. A check that formatted its own findings would be a second
- * copy of the wording, the indentation and the exit-code rule, and would leave a
- * finding nothing but a terminal could read. ADR-0072.
+ * Every check returns `Diagnostic[]` and prints nothing. This module turns that list into a
+ * terminal report or a JSON document. ADR-0072.
  *
- * The text adapter writes progress to stdout and refusals to stderr, because that
- * split is what lets a CI log be read for the failures alone. The JSON adapter
- * writes one document to stdout and nothing to stderr, because a consumer parsing
- * it wants one stream.
+ * The text adapter writes progress to stdout and refusals to stderr. The JSON adapter writes
+ * one document to stdout and nothing to stderr.
  */
 
 import { isAbsolute } from 'node:path';

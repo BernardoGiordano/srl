@@ -9,7 +9,7 @@
  *
  * Some rules need the whole document or the page, so only admission applies them. Those
  * are the import map pin, two remotes on one mount or one name, a mount inside another
- * and a bundle file no pattern resolves to. ADR-0010, ADR-0123.
+ * and a bundle file no pattern resolves to. ADR-0010.
  *
  * `npm run docs:write` writes the file and `npm run docs:check` fails when it drifts.
  */

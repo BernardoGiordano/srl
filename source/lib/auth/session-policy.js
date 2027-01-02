@@ -6,9 +6,8 @@ import { readJson } from '@core/foundation/json.js';
  * Session admission. How an untrusted authentication payload becomes session state,
  * and the one place a failed exchange is classified.
  *
- * A store reads its own payload and calls `sessionFrom()` with the values it
- * found. The validators below are exported for that, so a store gets the same refusals
- * and the same never-print-the-value messages without restating them.
+ * A store reads its own payload and calls `sessionFrom()` with the values it found. The
+ * validators below are exported for stores too, and no message of theirs prints a value.
  *
  *     const payload = asRecord(await readPayload(response, where), where);
  *     return sessionFrom(
@@ -21,22 +20,15 @@ import { readJson } from '@core/foundation/json.js';
  *       where,
  *     );
  *
- * There are two failures, and the difference matters. The refresh timer acts on the
- * result with no human present, so "the server says this session is over" and "the
- * server did not answer" cannot be one error type. ADR-0024.
+ * The refresh timer acts on a failure with no human present, so there are two.
  *
  *   `AuthRejected`     terminal. The grant was refused (4xx) or the payload could
- *                      not be admitted. Retrying sends the same credentials to the
- *                      same endpoint for the same answer. The session ends.
- *   `AuthUnavailable`  transient. Transport failed or the server answered 5xx.
- *                      The session's own expiry has not passed, so the honest
- *                      state is "not yet known" and the caller may retry until it
- *                      does.
+ *                      not be admitted. The session ends.
+ *   `AuthUnavailable`  transient. Transport failed or the server answered 5xx. The
+ *                      caller may retry until the session's own expiry passes.
  *
- * What belongs here is the `Session` shape, error classification and normalization.
- * Performing the exchange and reading a payload belong to a store, which the
- * application owns, and deciding what a failure does to session state belongs to
- * `session.js`.
+ * A store performs the exchange and reads its payload. `session.js` decides what a failure
+ * does to session state.
  */
 
 /** Scope lists are space-delimited per RFC 6749; any run of whitespace is one separator. */
@@ -164,16 +156,12 @@ export async function readPayload(response, where) {
 /**
  * Build a `Session` from values a store has read out of its own payload.
  *
- * Every field is re-validated here even though a store will usually have used the
- * validators below on the way in. That is deliberate, because this is the only way to
- * obtain a `Session`, so it is the only place that has to be right, and a store that
- * mapped a field by hand cannot produce one the rest of the library then trusts.
+ * Every field is validated here even when the store already did, because this is the only way
+ * to obtain a `Session`.
  *
- * The signature does not take an access token. A `Session` is read by guards, screens
- * and the remote host contract, and a credential on it would eventually be logged,
- * serialised into a diagnostic, or handed to a micro-frontend by an `onChange` listener
- * that copies the object. A store keeps its credential in a private field, and nothing
- * else ever sees one. ADR-0021.
+ * The signature does not take an access token. Guards, screens and remotes read a `Session`,
+ * and a credential on it would end up in a log or in a micro-frontend. A store keeps its
+ * credential in a private field. ADR-0021.
  *
  * @param {{ subject: unknown, name: unknown, scopes?: unknown, expiresAt: unknown }} fields
  * @param {string} where

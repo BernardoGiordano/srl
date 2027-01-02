@@ -1,15 +1,10 @@
 /**
- * Router workloads, measured entirely through router attachment.
+ * Router workloads, measured through `attachRouter` and `navigate`.
  *
- * Nothing here times `compilePath` or `flattenRoutes`. They are private to the router,
- * and a workload built on them would be a caller to migrate the moment matching moved
- * behind an index, with numbers that read as a regression for having measured a shape
- * that has since changed. What an application can observe is `attachRouter` and
- * `navigate`, so that is what has a budget.
+ * Nothing here times `compilePath` or `flattenRoutes`, which are private to the router.
  *
- * Route trees are generated from a leaf count so the same workload answers "does
- * matching scale" at 10, 100 and 1,000 leaves. The answer decides whether a route
- * index is worth building at all. ADR-0004 records that it is not yet.
+ * Route trees are generated from a leaf count, so the same workload answers "does matching
+ * scale" at 10, 100 and 1,000 leaves, and whether a route index is worth building.
  */
 
 import { html } from 'lit';

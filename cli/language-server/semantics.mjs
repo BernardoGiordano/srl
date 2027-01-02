@@ -1,16 +1,13 @@
 /**
- * One interpretation of an authored template for every editor feature.
+ * One interpretation of an authored template for every editor feature. ADR-0090.
  *
- * The checker is the second implementation of the runtime dialect, and it emits
- * TypeScript and reports diagnostics. This module owns the editor-facing meaning of
- * incomplete source. It scans once, keeps scopes and exact source ranges together, and
- * asks the checker's compiler for member types. Callers do not search backwards with a
- * feature-specific regular expression. ADR-0090.
+ * The checker emits TypeScript and reports diagnostics. This module owns the editor-facing
+ * meaning of incomplete source. It scans once, keeps scopes and exact source ranges together,
+ * and asks the checker's compiler for member types.
  *
- * Element nesting, tag spans and attribute spans are HTML, so both authored forms read
- * them from the same scan. The `dialect` selects what else the scan means. srl records
- * `{{ }}` and directive expressions, and Lit records none, because its substitutions
- * are the module's own JavaScript and TypeScript already types them.
+ * Both authored forms read element nesting, tag spans and attribute spans from the same
+ * scan. The `dialect` selects what else the scan means. srl records `{{ }}` and directive
+ * expressions, and Lit records none.
  */
 
 import { readFile } from 'node:fs/promises';
@@ -482,22 +479,13 @@ function javaScriptDocuments(documents) {
 /**
  * The inline Lit markup of one JavaScript module, at the module's own offsets.
  *
- * A handwritten Lit component writes its markup in tagged templates instead of a sibling
- * `.html` file, so a scan that visits template files alone reports no uses for markup
- * that is genuinely there, and a rename built from that scan leaves those uses naming a
- * tag nothing defines any more. Searching the module text instead would edit the tag
- * written in an import comment or a string.
- *
  * The literal chunks of every markup template are copied into a blank of the module's
- * own length, so what the shared scanner reads is markup only and the spans it reports
- * are already offsets into the module. A template nested in a substitution is another
- * tagged template, copied by the same walk; code, comments and strings stay blank.
+ * own length, so the spans the shared scanner reports are already offsets into the module.
+ * A template nested in a substitution is copied by the same walk. Code, comments and strings
+ * stay blank.
  *
- * A substitution becomes `$` padding rather than blank. `.rows=${rows}` is one binding
- * whose value happens to be JavaScript, and blanking it left the scanner reading the
- * next attribute name as that binding's unquoted value. The padding is the substitution's
- * own length, so every span stays at its module offset and an offset inside the
- * substitution reports the binding it belongs to.
+ * A substitution becomes `$` padding of its own length. Blank padding would make the
+ * scanner read the next attribute name as the unquoted value of `.rows=${rows}`.
  *
  * @param {string} source
  * @returns {string | null} Null when the module writes no markup at all.

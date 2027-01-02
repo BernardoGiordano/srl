@@ -15,33 +15,23 @@ import {
 /**
  * Access token in memory, refresh token in an HttpOnly cookie.
  *
- * THIS FILE IS APPLICATION CODE, DELIBERATELY
+ * This file is application code. The endpoint, the `grant_type` bodies and the OAuth field
+ * names below are a contract with this application's authorization server. The library
+ * supplies the `TokenStore` seam, the two error types and `sessionFrom()`.
  *
- * The endpoint, the `grant_type` bodies and the OAuth field names below are a
- * contract with *this* application's authorization server. The library supplies
- * the `TokenStore` seam, the two error types and `sessionFrom()`, and asserts
- * nothing about the wire.
+ * `login()` uses the `password` grant (ROPC) to keep the sample short. RFC 9700 says it must
+ * not be used. A real deployment signs in with the authorization code flow and PKCE, and
+ * passes the code from the redirect to `login()`.
  *
- * `login()` uses the `password` grant (ROPC) to keep the sample short. The OAuth 2.0
- * Security Best Current Practice, RFC 9700, says it must not be used. A real
- * deployment signs in with the authorization code flow and PKCE, and passes the code
- * from the redirect to `login()`.
+ * The token lives in a private field. localStorage, sessionStorage and IndexedDB would let
+ * any script with a foothold on the origin read it for as long as it remains valid.
  *
- * The token lives in a private field and nowhere else. Not localStorage, not
- * sessionStorage, not IndexedDB. Those all persist across reloads, which sounds
- * like a feature until you notice it means the token is readable by any script
- * that gets a foothold on the origin, for as long as it remains valid.
+ * The authorization server sets the refresh token as an HttpOnly cookie, which `init()`
+ * spends on startup for a fresh access token. A reload costs one network round trip. An XSS
+ * payload gets a token that dies with the tab.
  *
- * Persistence across reload comes from the refresh token instead, which the
- * authorization server sets as an HttpOnly cookie and which JavaScript therefore
- * cannot read at all. On startup `init()` spends that cookie for a fresh access
- * token. A reload costs one network round trip; an XSS payload gets a token that
- * dies with the tab and cannot be renewed once the tab closes.
- *
- * It does not survive with the tab closed, and does not share a session between tabs by
- * itself. Each tab performs its own refresh. AuthSession's
- * BroadcastChannel coordinates logout across tabs but cannot share the in-memory
- * token, by design.
+ * Each tab performs its own refresh. AuthSession's BroadcastChannel coordinates logout
+ * across tabs and cannot share the in-memory token.
  *
  * @implements {TokenStore}
  */

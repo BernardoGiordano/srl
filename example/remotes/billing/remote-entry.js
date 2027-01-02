@@ -4,17 +4,13 @@ import { BillingRoot } from './billing-root.js';
 /**
  * The same-stack micro-frontend.
  *
- * This remote imports `lit`, `@core/foundation/reactive.js`,
- * `@core/elements/component.js` and two elements from `@components/`, all by the bare
- * specifiers the shell's `index.html` declares, so there is exactly one Lit instance, one
- * signal graph and one copy of the component collection on the page. Module Federation's
- * shared-singleton guarantee, for free, because module identity in ESM is URL identity.
+ * It imports `lit`, `@core/foundation/reactive.js`, `@core/elements/component.js` and two
+ * elements from `@components/` by the bare specifiers the shell's `index.html` declares.
+ * Module identity in ESM is URL identity, so the page holds one Lit instance, one signal
+ * graph and one copy of the collection. ADR-0017.
  *
- * What it does not import is the shell. No route table, no services, no application
- * state. Its mount path, its routing and its translations all arrive through the
- * capability context, which is the same seam `remotes/analytics/` uses, and that remote
- * shares no dependency with the shell at all. The contrast between the two import lists
- * is why both ship.
+ * It imports nothing of the shell. Its mount path, its routing and its translations arrive
+ * through the capability context, as they do for `remotes/analytics/`.
  *
  * To deploy this independently, publish the folder to a versioned path on the shell's
  * origin, then update `remotes[].url`, its digest in `app.manifest.json` and the pins in

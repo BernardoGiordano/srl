@@ -1,16 +1,12 @@
 /**
  * Tooling workloads, measuring what the static checks cost.
  *
- * These belong in the same gate as the runtime ones because they are the same
- * promise. "Ordinary development does not require a persistent compiler" is an
- * invariant, and it is only true while a typecheck stays under a second and the
- * template check stays in the seconds. A regression here is felt on every edit,
- * which makes it more expensive than a regression in a 10,000-row render.
+ * "Ordinary development does not require a persistent compiler" is an invariant, and it is
+ * only true while a typecheck stays under a second and the template check stays in the
+ * seconds.
  *
- * The binaries are invoked directly rather than through `npm run`, because a
- * measurement of `npm` starting is not a measurement of the checker. Exit status is
- * checked before the timing counts, because a typecheck that failed is fast for the
- * wrong reason.
+ * The binaries are invoked directly, because `npm run` has a start of its own. Exit status is
+ * checked before the timing counts.
  */
 
 import { spawn } from 'node:child_process';

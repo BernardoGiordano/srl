@@ -8,11 +8,8 @@ These terms describe the boundaries used throughout the guide.
 |---|---|
 | **Module** | An implementation behind one interface |
 | **Interface** | Everything callers and tests must know: exports, configuration, ordering, errors and performance characteristics |
-| **Depth** | How much behaviour and leverage sit behind an interface |
 | **Seam** | A place where behaviour can vary without editing the caller |
 | **Adapter** | A concrete implementation satisfying an interface at a seam |
-| **Leverage** | What each caller gains from one implementation |
-| **Locality** | Change, knowledge, bugs and verification concentrated in one place |
 | **Element** | A custom element defined with `defineComponent` |
 | **Application** | Any root directory holding an `index.html`; the tools discover them |
 | **Remote** | A separately deployed micro-frontend, admitted by `app.manifest.json` |
@@ -88,7 +85,7 @@ boundaries have one production implementation and a test adapter.
 | How a URL becomes a file, and what may answer a request that has none | `cli/origin/index.mjs` — mounts, the traversal refusal, the directory index and the history fallback; the dev server, the host of a built artifact, the prerender, the benchmark origin, the artifact test origin and the test runner preset are adapters over it |
 | How a project's component tests reach the library and the application | `cli/testing/web-test-runner.mjs`, the preset `srl new` projects and this repository both run |
 | Which directories are applications, and where the repository's root is | `cli/layout.mjs` |
-| What a saved file does to a page that is already open | `cli/dev/updates.mjs` owns the watching, the URL identity and the delivery; `cli/dev/update-client.js` decides whether a change is a template revision, a component stylesheet revision, a stylesheet swap or a reload |
+| What a saved file does to a page that is already open | `cli/dev/updates.mjs` owns the watching, the URL identity and the delivery; `cli/dev/update-client.js` decides whether a change is a template revision, a component revision, a component stylesheet revision, a stylesheet swap or a reload |
 | What a failure in the page tells the terminal | `cli/dev/update-client.js` turns it into a diagnostic and posts it; `cli/dev/updates.mjs` maps its URL to a file and prints it |
 | What a correct srl project, application and component are made of | `cli/scaffold/` — `project.mjs` for `srl new`, `application.mjs` and `component.mjs` for `srl generate`; `tools/fixtures/installed-layout.mjs` owns the dependency set its installed adapters prove |
 | What a package ships besides its source | `tools/delivery/package-bundle.mjs` writes `source/dist/`; `tools/delivery/package-types.mjs` writes `cli/dist/`; `tools/delivery/package-docs.mjs` copies `docs/` and writes `llms.txt` |

@@ -1,20 +1,15 @@
 /**
  * Static type checking for the HTML template DSL.
  *
- * No shim is written to disk. Each component template becomes a virtual
- * TypeScript file beside its component module, and the ordinary compiler API
- * checks that file against the same tsconfig and JSDoc types as the JavaScript.
- * Expressions are parsed by source/lib/core/template/expression-parser.js, and the
- * dialect comes from source/lib/core/template/dialect.js, which holds the attribute
- * tables, the directive syntax and the sink and security map. Both are shared with
- * the runtime evaluator, so this tool is an emitter for one grammar rather than a
- * second copy of it. Anything this file states about the dialect on its own is a
- * divergence waiting to happen.
+ * Each component template becomes a virtual TypeScript file beside its component module,
+ * and the compiler API checks it against the same tsconfig and JSDoc types as the
+ * JavaScript. Nothing is written to disk.
  *
- * Findings are values. `checkTemplateSource()` returns `Diagnostic[]` with the file,
- * line and column of each one rather than a formatted string, which is what makes it
- * an editor seam and not just an in-memory entry point, and
- * cli/diagnostics/index.mjs owns every way of printing them. ADR-0039, ADR-0072.
+ * The expression parser and the dialect come from source/lib/core/template/ and are the
+ * ones the runtime uses. This file states nothing about the dialect on its own.
+ *
+ * `checkTemplateSource()` returns `Diagnostic[]` with the file, line and column of each
+ * finding, so an editor can call it. ADR-0072.
  */
 
 import { readFile } from 'node:fs/promises';
@@ -194,16 +189,9 @@ function checkedNodes(nodes, parentAt) {
 /**
  * The project's own view of its components, in the shape the shim builder needs.
  *
- * Discovery is not this tool's job. `cli/project-model/` reads
- * `defineComponent({ tag, element, module, template, uses })`, the same record
- * `@core/elements/component.js` builds at runtime, and the checker asks it which
- * elements exist. That keeps the checker from having its own opinion about the
- * project, and it is why a definition the model cannot read is a verification failure
- * rather than an element this tool silently does not know about.
- *
- * The one thing added here is the dialect's own intrinsic. `<x-content>` is a
- * projection marker rather than a component, so it belongs to the language and not to
- * the model.
+ * `cli/project-model/` finds the components. A definition the model can't read is a
+ * verification failure. This adds only `<x-content>`, which is a projection marker of the
+ * dialect and no component.
  *
  * @param {Application} app
  * @param {ReadModel} readModel
@@ -602,13 +590,10 @@ class ShimBuilder {
    * Emit this element's `<template *fragment>` children, and return the children
    * that are ordinary markup.
    *
-   * A fragment becomes an assignment of an arrow function to the named property,
-   * which is how the body gets checked against the element that will call it. The
-   * property's declared signature contextually types every parameter, so a consumer
-   * that changes what it passes breaks the pages that wrote a fragment for it. A
-   * parameter written `row of people` gets a type of its own instead, because a
-   * component generic over its rows, such as a table, can only declare `unknown`
-   * and the page is the one that knows better. ADR-0104.
+   * A fragment becomes an arrow function assigned to the named property, so the property's
+   * declared signature types every parameter. A parameter written `row of people` gets a type
+   * of its own, because a component generic over its rows can only declare `unknown`.
+   * ADR-0104.
    *
    * @param {ElementNode} node
    * @param {Map<string, string>} scope
@@ -753,18 +738,12 @@ class ShimBuilder {
   /**
    * Does this element react to the attribute the markup writes?
    *
-   * A property binding to a name the class does not have is a type error. An
-   * attribute would otherwise be invisible. `<ui-table empty-label="No rows">` sets a
-   * string on an element that observes `emptylabel`, or nothing at all, and the only
-   * symptom is a missing label. Renaming a public property would leave every caller
-   * compiling and silently inert.
+   * `<ui-table empty-label="No rows">` on an element that observes `emptylabel` sets a string
+   * nothing reads, and no type error says so.
    *
    * Custom elements only. The project model knows what each one observes, from both
-   * `static properties` and `static observedAttributes`. Nothing here knows the
-   * attribute set of `<input>`, so a native element's attributes stay unchecked. An
-   * element whose surface could not be read statically, with
-   * `observedAttributes: null`, is skipped for the same reason, because silence beats
-   * an error nobody can act on.
+   * `static properties` and `static observedAttributes`. An element whose surface could not be
+   * read statically, with `observedAttributes: null`, is skipped.
    *
    * @param {ElementNode} node
    * @param {Attribute} attr As written, brackets and all, for the message.
@@ -1037,7 +1016,7 @@ function lineAndColumn(source, at) {
  *
  * Building a program from scratch costs about 2.5 seconds, and this is called once
  * per template. Three things are reused, the parsed tsconfig, the parsed source files,
- * and the previous program's structure through `oldProgram`. ADR-0039.
+ * and the previous program's structure through `oldProgram`.
  *
  * The source-file cache is keyed by modified time, so a file edited on disk between
  * two calls is re-read, which matters for the editor seam more than for the CLI.
@@ -1212,13 +1191,12 @@ function sameOverlay(left, right) {
 /**
  * Discard the cached compiler.
  *
- * The parsed `tsconfig.json` is part of what ADR-0039 caches, so the options, the path
+ * The parsed `tsconfig.json` is part of what the compiler caches, so the options, the path
  * mappings and the root file names are read once per process. A CLI run ends before
  * that can go stale, but the language server outlives the configuration it parsed, so
  * the editor seam needs a way to say that the file it came from changed. A caller that
  * only changed source should not use this, because it also discards the parsed source
- * files and the previous program, which is the cold rebuild ADR-0039 exists to
- * avoid.
+ * files and the previous program.
  */
 export function invalidateCompiler() {
   compiler = undefined;
@@ -1455,18 +1433,14 @@ function fromCompiler(diagnostic, at) {
 }
 
 /**
- * Check one in-memory template. This is the editor and tooling seam. A caller
- * validates unsaved markup without creating a shim on disk, and gets findings it can
- * place, each with a file, a line and a column, rather than sentences to parse.
+ * Check one in-memory template. An editor validates unsaved markup through this.
  *
- * `available` is the component's `uses` list already resolved to tags. Omitted, it
- * defaults to every element in `elements`, which is what an editor checking unsaved
- * markup wants, because the file being edited may not declare its dependency yet.
+ * `available` is the component's `uses` list already resolved to tags. It defaults to every
+ * element in `elements`, because a file being edited may not declare its dependency yet.
  *
- * `cancellation` lets a caller abandon a check whose answer stopped mattering. The
- * typecheck is one synchronous call, so an interactive caller that cannot wait for it
- * has no other way to get the thread back. The token throws out of the compiler, and
- * this function throws `ts.OperationCanceledException` on to its caller.
+ * `cancellation` lets a caller abandon a check whose answer stopped mattering. The typecheck
+ * is one synchronous call, so the token throws out of the compiler and this function throws
+ * `ts.OperationCanceledException` on to its caller.
  *
  * @param {{
  *   module: string,
@@ -1521,18 +1495,10 @@ export function checkTemplateSource(input) {
 /**
  * Whether a component's own template is this repository's to check.
  *
- * The project model reads the library and the shared collection alongside the
- * application, and it has to, because a template that names `<ui-table>` is only
- * checkable against the element `ui-table` actually declares. What comes out of that
- * is the elements every template may use, rather than a work list.
- *
- * In a checkout the two coincide. The library is in the repository, and checking its
- * templates here is checking them where they are written. Installed from the registry
- * they do not. Those templates belong to a package and were checked in its own
- * repository before it was published, and a consumer's program types that package
- * through its emitted declarations rather than the modules the templates bind to.
- * Reporting on them would put errors in front of a consumer about code they did not
- * write and cannot fix. ADR-0066.
+ * The project model also reads the library and the collection, so that a template naming
+ * `<ui-table>` can be checked against what `ui-table` declares. In a checkout their templates
+ * are checked too. Installed from the registry they aren't, because they were checked before
+ * they were published and a consumer can't fix them. ADR-0066.
  *
  * @param {Component} component
  * @returns {boolean}

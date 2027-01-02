@@ -10,25 +10,17 @@ import { apps } from '../layout.mjs';
 /**
  * `srl serve --proxy`, against a real upstream over a real socket.
  *
- * The behaviour worth pinning is everything the static branch of that server would
- * otherwise do to an API request, rather than whether a request arrives. Each of
- * these has a wrong answer that looks like an application bug rather than a server
- * one:
+ * Each case is something the static branch of that server would otherwise do to an API
+ * request.
  *
- *   a POST                 answered 405 by the static branch, because that is the
- *                          correct answer for a file and the wrong one for an API
- *   an upstream 404        turned into index.html by the history fallback, so a
- *                          missing endpoint reads as JSON.parse failing on '<'
- *   Set-Cookie             the BFF session, and a session is only returned to the
- *                          origin that set it, which is the reason to proxy at all
+ *   a POST                 answered 405, as a file would be
+ *   an upstream 404        turned into index.html by the history fallback
+ *   Set-Cookie             the session, returned only to the origin that set it
  *   /apiary                caught by a /api prefix that matched on characters
- *   a backend not running  the ordinary case, and it has to say so
+ *   a backend not running  has to say so
  *
- * Imported rather than spawned. `serveApplication` takes the application and its
- * proxies and binds an ephemeral port, so a case states its own backend instead of
- * inheriting flags from a child process and waiting for a startup line on its stdout.
- * ADR-0075. One case is still spawned and has to be, because a malformed `--proxy` is
- * refused with an exit code and an exit code needs a process.
+ * `serveApplication` binds an ephemeral port in this process. One case is spawned, because a
+ * malformed `--proxy` is refused with an exit code.
  */
 
 const SERVE = fileURLToPath(new URL('../dev/serve.mjs', import.meta.url));

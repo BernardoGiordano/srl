@@ -1,15 +1,12 @@
 /**
  * Mount and release cycles, for the workloads whose answer is a heap reading.
  *
- * These are shaped differently from the other browser modules. Each export does a
- * whole batch of cycles and then removes everything it created, because the measurement
- * is taken from Node between batches. Collect garbage, read the heap, read the retained
- * node and listener counts, run the next batch. A page cannot do any of those three for
- * itself, so the loop cannot live here.
+ * Each export does a batch of cycles and removes everything it created. Between batches Node
+ * collects garbage and reads the heap and the retained node and listener counts, which a
+ * page cannot do for itself.
  *
- * Each export keeps one contract. When it returns, nothing it built is still in the
- * document, no router is attached, and no listener it added is still registered. A
- * function that cannot honour that has found the leak these workloads look for.
+ * When an export returns, nothing it built is still in the document, no router is attached,
+ * and no listener it added is still registered.
  */
 
 import { html } from 'lit';
@@ -159,10 +156,9 @@ let mountedTable = null;
 /**
  * Mount a full table and leave it mounted.
  *
- * Split from its release because the interesting numbers are on either side of the
- * gap: the first measurements saw 170 MB while 10,000 rows were mounted and 4 MB
- * once they were gone (ADR-0037), and only Node can read a heap. So this returns
- * with the table on screen and `releaseTable()` takes it away.
+ * Split from its release, because the heap is read while the table is mounted and again
+ * once it is gone, and only Node can read a heap. This returns with the table on screen
+ * and `releaseTable()` takes it away.
  *
  * @param {number} rows
  * @returns {Promise<{ peakCells: number, renderedRows: number }>}

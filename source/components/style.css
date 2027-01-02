@@ -1,29 +1,16 @@
 /*
- * Deliberately modest component defaults, written against semantic tokens this file
- * does not define.
+ * Component defaults, written against semantic tokens this file does not define.
  *
- * The palette is a separate stylesheet — theme-default.css beside this one, or the
- * consumer's own — because the two are replaced on different schedules: an application
- * keeps these defaults for the life of the library and swaps colours whenever its brand
- * says so. Link both and the components look like this collection; link this one and
- * supply `--ui-color-*` from a design system, and they look like that system instead.
- * Nothing here has to be overridden for that to happen, since there is no colour here
- * to override.
+ * The palette is a separate stylesheet, theme-default.css beside this one or the
+ * consumer's own, because an application swaps colours on its own schedule. A document
+ * that links neither shows unpainted components, which is a visible failure.
  *
- * A missing token therefore renders as `unset` rather than as a wrong colour: a
- * document that links neither palette shows unpainted components, which is a visible
- * failure at first paint rather than one that survives review.
+ * Components render into light DOM, so variables inherit and an application can scope a
+ * palette to any subtree.
  *
- * Components render into light DOM, so variables inherit naturally and apps
- * can scope a custom palette to any subtree.
- *
- * Every rule sits in Tailwind's `components` layer, declared in Tailwind's own order
- * on the first line below, and every selector uses :where(). The layer puts these
- * defaults above preflight and under every utility, and an unlayered application
- * rule outranks every layer. Zero specificity settles the rest inside the layer, so
- * an Element's own stylesheet wins over these defaults as well (ADR-0119). The same
- * rules written unlayered would beat a utility class whatever its specificity, which
- * is the trap ADR-0119 describes.
+ * Every rule sits in Tailwind's `components` layer, above preflight and under every
+ * utility, and every selector uses :where(). An unlayered application rule outranks every
+ * layer, and an Element's own stylesheet wins over these defaults. ADR-0119.
  */
 
 @layer properties, theme, base, components, utilities;
@@ -56,21 +43,15 @@
   }
 
   /*
-   * The modal layer, and the one place this stylesheet claims layout rather than
-   * colour.
+   * The modal layer, and the one place this stylesheet claims layout.
    *
-   * A `<dialog>` shown with `showModal()` is centred by the user agent's
-   * `margin: auto`, and Tailwind's preflight resets `margin` on every element in
-   * the document — author origin beats user-agent origin, so the centring is gone
-   * before any class is written. Restating it as six utilities at every call site
-   * would be six chances to get it wrong on a box the consumer never sees, so the
-   * element is a full-viewport flex container instead and `panel-class` styles the
-   * box inside it. That split is also what makes a backdrop click legible: the
-   * panel is the dialog's only child, so a click still targeting the dialog landed
-   * beside the panel.
+   * The user agent centres a `<dialog>` with `margin: auto`, which Tailwind's preflight
+   * resets. So the element is a full-viewport flex container, and `panel-class` styles the
+   * box inside it. The panel is the dialog's only child, so a click still targeting the
+   * dialog landed on the backdrop.
    *
    * `display` is set on `[open]` only, so a closed dialog keeps the user agent's
-   * `display: none` and nothing here has to re-implement it.
+   * `display: none`.
    */
   :where([data-ui-part='dialog']) {
     width: 100%;
@@ -88,21 +69,13 @@
     justify-content: center;
   }
 
-  /*
-   * Blurred rather than merely darkened. The overlay token alone reads as a page
-   * that has dimmed; blurring what is behind it says the page is out of reach,
-   * which is the actual state — `showModal()` has made every one of those nodes
-   * inert.
-   */
+  /* Blurred, because `showModal()` has made the page behind it inert. */
   :where([data-ui-part='dialog'])::backdrop {
     background-color: var(--ui-color-overlay);
     backdrop-filter: blur(3px);
   }
 
-  /*
-   * Colour only, exactly as `menu-panel` above: the width, padding, radius and
-   * border width belong to the screen.
-   */
+  /* Colour only. The width, padding, radius and border width belong to the screen. */
   :where([data-ui-part='dialog-panel']) {
     border-color: var(--ui-color-border);
     background-color: var(--ui-color-surface-raised);
@@ -132,11 +105,9 @@
   }
 
   /*
-    The open border stands aside for `[data-invalid]`. An invalid state has no token of
-    its own to paint with, so its colour is the application's — passed through
-    `control-class`, which is where the matching error text already comes from — and
-    focus must not paint over it.
-  */
+   * The open border stands aside for `[data-invalid]`, whose colour the application
+   * passes through `control-class`. Focus must not paint over it.
+   */
   :where([data-ui-part='combobox-control']) {
     border-color: var(--ui-color-border);
     background-color: var(--ui-color-surface);
@@ -167,10 +138,8 @@
   /*
    * Three states a row can be in, and they must not look the same.
    *
-   * Hover follows the pointer. Active is where the keyboard is, and carries a bar
-   * on its leading edge so it is still legible with the pointer resting somewhere
-   * else. A disabled row — which in a filter means "this ref already has a value"
-   * — gets neither, or it would offer feedback for a click that does nothing.
+   * Hover follows the pointer. Active is where the keyboard is, and carries a bar on its
+   * leading edge. A disabled row gets neither, because a click on it does nothing.
    */
   :where([data-ui-part='combobox-option']:not([aria-disabled='true'])) {
     cursor: pointer;
@@ -186,10 +155,7 @@
     box-shadow: inset 2px 0 0 var(--ui-color-accent);
   }
 
-  /*
-   * A row showing its editor is a heading for the thing underneath it, not a
-   * target. Hovering it would promise a click that has nothing left to do.
-   */
+  /* A row showing its editor is a heading for it, and a click has nothing left to do. */
   :where([data-ui-part='combobox-option'][data-expanded]) {
     cursor: default;
     background-color: transparent;
@@ -257,15 +223,13 @@
   }
 
   /*
-   * The page you are on, said in the control rather than only in the status text.
+   * The page you are on.
    *
-   * Not a Tailwind `aria-current:` utility, which compiles to `[aria-current=true]`
-   * and so never matches the value ARIA actually asks for here — `page`. The bug
-   * that hid this was invisible in the markup: the class was right there, spelled
-   * correctly, matching nothing.
+   * Tailwind's `aria-current:` utility compiles to `[aria-current=true]` and never matches
+   * `page`, the value ARIA asks for here.
    *
-   * The resting and hover colours are here too, and before it, so that the current
-   * page's colours win by order rather than lose to a utility on the same button.
+   * The resting and hover colours come first, so that the current page's colours win by
+   * order.
    */
   :where([data-ui-part='table-page']) {
     border-color: var(--ui-color-border);
@@ -284,13 +248,8 @@
   }
 
   /*
-   * Everything clickable says so under the pointer, and everything that refuses
-   * says that too.
-   *
-   * Listed part by part rather than as a blanket `button` rule. A blanket rule
-   * would also claim the two controls whose cursor is the whole point — the column
-   * drag handle and the resize grip — and, less obviously, every button in the
-   * consuming application.
+   * The cursor of every control, listed part by part. A blanket `button` rule would also
+   * claim the column drag handle, the resize grip and every button in the application.
    */
   :where(
       :is(

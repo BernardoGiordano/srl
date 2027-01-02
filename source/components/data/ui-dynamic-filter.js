@@ -86,21 +86,16 @@ const TYPEAHEAD_DEBOUNCE_MS = 300;
  * One control holding every filter a screen offers, and the rail of chips saying
  * which are on.
  *
- * A rule declares a filter. The component turns rules into options, remembers what
- * was chosen across reloads, and emits state. What it emits is a filter
- * descriptor, carrying `key`, `match` and `predicate` from `filter-descriptor.js`,
- * which this element and `ui-table` both import and neither owns. Connecting the
- * two is one assignment, and they never import each other.
+ * The component turns rules into options, remembers what was chosen across reloads, and
+ * emits filter descriptors. `filter-descriptor.js` holds their shape, which `ui-table` also
+ * reads.
  *
- * `condition` is optional. Leaving it out means "match the column named `ref`, the
- * way this rule type matches", and the rule type decides the comparison. A rule
- * writes a predicate only when its comparison is neither a field comparison nor a
- * range.
+ * A rule without `condition` matches the column named `ref`, by the comparison its rule type
+ * decides. A rule writes a predicate only when its comparison is neither a field comparison
+ * nor a range.
  *
- * Text is never shipped. Group names, option labels and rule captions arrive from
- * the consumer already translated; what the filter says about itself is standard
- * text from `ui.filter.*` through `text.js`. The combobox and the range editor
- * resolve their own, so this element forwards no labels to either.
+ * Group names, option labels and rule captions arrive from the consumer already translated.
+ * What the filter says about itself is standard text from `ui.filter.*` through `text.js`.
  */
 export class UiDynamicFilter extends SignalElement {
   static properties = {
@@ -228,10 +223,8 @@ export class UiDynamicFilter extends SignalElement {
   }
 
   /**
-   * Standard interaction text, from `ui.filter.*`. See `text.js`. The four names
-   * here are the ones this element says itself; the combobox it renders and the
-   * range editor it expands resolve their own, which is why neither is handed a
-   * label any more.
+   * Standard interaction text, from `ui.filter.*`. See `text.js`. The combobox and the
+   * range editor resolve their own.
    *
    * @param {string} name
    * @returns {string}
@@ -318,14 +311,11 @@ export class UiDynamicFilter extends SignalElement {
   /**
    * Everything that must be fetched before the restored state is complete. That is
    * every `observer` list, the `lazy` lists a persisted value belongs to, and the
-   * labels a `typeahead` needs to render a persisted value as anything other than
-   * a raw id.
+   * labels a `typeahead` needs to render a persisted value.
    *
-   * A deferred rule with nothing in storage is left alone, which is what deferring
-   * it buys. A deferred rule with something in storage is not optional. Its option
-   * does not exist until the list arrives, and `#restoreSelection` drops an entry
-   * whose option is missing, so skipping the fetch deletes the filter the user
-   * left switched on rather than merely delaying its chip.
+   * `#restoreSelection` drops an entry whose option is missing, so skipping a fetch a stored
+   * value needs would delete the filter the user left switched on. A deferred rule with
+   * nothing in storage is left alone.
    *
    * @param {AbortSignal} signal
    * @returns {{ ref: string, run: () => Promise<readonly SelectItem[]> }[]}

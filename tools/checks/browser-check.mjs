@@ -1,24 +1,18 @@
 /**
- * The browser support matrix, generated from the run that earned it.
+ * The browser support matrix, generated from the run that earned it. ADR-0116.
  *
  *   node tools/checks/browser-check.mjs             fail if a generated section drifted
  *   node tools/checks/browser-check.mjs --write      rewrite the generated sections
  *   node tools/checks/browser-check.mjs --file X     operate on X instead of the guide
  *
- * "Supported browsers: Chrome, Firefox, Safari" is a sentence anyone can type, and a
- * reader has no way to tell it from a sentence somebody earned. This page's table is
- * derived instead, from `tools/browser/journeys.json`, which a recorded run of the
- * journey writes, and from the engine registry the suite itself iterates. An engine that
- * stopped running disappears from the matrix on the next recording rather than on the
- * day somebody remembers.
- *
- * It also generates the two things a matrix cannot say on its own. What the journey
- * actually did, step by step, so "passed" has a referent. And what is not covered, which
- * is the engines with no recorded run, the screen readers nobody has driven, and the
- * parts of the application the journey never visits.
+ * The table is derived from `tools/browser/journeys.json`, which a recorded run of the
+ * journey writes, and from the engine registry the suite iterates. It also generates what
+ * the journey did, step by step, and what is not covered, which is the engines with no
+ * recorded run, the screen readers nobody has driven, and the parts of the application the
+ * journey never visits.
  *
  * Prose stays hand-written. The marker grammar is `generated.mjs`'s, and the diagnostics
- * are returned rather than printed. ADR-0072, ADR-0116.
+ * are returned. ADR-0072.
  *
  * No browser and no network. It reads two JSON files and the workflows.
  */

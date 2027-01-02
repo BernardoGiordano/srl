@@ -5,33 +5,22 @@ import { assert, present, settled, unmountAll } from '@srljs/core/testing/harnes
 import { installFakeEventSource, installFakeServer, requested } from './fake-server.js';
 
 /**
- * The customer form, which is the application's write path, end to end in a real
- * browser.
- *
- * What is asserted here is what a form actually does, rather than that the framework
- * works.
+ * The customer form, which is the application's write path, end to end in a real browser.
  *
  *   - Errors stay quiet until a field is left, and appear everywhere on submit.
  *   - A rule only the server can check comes back as a 422 and lands under its field.
  *   - The same rule asked while the user types is a debounced check the field owns, and
- *     a submit fired through one waits rather than sending an unchecked value.
+ *     a submit fired through one waits.
  *   - A rule about a set of rows is answered against the array and shown by an element
  *     with no control under it.
  *   - Editing that field clears the server's answer about the previous value.
  *   - Leaving with unsaved work is refusable, and refusing it keeps the URL honest.
  *   - The entitlement is enforced by the route where there is one, and by the screen
- *     where the mode is a query parameter, never by hiding the control.
+ *     where the mode is a query parameter.
  *
- * The screen reads as well as writes. `/sales/customers/:id` is view mode and
- * `?edit=true` is edit mode, which is one form with `group.setDisabled()` rather than
- * two renderings of nine fields. The last block asserts that switch from both ends.
+ * The last block asserts the switch between view and edit mode from both ends.
  *
- * The assertions are about what the user sees, which is what makes them the check on
- * whether a rewrite of the screen preserved its behaviour.
- *
- * Everything is real except HTTP, including the router, the guards, the session, the
- * components and the compiled templates. `fake-server.js` explains why HTTP is the one
- * boundary that is stubbed.
+ * Everything is real except HTTP. `fake-server.js` explains why.
  */
 
 /** @type {HTMLElement | null} */

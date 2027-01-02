@@ -32,16 +32,12 @@ import { shellReport } from '../../cli/test/support/artifact-report-fixture.mjs'
  * The benchmark harness's own tests, asking whether this harness would notice if the
  * framework were not fast.
  *
- * Every one of these is a failure mode a benchmark suite has in practice. A workload
- * that renders the wrong thing and reports a fast time. A comparison against a
- * baseline from a different machine. A missing browser reported as an empty pass. A
- * leak check that only looks at the last measurement and therefore cannot see a
- * leak. They are unit tests because each of those has a decision behind it that can
- * be made wrong in one line.
+ * They cover a workload that renders the wrong thing and reports a fast time, a comparison
+ * against a baseline from a different machine, a missing browser reported as an empty pass,
+ * and a leak check that only looks at the last measurement.
  *
- * No Chrome is launched except by the one test that asserts a missing Chrome fails
- * clearly, and that one launches nothing, because it points the launcher at a path
- * that does not exist.
+ * No Chrome is launched. The test for a missing Chrome points the launcher at a path that
+ * does not exist.
  */
 
 /** @import { BenchmarkSample, CalibrationRecord, WorkloadSpec } from '../benchmark/types.js' */
@@ -665,7 +661,7 @@ void test('artifact size workload reports verified payload categories without re
 void test('every startup step the runtime publishes is a declared metric', async () => {
   // The harness reads the page's performance timeline, so it cannot discover a step
   // the runtime added. An unlisted step is measured by the browser, reported by nobody
-  // and gated by nothing. This is the only place the two lists meet. ADR-0084.
+  // and gated by nothing. This is the only place the two lists meet.
   const types = await readFile(`${REPO}/source/lib/core/application/types.d.ts`, 'utf8');
   const union = /export type StartupStep =([^;]+);/u.exec(types)?.[1];
   assert.ok(union !== undefined, 'the runtime must still declare its steps as a union');
@@ -762,7 +758,7 @@ void test('the ci profile is bounded and declares what it does not cover', async
   }
 
   // A p95 over a handful of samples is not a tail, and the editor target is a p95.
-  // ADR-0096 fixes the interactive sample count at a hundred.
+  // ADR-0044 fixes the interactive sample count at a hundred.
   for (const workload of WORKLOADS.filter((candidate) =>
     candidate.id.startsWith('editor/interactive'),
   )) {

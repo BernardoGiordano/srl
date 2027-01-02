@@ -6,19 +6,13 @@ import tseslint from 'typescript-eslint';
  * Type-aware linting over plain JavaScript.
  *
  * `projectService: true` hands each file to the TypeScript program described by
- * tsconfig.json, so rules that need types, such as no-unsafe-*, no-floating-promises and
- * await-thenable, work on .js exactly as they would on .ts. That is the half of full
- * compatibility with typecheck and linters people assume you give up along with the
- * build step. You do not.
+ * tsconfig.json, so rules that need types work on .js as they would on .ts.
  *
- * Backed by typescript@6.0.3 rather than tsgo. typescript-eslint requires the compiler
- * API, whose peer range is `>=4.8.4 <6.1.0`, and TypeScript 7.0 ships no public API
- * until 7.1. See package.json.
+ * typescript-eslint needs the compiler API, and its peer range is `>=4.8.4 <6.1.0`, so this
+ * runs on typescript@6.0.3 and not on tsgo.
  *
- * Config blocks are scoped by `files` with per-block `extends`, rather than
- * spreading the shared configs at top level. A top-level spread applies the
- * type-checked rules to every file including .d.ts, which then fails to lint
- * because the parser options only reach the .js block.
+ * Config blocks are scoped by `files` with per-block `extends`. A top-level spread would
+ * apply the type-checked rules to .d.ts files, whose parser options only reach the .js block.
  */
 export default tseslint.config(
   {

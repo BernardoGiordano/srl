@@ -51,8 +51,7 @@ outside the audience keep the caller's redirect behavior.
 A 401 refreshes only a live session. After logout, a 401 comes back as is,
 even when a failed revocation left the server's cookie behind. The refresh
 timer runs a minute before expiry, or halfway through a lifetime shorter than
-two minutes. A refresh whose answer is already due again backs off instead of
-looping, and an expiry weeks away waits in steps the browser's timer can hold.
+two minutes.
 [ADR-0130](../adr/0130-the-session-decides-audience-renewal-and-cadence.md)
 explains each rule.
 
@@ -80,7 +79,7 @@ that reject malformed values without printing credentials.
 
 An expired session ends even if the network remains unavailable. DPoP can limit
 the use of a stolen token, but code running on the page can still make requests
-as the user. See [ADR-0025](../adr/0025-dpop-defeats-token-theft-not-xss.md).
+as the user. See [ADR-0021](../adr/0021-a-token-store-authorizes-a-request.md).
 
 The example stores take two shortcuts that a copy must replace.
 

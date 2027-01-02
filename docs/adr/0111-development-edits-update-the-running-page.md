@@ -22,9 +22,9 @@ Clearing the template cache isn't enough. `attachTemplate` copies the compiled t
 | `.css` owned by an Element | `reviseStylesheet` (ADR-0119) |
 | Linked `.css` | Swap the stylesheet |
 | `.js` that declares components | `reviseComponentModule(url)` (ADR-0113) |
-| Anything else, or any refusal | Reload |
+| Anything else, or an edit one of these can't apply | Reload |
 
-A single reload in a batch reloads the whole batch.
+A single reload in a batch reloads the whole batch. A template that doesn't compile, or an Element's stylesheet that can't be scoped, changes nothing. The page keeps what it had and writes the error to the console, because the next save is usually seconds away.
 
 `reviseTemplate` compiles the edited file and commits only if the compile succeeds. It then updates the source cache, the compiled cache and every class attachment, and asks live hosts to render. A revision wins over a response still in flight for the same URL. Hosts are found by walking the document, which costs nothing until an edit arrives. The new strings array is the one sanctioned exception to ADR-0014.
 

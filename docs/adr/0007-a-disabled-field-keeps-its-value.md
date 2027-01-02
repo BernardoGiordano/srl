@@ -1,37 +1,39 @@
-# ADR-0007: A disabled field keeps its value in the form's payload
+# ADR-0007: A form's values are what its controls hold
 
 - Status: accepted
 - Date: 2026-08-12
-- Affects: `source/lib/core/forms/field.js`, `source/lib/core/forms/group.js`
+- Affects: `source/lib/core/forms/field.js`, `source/lib/core/forms/group.js`, application services
 
 ## Context
 
-A disabled field stops being answerable for: its validators do not run, it reports valid,
-and it shows no error. That is Angular's behaviour and it is the useful half, because a
-rule the user cannot reach and cannot fix must not be what refuses a submit.
+Two conversions look natural inside a form, and both lose data without an error.
 
-Angular also drops a disabled control's value out of `group.value`. Copying that means a
-form that disables a field for a read-only user quietly turns its `PUT` into a partial
-one, and the server writes the column back to nothing. The failure is silent, it is in
-the payload rather than in the screen, and the screen looks correct while it happens.
+Angular drops a disabled control's value out of `group.value`. A form that disables a field
+for a read-only user then sends a partial `PUT`, and the server writes the column back to
+nothing. The screen looks correct while it happens.
+
+A DOM control gives back a string, and a form could convert it on every keystroke.
+`Number('')` is `0`, so a field left empty and a field set to zero become the same value
+before any validator sees them. For a revenue field that is the difference between "unknown"
+and "spent nothing".
 
 ## Decision
 
-Disabling changes what is *asked* of a field, not what the form holds. `group.values`
-still contains a disabled field's value, and `dirty` still counts it, because the value is
-going to be sent, so it is still an unsaved change and an unsaved-changes guard that
-forgot
-about it would let the user walk away from one.
-
-A payload that really must omit a field omits it in the mapping function that builds the
-request, where the omission is a visible line of code.
+- A field's value is whatever its control holds. That is usually a string, a `string[]` for
+  a multi-select or a boolean for a checkbox. The type follows the initial value, and the
+  validators are typed against it.
+- A disabled field runs no validator, reports valid and shows no error, because a rule the
+  user can't reach must not refuse a submit.
+- A disabled field's value stays in `group.values`. `dirty` still counts it, because it will
+  be sent and an unsaved-changes guard must not forget it.
+- The function that builds the request converts types and omits what the payload must omit.
 
 ## Consequences
 
-`setDisabled()` becomes usable as a *mode* switch: `customer-detail-page` renders read
-and edit from one component and one set of fields, and the whole difference is a call to
-it. A form switched off while a save is in flight keeps everything it was going to send.
-
-The cost is a documented divergence from Angular that will surprise someone who expects
-`value` to skip disabled controls. That is the trade taken deliberately: the surprise is
-loud and one-time, and the alternative's failure is silent and per-request.
+- `setDisabled()` works as a mode switch, so one set of fields serves reading and editing. A
+  form switched off while a save is in flight keeps everything it will send.
+- An empty field stays distinct from a zero, so `required` and a range validator work on the
+  same field.
+- Every screen that sends numbers writes a conversion line for each request.
+- Somebody who expects `values` to skip disabled controls is surprised once. The alternative
+  fails silently on every request.

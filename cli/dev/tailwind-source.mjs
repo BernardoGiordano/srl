@@ -1,18 +1,13 @@
 /**
  * The application stylesheet, inlined into the page for the Tailwind browser compiler.
  *
- * Development compiles Tailwind in the page from `<style type="text/tailwindcss">`
- * blocks, and that compiler cannot follow an `@import` to a file. The build compiles
- * `src/app.css` with the Tailwind CLI. Without this module an application writes its
- * theme, custom variants and base rules twice, once in each place, and the two drift.
- *
  *   <style type="text/tailwindcss" data-source="src/app.css"></style>
  *
- * The development server fills an empty block that names a stylesheet in the
- * application with that stylesheet, on the way out. The file on disk keeps the empty
- * block, and the build removes it as it removes every Tailwind input block. ADR-0137.
+ * The browser compiler can't follow an `@import` to a file. The development server fills an
+ * empty block that names a stylesheet with that stylesheet, the one the build compiles. The
+ * file on disk keeps the empty block, and the build removes it. ADR-0137.
  *
- * What the browser compiler cannot read is rewritten, and nothing else is.
+ * Only what the browser compiler cannot read is rewritten.
  *
  *   `@import 'tailwindcss' …`  is dropped. The compiler adds it to an input with no
  *                              import, and Chrome's preload scanner would otherwise

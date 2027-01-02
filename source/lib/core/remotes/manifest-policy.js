@@ -25,7 +25,7 @@
  * A section may be absent. An absent `remotes` means none, an absent `auth` means no
  * API location, and an absent `i18n` means one locale with no bundles. A present value
  * is still checked in full, and a key admission does not know is refused, so a
- * misspelled section fails instead of reading as absent. ADR-0123.
+ * misspelled section fails instead of reading as absent. ADR-0010.
  */
 
 import { admitPath, within } from '../foundation/paths.js';

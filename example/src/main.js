@@ -21,21 +21,13 @@ import './format.js';
 /**
  * Entry point.
  *
- * The order of startup is not here, on purpose. It is identical in every application,
- * so it lives once in `@core/application/runtime.js`, which documents each step and why
- * it precedes the next. What is left is the set of decisions only this application can
- * make.
+ * `@core/application/runtime.js` holds the order of startup, which is the same in every
+ * application. This file holds the decisions only this application can make.
+ * `startHostedApplication` adds the default micro-frontend host adapter, because this
+ * application mounts two remotes.
  *
- * `startHostedApplication` is that sequence plus the default micro-frontend host
- * adapter, which is what an application that mounts remotes would otherwise wire by
- * hand. This one mounts two.
- *
- * There is no fake backend here and nothing patches `fetch`. `example/server/` is a
- * real HTTP server, with sessions in an HttpOnly cookie, server-side paging and
- * sorting, scope checks and an event stream, and running one is what makes the
- * recommended `bff` auth strategy demonstrable. A patched `fetch` cannot set a cookie
- * JavaScript may not read, so the strategy the library recommends is the one a fake
- * cannot show.
+ * `example/server/` is a real HTTP server, because a patched `fetch` cannot set the HttpOnly
+ * cookie the recommended `bff` strategy needs.
  *
  * Start it with `node example/server/server.mjs --open`.
  */

@@ -2,17 +2,13 @@
  * Shared-collection workloads for the table and the combobox, driven the way a screen
  * drives them.
  *
- * Every one of these goes through the element's public interface, setting `rows`,
- * setting `filters` or typing into the search field, and asserts on rendered DOM
- * before its timing counts. That is deliberate. The table's internals are what a
- * later phase may rewrite behind a projection or a visible-row window, and a
- * benchmark that reached into them would have to be rewritten alongside, which is how
- * a before-and-after comparison stops being a comparison.
+ * Every one goes through the element's public interface, setting `rows`, setting `filters` or
+ * typing into the search field, and asserts on rendered DOM before its timing counts. A
+ * rewrite of the table's internals then leaves the workload comparable.
  *
- * The row counts are 100, 1,000 and 10,000, with 50 visible in the paginated case,
- * plus the full 10,000-row render that produced the ~398,000 DOM nodes the first
- * measurements reported. ADR-0037. Column counts are 4 by default, so 10,000 rows
- * is 40,000 cells and the figures are comparable with those.
+ * The row counts are 100, 1,000 and 10,000, with 50 visible in the paginated case, plus the
+ * full 10,000-row render. Column counts are 4 by default, so 10,000 rows is 40,000 cells.
+ * ADR-0044.
  */
 
 import '@components/data/ui-table.js';
@@ -285,16 +281,11 @@ export const table_full_render = {
 };
 
 /**
- * The same 10,000 rows with `virtualized` set, so a window of them reaches the DOM.
+ * The same 10,000 rows with `virtualized` set, so a window of them reaches the DOM. It is
+ * read against `table_full_render` above, which renders every row.
  *
- * The comparison this exists for is `table_full_render` above it, which renders every
- * row and is the number the frame budget in budgets.json fails. Both go through the
- * element's public interface, setting `virtualized` and setting `rows`, so the pair
- * measures the decision rather than two different fixtures.
- *
- * The check asserts the DOM is bounded rather than asserting a row count. The window
- * is derived from a measured row height, so the exact number belongs to the browser
- * laying it out and only its order of magnitude is the claim.
+ * The check asserts that the DOM is bounded. The window is derived from a measured row
+ * height, so the exact number belongs to the browser laying it out.
  *
  * @type {import('./support.js').Workload}
  */

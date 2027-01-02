@@ -1,16 +1,11 @@
 /**
  * The browser half of a development update, deciding what each changed URL means.
  *
- * Served at `/__updates/client.js` by `cli/dev/updates.mjs` and imported by the tag
- * that server injects into the entry document. It is never written into the file on
- * disk and never reaches production, so the bytes this origin sends and the bytes
- * nginx sends are the same.
- *
- * Four answers, in the order they cost the developer:
+ * Served at `/__updates/client.js` by `cli/dev/updates.mjs` and imported by the tag that
+ * server injects into the response. ADR-0111.
  *
  *   .html   a template revision. `reviseTemplate` recompiles the file and renders it
- *           into the hosts already showing it, so their fields, signals and
- *           subscriptions survive the edit (ADR-0111).
+ *           into the hosts already showing it, so their state survives the edit.
  *   .css    an Element's own stylesheet has its rules replaced in place (ADR-0119),
  *           and any other linked stylesheet is fetched again and swapped in place.
  *   .js     a component revision. `reviseComponentModule` runs the edited module
@@ -18,15 +13,12 @@
  *           refuses and names what changed (ADR-0113).
  *   else    a reload.
  *
- * A fallback is always a reload rather than nothing. A `.css` file no `<link>` names
- * is reachable through an `@import` or a build step this cannot see, a template URL
- * that 404s has been deleted or renamed, a `.js` file that declares no component has
- * importers holding the bindings it exported, and an application served without an
- * import map cannot be reached through `@core/` at all. In each case the page is
- * stale, and a reload is the honest answer.
+ * The fallback is always a reload, because the page is stale. It covers a `.css` file no
+ * `<link>` names, a template URL that 404s, a `.js` file that declares no component, and an
+ * application served without an import map.
  *
- * `planUpdate` is separate from `applyUpdate` so the decision can be asserted
- * without a browser.
+ * `planUpdate` is separate from `applyUpdate`, so a test can assert the decision without a
+ * browser.
  */
 
 /**

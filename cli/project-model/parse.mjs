@@ -1,5 +1,5 @@
 /**
- * One JavaScript module, read once.
+ * One JavaScript module, read once. ADR-0038.
  *
  * Element identity starts at top level, in classes, imports,
  * `defineComponent({ ... })`, `customElements.define('x-y', Class)` and
@@ -7,18 +7,11 @@
  * fields and getters, events dispatched by instance methods, and the instance methods
  * and fields a class declares under its own name.
  *
- * This module turns one file into those authored facts and nothing else. It decides no
- * template ownership, resolves no cross-module inheritance and reports no diagnostics
- * about the project as a whole. Those need every file, so they live in index.mjs.
+ * Template ownership, cross-module inheritance and diagnostics about the whole project need
+ * every file, so they live in index.mjs. A declaration whose tag, class or template is
+ * computed is reported as `dynamic`.
  *
- * An AST rather than a regular expression, and a declaration whose tag, class or
- * template is computed is reported as `dynamic` rather than skipped. ADR-0038.
- *
- * The cache is keyed by path, size and mtime. One process that reads the same file
- * twice parses it once, which covers the template checker validating unsaved markup
- * against a model it already built, and both applications' models in one verifier run.
- * TypeScript's own parse of a 1,300-line component is the expensive part, not the disk
- * read.
+ * The cache is keyed by path, size and mtime, so one process parses a file once.
  */
 
 import { readFileSync, statSync } from 'node:fs';
@@ -429,14 +422,12 @@ function readGlobals(node, parsed) {
  *
  * Three callees are the message function. They are `t` imported from the library, `t`
  * that the module declares itself, which is how a remote forwards to `host.i18n.t()`,
- * and the host contract's own `host.i18n.t`. A `t` imported from somewhere else is
- * somebody else's function and is left alone.
+ * and the host contract's own `host.i18n.t`. A `t` imported from somewhere else is left
+ * alone.
  *
- * A computed key is kept rather than dropped, with whatever static prefix it starts
- * from, so `t('billing.view.' + name)` claims `billing.view.*`. That keeps those
- * catalog entries from reading as unused and gives a report something to name. A
- * conditional is two references, because both branches are written down and either may
- * be misspelled.
+ * A computed key is kept with the static prefix it starts from, so
+ * `t('billing.view.' + name)` claims `billing.view.*` and those entries don't read as unused.
+ * A conditional is two references.
  *
  * @param {ts.CallExpression} node
  * @param {ParsedModule} parsed
@@ -575,28 +566,19 @@ function messageParams(node) {
 }
 
 /**
- * One class's authored Element meaning. Cross-module inheritance is resolved only after
- * every module is parsed, in index.mjs.
+ * One class's authored Element meaning. index.mjs resolves cross-module inheritance once
+ * every module is parsed.
  *
- * Two declarations produce it, and an element may use either. `static properties` is
- * Lit's and it names properties. The attribute each one observes is `attribute: 'x'`
- * when written, nothing when `attribute: false` or `state: true`, and otherwise the
- * property name lowercased. That is `ReactiveElement`'s own rule, which is why
- * `emptyLabel` answers to `emptylabel` and never to `empty-label`.
- * `static observedAttributes` is the platform's, used here by elements that are
- * configuration rather than components, such as `<ui-table-column>`, and it names
- * attributes directly.
+ * `static properties` is Lit's and it names properties. The attribute each one observes is
+ * `attribute: 'x'` when written, nothing when `attribute: false` or `state: true`, and
+ * otherwise the property name lowercased, so `emptyLabel` answers to `emptylabel`.
+ * `static observedAttributes` is the platform's, and it names attributes directly.
  *
  * `attributes: null` means the declaration exists but cannot be read, because of a
- * spread, a computed options object or a name from a constant. Null is not the same as
- * empty, and no tool may conclude an attribute is dead from a surface it could not
- * read.
+ * spread, a computed options object or a name from a constant. No tool may conclude an
+ * attribute is dead from it.
  *
- * The instance members are read too, for one question only, which is whether a field
- * covers a method of the same name. A field is installed with [[Define]], so it hides
- * the method rather than overriding it, and the call that reaches the field's value
- * fails far from the line that declared it. index.mjs resolves that across inheritance.
- * ADR-0115.
+ * The instance members are read too, to find a field that covers a method of the same name.
  *
  * @param {ts.ClassDeclaration} declaration
  * @param {ts.SourceFile} tree

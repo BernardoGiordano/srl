@@ -3,29 +3,16 @@ import { createAnalyticsRoot } from './analytics-root.js';
 /**
  * The micro-frontend that shares nothing with the shell.
  *
- * The import list above is one relative path and no bare specifiers at all. No Lit, no
- * signals, no template compiler, no dependency injection, no shell module of any kind.
- * `analytics-root.js` builds DOM with `document.createElement`, keeps its state in
- * ordinary variables, and would behave identically if it were React with its own bundler
- * and its own release train. Nothing in this folder resolves through the shell's import
- * map, which is what makes it genuinely deployable on its own.
+ * It imports one relative path and no bare specifier, so nothing in this folder resolves
+ * through the shell's import map. It would behave the same as React with its own bundler.
+ * `remotes/billing/` is the same-stack case.
  *
- * Compare `remotes/billing/`, which imports the shell's Lit, the shell's signals and two
- * of the shell's components. That is the easy case, and the one every micro-frontend demo
- * shows. Same framework, same version, same conventions, so "independent deployment"
- * costs nothing and proves nothing. This is the hard case.
+ * It receives the user's identity, permission to call an API as that user, the active locale
+ * and a way to navigate as arguments. The coupling is one mount path, one tag and one
+ * function call.
  *
- * It still needs four things it cannot have on its own. The user's identity, permission
- * to call an API as that user, the active locale, and a way to navigate. It receives all
- * four as arguments. That is the entire coupling, one mount path, one tag and one
- * function call, and it is the smallest coupling under which sharing the session is
- * possible at all.
- *
- * No token appears anywhere in this folder. `host.auth` offers an authorized `fetch` and
- * no way to obtain a credential, so this remote cannot leak one, log one or persist one.
- * Whether the shell is running `bff`, `memory` or `dpop` is invisible here and needs no
- * change here. The shell switching to `bff` for this example moved not one line of this
- * folder.
+ * `host.auth` offers an authorized `fetch` and no way to obtain a credential. Whether the
+ * shell runs `bff`, `memory` or `dpop` is invisible here.
  */
 
 /**

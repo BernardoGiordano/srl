@@ -23,37 +23,29 @@ export const warehouseRows = ({ signal }) =>
     .then((result) => result.rows);
 
 /**
- * The route table. Angular's `Routes`, with every kind of entry appearing once.
+ * The route table, like Angular's `Routes`, with every kind of entry appearing once.
  *
- *   eager          `component` on a class this module imported. Two of them: the
- *                  login screen and the not-found page, because a route table that
- *                  needs a network request to tell you a URL is wrong is worse than
- *                  one that costs two kilobytes.
- *   lazy           `load` resolving the class, Angular's `loadComponent`. Everything
- *                  else. No entry names a tag, because the class carries it.
+ *   eager          `component` on a class this module imported, for the login screen
+ *                  and the not-found page.
+ *   lazy           `load` resolving the class, like Angular's `loadComponent`. No entry
+ *                  names a tag, because the class carries it.
  *   layout         a parent with a component, such as `shell-layout` and the two
  *                  detail screens. It stays mounted while its children come and go.
- *   componentless  a parent with children and no component, such as `sales`,
- *                  `inventory` and `people`. It contributes a path prefix and nothing
- *                  else, which is what a section without a page of its own is.
- *   guarded        `canActivate`, once per section rather than once per leaf.
- *   headed         `head`, the document's title and `<meta>` tags for the route. The
- *                  login screen names its title, and a prerendered /login carries
- *                  it. ADR-0157.
- *   resolved       `resolve`, Angular's resolver. The warehouses route fetches its
- *                  rows before the page mounts, so the page never shows a loading
- *                  state. The service is already loaded, because `main.js` provides
- *                  it. ADR-0145.
+ *   componentless  a parent with children and no component, such as `sales`. It
+ *                  contributes a path prefix.
+ *   guarded        `canActivate`, once per section.
+ *   headed         `head`, the document's title and `<meta>` tags for the route. ADR-0157.
+ *   resolved       `resolve`, like Angular's resolver. The warehouses route fetches its
+ *                  rows before the page mounts. ADR-0145.
  *   redirect       a child with `path: ''`, because a section URL has to land
  *                  somewhere.
  *   remote         contributed by the manifest, mounted at a path prefix, and loaded
  *                  on first navigation into it.
- *   catch-all      last, as it must be, because first match wins.
+ *   catch-all      last, because first match wins.
  *
- * Nearly everything is a child of one route whose path is `''`, the shell, whose
- * `canActivate` is the only place `requireSession` appears. Scope guards sit on the
- * leaves that need more than a session and are an affordance rather than the boundary,
- * because the server enforces the same scope on every request. ADR-0065.
+ * Nearly everything is a child of the shell, one route whose path is `''` and whose
+ * `canActivate` is the only place `requireSession` appears. Scope guards on the leaves are an
+ * affordance, because the server enforces the same scope on every request.
  *
  * @returns {RouteDef[]}
  */
@@ -99,22 +91,15 @@ export function createRoutes() {
               canActivate: requireScope('sales:read'),
             },
             /*
-             * One customer, three modes, two routes. Creating is its own URL because
-             * there is no record to name. Reading and editing are the same URL, and
-             * `?edit=true` separates them, because a query change on a matched route
-             * is a re-render rather than a navigation, so the form the user is looking
-             * at becomes editable instead of being fetched again.
+             * One customer, three modes, two routes. Creating is its own URL because there is no record
+             * to name. `?edit=true` separates reading from editing, because a query change on a matched
+             * route re-renders and doesn't fetch again.
              *
-             * That puts the entitlement in two places rather than one.
-             * `customers/new` is still a guarded route, because a create has nothing
-             * to show a reader. `customers/:id` is guarded for reading, and the edit
-             * affordance inside it is what checks `sales:write`, because a query
-             * parameter cannot be a route guard. The server refuses the write either
-             * way, so the guard is usability and `example/server/api.mjs` is the
-             * boundary.
+             * A query parameter cannot be a route guard, so the screen checks `sales:write` for an edit.
+             * `example/server/api.mjs` refuses the write either way.
              *
-             * `customers/new` precedes `customers/:id` because they collide. `new`
-             * would otherwise bind as an id, and first match wins.
+             * `customers/new` precedes `customers/:id`, because first match wins and `new` would
+             * otherwise bind as an id.
              */
             {
               path: 'customers/new',
@@ -214,18 +199,12 @@ export function createRoutes() {
 /**
  * Let the customer form decide whether it may be left.
  *
- * Written here rather than as a method the router calls by name, because the question
- * belongs to the route. The same component behind a route that did not want the prompt
- * would not get one. The screen answers it, synchronously with `true` when there is
- * nothing unsaved and otherwise with a promise it resolves when the user has answered
- * the prompt it renders.
+ * The screen answers `true` when there is nothing unsaved, and otherwise a promise it
+ * resolves when the user has answered the prompt.
  *
- * The `import` is inside the guard on purpose. Naming the class at the top of this
- * module would fetch the form's code during startup and undo the `load` three lines
- * above it. By the time a level can be deactivated its module is already in the module
- * map, so this resolves from cache and costs a microtask. That buys a real `instanceof`,
- * which is what stops a renamed method from quietly turning the guard into "yes,
- * always".
+ * The `import` is inside the guard, because naming the class at the top of this module would
+ * fetch the form's code during startup. By the time a level can be deactivated its module is
+ * loaded. The real `instanceof` stops a renamed method from turning the guard into a yes.
  *
  * @type {import('@core/navigation/types.js').DeactivateGuard}
  */

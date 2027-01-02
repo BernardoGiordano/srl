@@ -89,10 +89,8 @@ project `srl new` wrote already has both, because its test runner installs them.
 `CHROME_PATH` names the Chrome to drive, and without it the build uses the first
 installation it finds.
 
-The build seals the fallback first, because the page can't start without its import map. It
-then serves the artifact, opens each route, waits for the `srl:navigation` measure and for
-the render to settle, and writes `public/<route>/index.html`. That document is the fallback
-with its `<app-root>` filled and a head of its own, under the same import map.
+Each route's document is written to `public/<route>/index.html`. It is the fallback with its
+`<app-root>` filled and a head of its own, under the same import map.
 [ADR-0148](../adr/0148-the-build-gets-a-document-stage.md) records the stage.
 
 ### Pages on a list
@@ -112,9 +110,7 @@ npx srl build --pages --proxy /api/=http://127.0.0.1:8001
   any route that breaks a rule below.
 - The renderer that asks is the one that renders, so a list works the same with Chrome and
   [in Node](#without-chrome).
-- On a small test application a page takes about 20 ms in Node. In Chrome it takes about 80 ms,
-  because Chrome also loads each document once. A build holds every document in memory until the
-  last one is rendered.
+- A build holds every document in memory until the last one is rendered.
 
 `srl pages` prints the list of a finished build. `--json` gives each page's route, its params
 and the pattern of its route.
@@ -318,8 +314,7 @@ npx srl prerender --artifact dist/web --out /srv/site --pages \
 
 `--record` is required, because it keeps the list. While everything the list read answers as
 before, the list is the same one, and nothing starts the application. A refresh that finds
-nothing changed asks each read once. With 1,000 pages that takes 0.2 s on one machine, where
-rendering them takes 13 s.
+nothing changed asks each read once.
 
 - A list that fails changes nothing for its route. Its pages keep their documents and aren't
   rendered again. The other routes go on, and the command exits 1. So an API that is down, or
@@ -338,22 +333,14 @@ rendering them takes 13 s.
 ### Checking a refreshed host
 
 A refreshed document differs from the artifact, so check the host with
-`srl verify-http --refreshed` ([Checking a host](delivery.md#checking-a-host)). The artifact
-doesn't know the pages a refresh added. `--pages` asks the application for them, and checks
-that the host has a document for each page on the list and none for a page that left it.
-
-```bash
-npx srl verify-http dist/web https://example.com --refreshed --pages \
-  --proxy /api/=https://example.com
-```
-
-A route you added with `--route` alone is on no list, so open that page yourself.
+`srl verify-http --refreshed`, and with `--pages` when refreshes follow a list
+([Checking a host](delivery.md#checking-a-host)). A route you added with `--route` alone is on no list, so open that page yourself.
 
 ## Without Chrome
 
 `--renderer node` renders the routes in Node, for `srl build` and `srl prerender`. It runs
-the same chunks over a DOM of the toolchain's own. On santella.dev's 54 routes it takes 2.5 s
-and 160 MB, and Chrome 4.9 s and 475 MB.
+the same chunks over a DOM of the toolchain's own, in about half the time and a third of the
+memory.
 
 ```bash
 npx srl prerender --artifact dist/web --out /srv/site --route /blog \
@@ -394,21 +381,9 @@ Everything else here is stable, which is `srl build` with `--prerender` and `--p
 
 ### The server
 
-```js
-import { serveArtifact } from '@srljs/cli/server/host.mjs';
+Add `render: true` to [the server in Node](delivery.md#in-node).
 
-const site = await serveArtifact({
-  artifactRoot: 'dist/web',
-  origin: 'https://example.com',
-  upstreams: ['/api/=http://127.0.0.1:8001'],
-  render: true,
-  port: 8080,
-});
-
-process.once('SIGTERM', () => void site.close());
-```
-
-This is the whole server. It sends the files and the prerendered documents with their
+It sends the files and the prerendered documents with their
 headers, forwards `/api/`, and renders a page for each other URL.
 [In Node](delivery.md#in-node) explains the options it shares with a host of files. `srl new`
 lists `@srljs/cli` where a production install leaves it out, so read
@@ -443,7 +418,7 @@ pages come, so a quiet site runs one.
 | `queue` | 128 | How many pages may wait for a thread. The next one is a 503. |
 | `memory` | 256 | How many MB of heap a thread may use. |
 
-On a server with 1 GB the default is one thread. On santella.dev's pages one thread answers
+On a server with 1 GB the default is one thread. On one site's pages one thread answers
 about 190 pages a second and keeps the process under 250 MB. Four answer 520 in about 600 MB.
 Plan memory for one thread more than `threads`, because a new one loads before the old one
 ends.
@@ -455,7 +430,8 @@ ends.
 - If a lazy chunk fails, a new thread takes over within a few seconds. Pages that need the chunk
   answer 500 until then.
 - A page that holds its thread for 2 seconds without yielding loses it. The pages beside it are
-  rendered again on a new thread. The page itself gets one more try alone, then a 500.
+  rendered again on a new thread. The page itself gets one more try alone, then a 500. Look
+  for `a page held it` in the log.
 - A thread that holds on to memory, runs out of it or exits is replaced too. The pages on it
   aren't lost.
 - A visitor who leaves ends their page, and its reads.
@@ -501,17 +477,8 @@ The server's log has a line for each load that failed and each thread that stopp
   abort, and it can start no others. A page that polls starts again in the browser.
 - An answered page leaves memory, so a thread's memory follows the pages it is rendering.
 
-A server sees cookies and no `localStorage`. Keep the saved theme and language in cookies,
-and its pages start with them.
-
-```js
-import { configurePreferences, createCookieStorage, startApplication } from '@srljs/core';
-
-await startApplication({
-  configure: () => configurePreferences({ storage: createCookieStorage() }),
-  // …
-});
-```
+A server sees cookies and no `localStorage`. Keep the saved theme and language in cookies
+with [`createCookieStorage()`](preferences.md), and its pages start with them.
 
 ### State that visitors share
 
@@ -554,7 +521,5 @@ renderer and the reasons.
 
 | In the server | What to do |
 |---|---|
-| A page that computes for more than 2 seconds at a stretch answers 500. | Compute it ahead, or in the API. |
 | A page whose thread stops is rendered again with the cookies its visitor sent. A cookie an upstream set in the first try is lost. | Let your API accept the session it has just replaced for a few seconds, as concurrent reads need anyway. |
-| A page that never yields delays the pages beside it by about 3 seconds, each time somebody asks for it. | Look for `a page held it` in the log, and fix the page. |
 | A server whose modules alone fill half of `memory` starts a new thread every 5 seconds. | Raise `memory`. |

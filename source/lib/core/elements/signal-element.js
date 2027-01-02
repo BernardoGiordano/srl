@@ -98,7 +98,8 @@ export class SignalElement extends LitElement {
    * by `#adoptShadowedFields`.
    *
    * The check needs a live instance, because a class extending HTMLElement can't be
-   * constructed before `define`. `cli/project-model/` reports the same mistake
+   * constructed before `define`. A pattern over the class source can't tell a field from
+   * an assignment inside a method. `cli/project-model/` reports the same mistake
    * statically, at its line.
    */
   #assertNoHiddenMembers() {

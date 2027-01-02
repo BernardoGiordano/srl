@@ -12,11 +12,8 @@ import '@components/inputs/ui-combobox.js';
 /**
  * `ui-field`, against both kinds of control it understands.
  *
- * The native case is the easy half and is here mostly as the control. If a plain
- * `<input>` did not work there would be no reason to trust the other one. The
- * combobox case is why the element exists. ADR-0011 records the four separate
- * frictions a screen hits wiring one by hand, and each of them is an assertion
- * below.
+ * The native case is the control. The combobox case is why the element exists, and
+ * each friction a screen hits wiring one by hand is an assertion below. ADR-0028.
  */
 
 /** @param {HTMLElement} element */

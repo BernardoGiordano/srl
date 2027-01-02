@@ -7,7 +7,7 @@
  *
  * - A carried host keeps showing its earlier render until it may connect. ADR-0150.
  * - A host that connects keeps its authored nodes and the views its mounts placed, and
- *   renders the rest again. ADR-0143.
+ *   renders the rest again. ADR-0150.
  *
  * `@core/elements/carried.js` holds what only a prerendered page needs, which is the
  * routed chain, the visitor's input and the marks a loss leaves. Its document loads that
@@ -186,7 +186,7 @@ export function mayConnect(host, resume) {
  * projection where its own markers end. ADR-0141.
  *
  * A host that already carries the mark holds its own earlier render, because it was
- * serialized or cloned after rendering. ADR-0143.
+ * serialized or cloned after rendering. ADR-0150.
  *
  * - The children of the host's own markers are authored content.
  * - The children of a mount point wait for the first render to draw the same mount
@@ -293,7 +293,7 @@ export function restoreViews(host) {
  * is, and one a snapshot carried may then connect. ADR-0150.
  *
  * The container is marked, so a snapshot of the page names its mount points, and a host
- * that takes over keeps the view on screen until its mount places again. ADR-0143.
+ * that takes over keeps the view on screen until its mount places again. ADR-0150.
  *
  * @param {Element} container
  * @param {Element} view

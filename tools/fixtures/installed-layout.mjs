@@ -1,20 +1,14 @@
 /**
  * The layout a consumer gets, installed from the tarballs this repository would publish.
+ * ADR-0067, ADR-0098.
  *
- * `@srljs/core` and `@srljs/cli` are real directories under `node_modules`, the
- * project is the working directory, and `@srljs/core/lib/...` is a resolver question
- * rather than a relative path. Nothing in the checkout has that shape, and the difference
- * has broken the build before. ADR-0067, ADR-0068.
+ * `npx @srljs/cli new my-app` runs the CLI from npx's own install and writes the project into
+ * the working directory, and `npm install` inside it installs what its `package.json`
+ * declares. The fixture does the same in two steps. `launch()` installs the pair into a
+ * launcher directory, and `srl()` with `prefix` runs its bin from there. `install()` then
+ * installs the project from its own manifest. ADR-0122.
  *
- * A consumer starts with `npx @srljs/cli new my-app`, which runs the CLI from npx's own
- * install and writes the project into the working directory. Then `npm install` inside
- * the project installs what the scaffolded `package.json` declares. The fixture does
- * the same in two steps. `launch()` installs the pair into a launcher directory, which
- * stands in for npx's install, and `srl()` with `prefix` runs its bin from there.
- * `install()` then installs the project from its own manifest. ADR-0122.
- *
- * Two callers need it, the packaged-install probe and the editor conformance run, so
- * the packing, installation and local-bin invocation live here. ADR-0098.
+ * The packaged-install probe and the editor conformance run both use it. ADR-0098.
  */
 
 import { execFile } from 'node:child_process';

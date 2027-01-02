@@ -97,18 +97,10 @@ npx --no-install srl serve --app web \
   --proxy /auth/=http://127.0.0.1:8001
 ```
 
-The prefix stays in the forwarded request path. Status and headers pass
-through. This setup lets a cookie session use the same origin in development
-and deployment. A WebSocket under a proxied prefix is forwarded as well, so
-the page opens it on its own origin, as it does behind a reverse proxy.
-`srl build --prerender` takes the same `--proxy` and forwards only GET and
-HEAD, so a prerendered page reads the API without writing to it.
-
-The development server binds 127.0.0.1. `--host 0.0.0.0` makes it reachable
-from other machines on the network, such as a phone. It answers requests
-addressed to `localhost`, `*.localhost` and IP addresses, and refuses any other
-Host, proxied paths included. Add a hostname with `--allowed-host`, which
-repeats.
+A WebSocket under a proxied prefix is forwarded too. The server binds 127.0.0.1, and
+`--host` and `--allowed-host` open it to other names. The
+[delivery guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/delivery.md)
+explains both.
 
 ## Application layout and types
 
@@ -177,22 +169,6 @@ says when each fits and when none does.
 `srl preview --artifact dist/web` serves the artifact on your machine. In production,
 `serveArtifact()` is the same host in a Node server of your own. Each file goes out with the
 cache policy and the content security policy its `artifact.json` names.
-
-```js
-import { serveArtifact } from '@srljs/cli/server/host.mjs';
-
-const site = await serveArtifact({
-  artifactRoot: 'dist/web',
-  origin: 'https://example.com',
-  upstreams: ['/api/=http://127.0.0.1:8001'],
-  port: 8080,
-});
-
-process.once('SIGTERM', () => void site.close());
-```
-
-`srl new` lists this package under `devDependencies`. Move it to `dependencies` for a server
-of your own, because `npm ci --omit=dev` leaves it out otherwise.
 
 The [delivery guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/delivery.md#serving-the-artifact)
 lists its options and has the nginx rule for a host of files.

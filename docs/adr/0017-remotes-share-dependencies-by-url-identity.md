@@ -12,7 +12,7 @@ Bundler-based hosts often allow per-remote dependency versions. Here that would 
 
 ## Decision
 
-Module identity is URL identity, so one `lit` URL means one instance. The page's import map declares the shared specifiers, and a remote may only use those. The manifest supplies locations and each artifact's styles, templates and locales. The import map pins module digests, and asset records carry stylesheet and template digests.
+Module identity is URL identity, so one `lit` URL means one instance. The page's import map declares the shared specifiers, and a remote may only use those. The manifest supplies locations and each artifact's styles, templates and locales. The import map pins the digest of every one of those files, modules included (ADR-0129).
 
 ## Consequences
 

@@ -1,18 +1,11 @@
 /**
- * What "filtered" means, in the one place both sides of a filter can read it.
+ * What "filtered" means, for both sides of a filter.
  *
- * `ui-dynamic-filter` produces filter descriptors and `ui-table` applies them, and
- * the two deliberately do not import each other. A screen wires them together with
- * one assignment, and either can be replaced without touching the other.
+ * `ui-dynamic-filter` produces filter descriptors and `ui-table` applies them. The two do not
+ * import each other, and a screen wires them together with one assignment. This holds what
+ * they share, which is `ANY_COLUMN`, the three match modes and the row comparison.
  *
- * The vocabulary lives here, meaning `ANY_COLUMN`, the three match modes and the
- * row comparison itself. A contract private to the table is a contract a rule
- * cannot express. Inside the table, `'*'` would be a string screens have to know,
- * `equals` could not be asked for, and a `daterange` rule would match nothing
- * unless the screen wrote a predicate by hand.
- *
- * It imports nothing and touches no DOM, so a third filter surface gets the same
- * meaning of "matches" for free, and testing it needs no render pass.
+ * It imports nothing and touches no DOM.
  */
 
 /**

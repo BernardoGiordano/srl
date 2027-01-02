@@ -8,18 +8,14 @@ import { defineComponent } from '@core/elements/component.js';
  */
 
 /**
- * A breadcrumb trail, driven by data rather than by markup.
+ * A breadcrumb trail, driven by data.
  *
  *     <ui-breadcrumb [.items]="trail" label="{{ t('app.breadcrumb') }}"></ui-breadcrumb>
  *
- * Data rather than slots, because a trail is derived from the route, a navigation
- * model or a record's ancestors. Expressing that as markup means an `*for` at every
- * call site plus the same three mistakes each time, which are the last step linking
- * to the page you are already on, a separator that is a real character a screen
- * reader reads out, and a missing `aria-current`.
+ * A trail is derived from the route, a navigation model or a record's ancestors. This
+ * element hides the separator from a screen reader and sets `aria-current`.
  *
- * The last item is never a link, whatever the data says, because that is what
- * makes it the current page rather than an option.
+ * The last item is never a link, whatever the data says, because it is the current page.
  */
 export class UiBreadcrumb extends SignalElement {
   static properties = {

@@ -1,28 +1,21 @@
 /**
- * A `@web/test-runner` configuration for an srl application, so its component tests
- * run the way this repository runs its own.
+ * A `@web/test-runner` configuration for an srl application. ADR-0126.
  *
  *   // web-test-runner.config.mjs
  *   import { testRunnerConfig } from '@srljs/cli/testing/web-test-runner.mjs';
  *
  *   export default testRunnerConfig({ app: 'web' });
  *
- * Tests run in Chrome against the source files the browser loads, with no transform.
- * The runner serves the repository root, where the library sits under
- * `node_modules/@srljs/core/` and the application under `web/`. A deployed page sees
- * the library at `/lib/` and the application at `/`, and `srl serve` adds the installed
- * packages the import map names, at `/npm/`. The middleware rewrites the
- * first shape into the second with `resolveMount` from `cli/origin/`, the rule every
- * srl origin resolves with, so a root-absolute URL in application code resolves in a
- * test as it does in production. ADR-0075, ADR-0126.
+ * Tests run in Chrome against the source files the browser loads, with no transform. The
+ * runner serves the repository root, and the middleware rewrites the URLs of a deployed page
+ * into it with `resolveMount` from `cli/origin/`. A root-absolute URL in application code
+ * then resolves in a test as it does in production. ADR-0075.
  *
  * The page carries the application's own import map, read from its `index.html`, and
- * one entry more, `@srljs/core/testing/harness.js`, the name `exports` gives the
- * published test harness. A test imports the harness under that name in both shapes.
+ * one entry more, `@srljs/core/testing/harness.js`, the published test harness.
  *
- * `@web/test-runner` is the project's dependency rather than the CLI's, so a project
- * without browser tests installs no browser tooling. Building this configuration
- * loads the runner's default reporter alongside its admission reporter.
+ * `@web/test-runner` is the project's dependency, so a project without browser tests installs
+ * no browser tooling.
  *
  * The runner binds every interface whatever its `hostname`, and serves the whole
  * repository. The first middleware answers only a loopback peer, admits Host the way

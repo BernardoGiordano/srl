@@ -1,42 +1,20 @@
 /**
  * What source delivery announces to the runtime, which is the checked-in
- * `app.manifest.json` plus the template list the runtime otherwise has no way to
- * learn while a developer works.
+ * `app.manifest.json` plus the list of templates.
  *
- * The counterpart of `templateAnnouncement` in `build.mjs`, and here beside it for
- * that reason. Same manifest key, same runtime step, same `prefetchTemplates`. The
- * two differ only in where the list is read from, an artifact the build just emitted
- * or `cli/project-model/` over the source on disk.
+ * `templateAnnouncement` in `build.mjs` writes the same `templateFiles` key for an artifact.
+ * Here the list comes from `cli/project-model/` over the source on disk. Without it the
+ * browser discovers each template from the module that just arrived, one round trip at a
+ * time. ADR-0081.
  *
- * `startApplication`'s third step warms the template cache from whichever key
- * `app.manifest.json` carries, and without this only a built artifact carries one.
- * `cli/delivery/build.mjs` writes `templateFiles` from what it emitted. A source
- * manifest with no such key skips the step, and every template is discovered the
- * slow way, where a chunk's module body runs, learns its own template URL, awaits
- * it, and only then does the next module body run. Nine components in a row is nine
- * round trips in a row, on every reload. ADR-0081.
+ * A Remote's markup is announced on that Remote's own entry. The router runs the Remote's
+ * guard before `prepareRemote`, and a shell that prefetched the markup would spend the
+ * request the guard exists to refuse. A template belongs to the Remote whose entry module it
+ * sits beside.
  *
- * It is not a development-only key and not a second runtime path. The browser cannot
- * tell which module computed the list it was handed. The bundler reads it off the
- * artifact it just emitted, this reads it off `cli/project-model/`, and
- * `prefetchTemplates` is the same function either way. One list and two producers is
- * also what makes a delivery bug show up while editing rather than at build.
- *
- * A Remote's markup is announced on that Remote's own entry and nowhere else, the
- * way the build announces it through
- * `templateAnnouncement(templateOutput, publicationBase)`. The shell must not
- * prefetch a Remote's templates, because the router runs the Remote's guard before
- * `prepareRemote` and a shell that had already fetched the markup would have spent
- * the request the guard exists to refuse. A template is attributed to the Remote
- * whose entry module it sits beside.
- *
- * It declines by returning null, which streams the file on disk unchanged, and never
- * by failing the request. Three cases reach that, and none should cost a developer
- * their server. The application configured `templateBundle` by hand, in which case
- * the runtime seeds from the bundle and a list beside it would be dead weight. The
- * project model threw, which mid-edit is an ordinary thing for a half-typed module
- * to do. Or `typescript` is not installed, which is why the model is imported lazily
- * and a server that depends on this still starts on a fresh clone.
+ * It returns null, which streams the file on disk unchanged, when the application configured
+ * `templateBundle` by hand, when the project model threw on a half-typed module, and when
+ * `typescript` is not installed. The model is imported lazily for that last case.
  */
 
 import { createHash } from 'node:crypto';
@@ -100,22 +78,16 @@ function announce(source, urls) {
 /**
  * The announcer for one application, ready to be an origin's `transform`.
  *
- * `file` is what a caller compares the resolved path against; `representation` is
+ * `file` is what a caller compares the resolved path against. `representation` is
  * what to send instead of the file's own bytes, or null to send those.
  *
- * It carries an `ETag` of its own because the origin's is built from the file on
- * disk and this body is not that file. The manifest a browser is handed is one the
- * project model contributed to, and stat cannot speak for the second half. Hashing
- * the bytes can, which is the difference between the one generated document on the
- * page being a whole body on every reload and being a 304 like everything else.
+ * It carries an `ETag` hashed from its own bytes, because the origin's is built from the
+ * file on disk.
  *
- * The model is rebuilt per request rather than cached against a watcher. It costs
- * 5 ms warm, because `cli/project-model/parse.mjs` caches each parse by path, size
- * and mtime, so a rebuild after one edit re-parses one file. A cache with no
- * invalidation rule is the thing that would eventually announce a template a
- * developer deleted ten minutes ago. The first build is the expensive one, almost
- * all of it importing the TypeScript compiler, which is why `warm()` exists and
- * why a build in flight is shared rather than started twice.
+ * The model is rebuilt per request. That costs 5 ms warm, because
+ * `cli/project-model/parse.mjs` caches each parse by path, size and mtime. The first build
+ * imports the TypeScript compiler, so `warm()` starts it early and a build in flight is
+ * shared.
  *
  * @param {{ name: string, dir: string }} app
  * @param {(format: string, ...values: string[]) => void} log

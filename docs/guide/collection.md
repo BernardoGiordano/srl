@@ -28,9 +28,6 @@ classes. State appears in `data-*` attributes so CSS can respond to it.
 | `ui-combobox` | Searchable selection, chips, keyboard behavior, and a form-control interface. |
 | `ui-field`, `ui-form-error` | Labels, values, field errors, and container errors. |
 
-The internal `open-panel.js` module gives menus, comboboxes, and column
-choosers consistent placement, Escape and outside-pointer dismissal, and focus
-return. `filter-descriptor.js` gives filters and tables one matching vocabulary.
 Elements use standard text keys for their own controls; applications supply
 labels for their data.
 
@@ -188,16 +185,3 @@ array dirty, even if the final row count matches its starting count. Let
 Native inputs work directly. A custom control implements the
 `FormControl` interface in `source/components/inputs/form-control.js`.
 `ui-combobox` does so for code values and focus handling.
-
-The example customer screen reads view, edit, and create mode from its URL.
-It keeps one form mounted, disables it in view mode, and checks write scope
-before editing. A route `canDeactivate` guard asks about unsaved changes
-when the user leaves the screen.
-
-## What belongs in the collection
-
-A shared element depends only on library modules or other shared elements.
-It receives content through properties, attributes, or projection. Its
-interaction text comes from standard keys, while application-specific labels
-come from the caller. Pages, routes, and application services stay in the
-application.

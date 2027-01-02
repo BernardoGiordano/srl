@@ -5,17 +5,15 @@ import { assert, mount, present, settled, unmountAll } from '../harness.js';
 /** @import { ElementUpdate, UpdateRecord } from '@core/diagnostics/types.js' */
 
 /**
- * Replacing a component's JavaScript in a page that is already running it.
+ * Replacing a component's JavaScript in a page that is already running it. ADR-0113.
  *
- * `customElements.define` is permanent, so the tag keeps the class it was registered
- * with and the edit moves into that class instead. Each test here is about the line
- * between the two. A method body is behaviour and can move, while a field, a base class
- * and a reactive property are identity and cannot. Identity is checked before anything
- * is written, so a refused edit leaves the page exactly as it was. ADR-0113.
+ * `customElements.define` is permanent, so the tag keeps its class and the edit moves into
+ * that class. A method body can move. A field, a base class and a reactive property cannot.
+ * Identity is checked before anything is written, so a refused edit leaves the page as it
+ * was.
  *
- * The subject is a real module, imported twice. `revisable-component.js` branches on
- * the revision query the replacement path adds, which is what makes the second
- * evaluation a genuinely different class rather than the same bytes again.
+ * `revisable-component.js` is imported twice and branches on the revision query, so the
+ * second evaluation is a different class.
  */
 
 const FIXTURE = new URL('../fixtures/revisable-component.js', import.meta.url).href;

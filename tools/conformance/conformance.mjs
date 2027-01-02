@@ -3,11 +3,8 @@
  *
  *   node tools/conformance/conformance.mjs --report conformance.md
  *
- * Packaging proves the artifact's layout and the Plugin Verifier proves the plugin loads.
- * Neither proves that installing it makes an editor start the project's own toolchain and
- * answer with it. This installs the packed extension into a real editor, drives the
- * shared scenarios through the editor's own providers, and writes one parity report over
- * every editor it could reach.
+ * This installs the packed extension into a real editor, drives the shared scenarios through
+ * the editor's own providers, and writes one parity report over every editor it could reach.
  *
  * VS Code runs by default, at the minimum version `engines.vscode` claims and at
  * current stable. WebStorm needs an installed, licensed IDE, so it is opt-in behind

@@ -8,17 +8,13 @@ import { assert, mount, present, settled, unmountAll } from '../harness.js';
 /** @import { ElementUpdate, UpdateRecord } from '@core/diagnostics/types.js' */
 
 /**
- * Replacing a template's markup in a page that is already rendering it.
+ * Replacing a template's markup in a page that is already rendering it. ADR-0111.
  *
- * What makes this worth a suite of its own is what has to survive. A reload is
- * always available and always correct; the only reason to revise a template
- * instead is that the host keeps being the same object, so a form half filled in,
- * a store already fetched and a signal already true are all still there after the
- * edit. Every test below asserts a survival as well as the new markup.
+ * The host stays the same object, so a half-filled form, a fetched store and a signal all
+ * survive the edit. Every test asserts a survival as well as the new markup.
  *
- * Templates are seeded rather than fetched, except where the test is about a
- * request: seeding puts source in the same cache a fetch fills, so the compile
- * path under test is the production one. ADR-0111.
+ * Templates are seeded, except where the test is about a request. Seeding fills the cache a
+ * fetch fills, so the compile path under test is the production one.
  */
 
 let serial = 0;

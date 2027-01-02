@@ -17,33 +17,20 @@ import { isFormControl, isNativeControl } from './form-control.js';
  *       <input id="cf-email" type="email" class="…" />
  *     </ui-field>
  *
- * It replaces the label, the error paragraph, the three ARIA attributes tying
- * them together, and the three bindings that wire a control to its state. That is
- * 21 lines of markup per field, measured. The screen writes the control and the
- * label.
+ * The control is projected, so the caller writes it and Tailwind reaches it. ADR-0028. A
+ * native `<input>`, `<textarea>` or `<select>` needs nothing, and anything else implements
+ * `FormControl` from `form-control.js`.
  *
- * The control stays the caller's. It is projected rather than generated, so the
- * caller writes the element they already know how to write and Tailwind reaches
- * it. ADR-0028. A native `<input>`, `<textarea>` or `<select>` needs nothing, and
- * anything else implements `FormControl` from `form-control.js`. That is how
- * `ui-combobox` becomes usable as a form field despite holding options rather than
- * a code.
+ * The wiring is an `effect` and two listeners, because this element did not render the
+ * control. It is idempotent and re-runs after every update, since a control behind an `*if`
+ * in the caller's markup is a different element after it comes back.
  *
- * The wiring is an `effect` and two listeners rather than template bindings,
- * because the control is a node this element did not render. It is idempotent and
- * re-runs after every update, since a control behind an `*if` in the caller's
- * markup is a different element after it comes back.
+ * Disabled comes from the field, so this element has no `disabled` attribute. ADR-0007. The
+ * host publishes `data-disabled` so the label and the error can be dimmed with it.
  *
- * Disabled comes from the field, so this element has no `disabled` attribute.
- * ADR-0007. A native control gets its `disabled` property set, a custom one gets
- * `setDisabled`, and the host publishes `data-disabled` so the label and the error
- * can be dimmed with it.
- *
- * The field carries an error code and the sentence is resolved here. The
- * collection's own validator codes come from standard text under `ui.field.*`, so
- * an application gets sentences without configuring anything. Codes an
- * application's server invents, such as the example's `taken`, come in through
- * `messages`. Neither path ships prose from this file.
+ * The field carries an error code and the sentence is resolved here. The collection's own
+ * validator codes come from standard text under `ui.field.*`. Codes an application's server
+ * invents come in through `messages`.
  */
 export class UiField extends SignalElement {
   static properties = {
@@ -313,13 +300,11 @@ export class UiField extends SignalElement {
  *     if (!this.form.markSubmitted()) return void focusInvalidField(this, this.form);
  *
  * The server's answer wins over a client rule, because a 422 is about a value the
- * user has just been told is fine and is the more surprising of the two.
+ * user has just been told is fine.
  *
- * `invalidPath` rather than `firstInvalid`, because the two disagree on exactly
- * one answer and it is the one a group-level rule produces. `firstInvalid` says
- * `''` both for "nothing is wrong" and for "the group itself is", where
- * `invalidPath` says `null` for the first. A path of `''` is a `ui-form-error`
- * with no name, which is the message for a rule that belongs to no single control.
+ * It reads `invalidPath`, which says `null` for "nothing is wrong" and `''` for a rule of the
+ * form itself. `firstInvalid` says `''` for both. A path of `''` is a `ui-form-error` with no
+ * name.
  *
  * @param {ParentNode} root Where to look, usually the screen itself.
  * @param {FormGroup<any>} group
@@ -342,10 +327,8 @@ export function focusInvalidField(root, group) {
 }
 
 /**
- * Duck-typed rather than an `instanceof UiFormError`, so that this module does
- * not import the element that renders a container's error and the element does
- * not have to avoid importing this one. ADR-0011 makes the same trade for
- * `FormControl`.
+ * Duck-typed, so that this module does not import the element that renders a
+ * container's error, and that element may import this one.
  *
  * @param {Element} candidate
  * @returns {boolean}

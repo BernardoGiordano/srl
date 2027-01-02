@@ -1,60 +1,32 @@
 /**
- * The development server. One adapter over `cli/origin/`, plus the things a
- * development server has that no other origin does.
- *
- * Zero dependencies, so `npm start` works on a fresh clone, and not a dependency of
- * the application. Any static server that can mount two directories on one origin
- * serves the same folders with no Node at all. The template announcement below is
- * the one thing that wants a parsed project. It imports the model lazily and
- * declines rather than failing when it cannot, so a clone with no `node_modules`
- * still gets a server, one round trip per template slower.
+ * The development server, an adapter over `cli/origin/`. ADR-0075.
  *
  *   node cli/dev/serve.mjs --app example --proxy /api/=http://127.0.0.1:8001
  *
- * Everything about the layout but the application is fixed, because the URLs are baked
- * into each application's import map and into the deployment.
+ * It has no dependencies, so `npm start` works on a fresh clone. Only the template
+ * announcement wants a parsed project. It imports the model lazily and declines when it
+ * can't, which costs a round trip per template.
  *
- * The mounts, the traversal refusal, the directory index and the history fallback
- * live in `cli/origin/index.mjs`, which the benchmark origin and the artifact test
- * origin serve through as well. ADR-0075. What is here is the part that is only
- * true of development.
- *
- *   updates       what changed on disk, as the URL the browser knows it by, so an
- *                 edited `.html` file is re-rendered into the hosts showing it and
- *                 only the edits that need one cost a reload. `cli/dev/updates.mjs`
- *                 owns the watching, the batching and the delivery; this file owns
- *                 the decision to start one. Injected into the response and never
- *                 into the file, so the bytes this server sends and the bytes
- *                 nginx sends are the same in production.
- *   --proxy       forwards a URL prefix to a backend instead of serving it from
- *                 disk, which lets an application with an API develop on one
- *                 origin, the arrangement it is deployed into, rather than on two.
- *                 Upgrades under the prefix are forwarded too, so a WebSocket
- *                 opens on the page's own origin. `cli/origin/forwarding.mjs`
- *                 owns the rule, which the prerender shares. ADR-0134, ADR-0149.
- *   templates     `app.manifest.json` is announced with `templateFiles`, computed
- *                 from `cli/project-model/` the way the build computes it from
- *                 what it emitted. Same manifest key, same runtime step, same
- *                 `prefetchTemplates`. The only difference between development and
- *                 production is which module wrote the list.
- *                 `cli/delivery/source-manifest.mjs`.
+ *   updates       what changed on disk, as the URL the browser knows it by.
+ *                 `cli/dev/updates.mjs` owns the watching, the batching and the
+ *                 delivery. Its tag goes into the response and never into the file.
+ *   --proxy       forwards a URL prefix to a backend, upgrades included, so an
+ *                 application develops on one origin. `cli/origin/forwarding.mjs`
+ *                 owns the rule. ADR-0134, ADR-0149.
+ *   templates     `app.manifest.json` is announced with `templateFiles`, as a built
+ *                 artifact's is. `cli/delivery/source-manifest.mjs`.
  *   styles        an empty `<style type="text/tailwindcss" data-source="src/app.css">`
- *                 is filled with that stylesheet, so the browser compiler reads the
- *                 file the build compiles. `cli/dev/tailwind-source.mjs`. ADR-0137.
- *   revalidation  `no-cache` rather than the origin's `no-store` default, which
- *                 turns a reload's forty module bodies and fifty templates into
- *                 304s. `cli/origin/` sends the `ETag` and answers the
- *                 `If-None-Match`, and what is stated here is only that the
- *                 browser is allowed to ask. ADR-0081.
- *   packages      each installed package the import map names, at `/npm/<package>/`,
- *                 so a browser dependency needs no copy in the application. ADR-0172.
- *   reach         127.0.0.1 unless `--host` names another address, and the
- *                 origin's Host admission ahead of every route, the proxy
- *                 included. `--allowed-host` adds a hostname. ADR-0131.
+ *                 is filled with that stylesheet. `cli/dev/tailwind-source.mjs`. ADR-0137.
+ *   revalidation  `no-cache` in place of the origin's `no-store` default, so a reload
+ *                 gets 304s. ADR-0081.
+ *   packages      each installed package the import map names, at `/npm/<package>/`.
+ *                 ADR-0172.
+ *   reach         127.0.0.1 unless `--host` names another address, with the origin's
+ *                 Host admission ahead of every route. `--allowed-host` adds a
+ *                 hostname. ADR-0131.
  *
- * `serveApplication` is the seam. It takes an application and its proxies and
- * returns a bound origin, so the behaviour below is assertable in-process rather
- * than by spawning this file and parsing its stdout.
+ * `serveApplication` takes an application and its proxies and returns a bound origin, so a
+ * test runs it in-process.
  */
 
 import { realpathSync } from 'node:fs';
@@ -150,20 +122,11 @@ export async function serveApplication(options) {
       allowedHosts: options.allowedHosts ?? [],
 
       /**
-       * Revalidation rather than the origin's `no-store`.
+       * Revalidation in place of the origin's `no-store`, which would send every module and
+       * template whole on each reload. `no-cache` keeps the entry and asks before each use.
        *
-       * `no-store` is the safe default for an origin that knows nothing about its
-       * caller, and it is the wrong one here. It deletes the browser cache, so the
-       * second reload costs exactly what the first did, every module and every
-       * template as a whole body. `no-cache` keeps the entry and requires the
-       * browser to revalidate it before use, which is a 304 for everything the
-       * developer did not touch and a 200 for the file they did.
-       *
-       * The stale-module failure `no-store` guards against needs the validator to
-       * lie, and the validator is built from size and mtime, so an edit changes at
-       * least one of them. A checkout that restores an old mtime at an identical
-       * size is the residue, and it is a `touch` away. That is a trade worth making
-       * for the two thirds of a reload this returns.
+       * The validator is built from size and mtime. A checkout that restores an old mtime at an
+       * identical size is missed until the file is touched.
        */
       headers: () => ({ 'Cache-Control': 'no-cache' }),
 

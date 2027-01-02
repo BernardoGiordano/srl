@@ -1,16 +1,11 @@
 /**
  * Every workload, in one table.
  *
- * A workload is a record, not a function, so that adding one is a table entry and
- * reading the suite is reading a list. The browser ones name a module the page
- * imports and one export in it; the Node ones carry their own `run`. Nothing else
- * distinguishes them, which is what lets the runner treat "compile a template" and
- * "time the typecheck" the same way.
+ * A workload is a record. The browser ones name a module the page imports and one export in
+ * it, and the Node ones carry their own `run`.
  *
- * The workloads this harness does not implement yet are named in `PENDING` below
- * rather than left to be noticed later. A gate that silently covers less than its plan
- * says is worse than one that reports the gap, because the gap is what the next reader
- * needs.
+ * `PENDING` below names the workloads this harness does not implement yet, so the gate
+ * reports the gap.
  */
 
 import { EDITOR_WORKLOADS } from './node/editor.mjs';
@@ -275,7 +270,7 @@ const COLLECTION_WORKLOADS = [
     id: 'collection/table-sticky-realistic',
     suite: 'collection',
     // `sticky` is a count per edge, so this is four sticky columns, as the
-    // worst case below is twelve. The old title said two and measured four.
+    // worst case below is twelve.
     title: 'Eight columns, four sticky, 1,000 rows',
     module: 'collection.js',
     export: 'table_sticky',

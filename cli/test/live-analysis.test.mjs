@@ -184,7 +184,7 @@ void test('the stdio server answers a request before the validation it queued', 
     // documents were queued for validation and has to come back before their
     // diagnostics do. What that
     // costs in milliseconds is the editor workload's question, measured against a fixture
-    // over a hundred samples rather than asserted once here. ADR-0096.
+    // over a hundred samples rather than asserted once here. ADR-0044.
     const completion = await client.request('textDocument/completion', {
       textDocument: { uri: uri(employees) },
       position: { line: 0, character: 0 },

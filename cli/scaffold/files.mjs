@@ -4,7 +4,7 @@
  *
  * Each scaffold describes its files as a pure `Map` of path to contents, and this
  * module is the one place that writes them. It writes through the confined writer, so
- * a symbolic link in the project can't carry a file out of it. ADR-0073, ADR-0122,
+ * a symbolic link in the project can't carry a file out of it. ADR-0122,
  * ADR-0132.
  */
 

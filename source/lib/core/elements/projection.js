@@ -9,7 +9,7 @@
  * API.
  *
  * `@core/elements/takeover.js` says which children are authored, because a host may
- * upgrade over its own earlier render. ADR-0143.
+ * upgrade over its own earlier render. ADR-0150.
  */
 
 import { defineElementDefault } from '@core/elements/element-defaults.js';

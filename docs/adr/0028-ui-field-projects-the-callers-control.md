@@ -1,45 +1,47 @@
-# ADR-0028: `ui-field` projects the caller's control rather than rendering one
+# ADR-0028: `ui-field` wires the control the caller projects
 
 - Status: accepted
 - Date: 2026-08-12
-- Affects: `source/components/inputs/ui-field.js`
+- Affects: `source/components/inputs/ui-field.js`, `source/components/inputs/form-control.js`
 
 ## Context
 
-A field wrapper can either render the control itself, configured through properties, or
-accept the control as projected content and wire it.
+A field wrapper can render the control itself, configured through properties, or accept the
+control as projected content.
 
-Rendering it means a property for every attribute an input has, such as `type`,
-`autocomplete`, `min`, `step`, `inputmode`, `placeholder` and `rows`, and still missing the
-twentieth the day someone needs it. Every one of those properties is a name the caller has to learn for
-something they already know how to write in HTML.
+Rendering it takes a property for every attribute an input has, such as `type`,
+`autocomplete`, `min`, `step` and `inputmode`. The list still misses one the day somebody
+needs it, and the caller learns new names for something they can already write in HTML.
+
+A native `<input>`, `<textarea>` or `<select>` already offers what the wrapper needs. A custom
+element such as `ui-combobox` does not. Its value is no string, its focusable node is
+generated inside it, and its change event has a name of its own.
+
+Two ways to make such an element fit lost. A base class would decide the inheritance of
+elements that already extend `SignalElement`, in exchange for seven members. A mixin would
+work, and it would put the contract somewhere harder to read than a list of seven names.
 
 ## Decision
 
-The control is projected. The caller writes the element they already know, `ui-field`
-wires it, and Tailwind reaches it because everything here is light DOM.
+The caller projects the control and `ui-field` wires it. Tailwind reaches the control,
+because everything here is light DOM.
 
-Two kinds are understood: a native `<input>`, `<textarea>` or `<select>`, which needs
-nothing because `value`, `input`, `blur` and `<label for>` are already the contract; and
-anything implementing `FormControl` (ADR-0011).
-
-Because the control is a node this element did not render, the wiring is an `effect` and
-two listeners rather than template bindings. That wiring is idempotent and re-runs after
-every update, since a control behind an `*if` in the caller's markup is a different
-element after it comes back.
-
-Disabled state is not an attribute on this element. It lives on the `FormField`, because
-the questions that decide it, whether the form is saving and whether this user may edit
-this, are answered where the form is (ADR-0007), and a second copy on the element would be a
-second copy to
-keep in step.
+- A native control needs nothing.
+- Any other element joins by having the seven members of `FormControl`. `isFormControl` checks
+  for all of them and is the whole runtime check.
+- The wiring members are methods, because the element usually forwards them to a node it
+  renders. `setDisabled` belongs to the element, because only the element knows which of its
+  rendered nodes to switch off.
+- The wiring is an `effect` and two listeners, because `ui-field` did not render the control.
+  It is idempotent and runs again after every update, since a control behind an `*if` comes
+  back as a different element.
+- `ui-field` has no disabled attribute. The `FormField` holds that state (ADR-0007), and a
+  second copy would have to be kept in step.
 
 ## Consequences
 
-The screen writes the control and the label, and gets the ARIA wiring, the error paragraph
-and the disabled propagation for free.
-
-Error *text* is resolved here from a code the field carries. The collection's own
-validator codes come from standard text under `ui.field.*`; codes an application's server
-invents come in through `messages`. Neither path ships prose from the component's own
-file, which is what keeps the collection translatable without configuration.
+- The screen writes the control and the label. The ARIA wiring, the error paragraph and the
+  disabled state come with them.
+- An application's own element becomes a form field without changing its inheritance.
+- `@implements` is the only compile-time check on the contract. An element that misses a
+  member is not recognised as a control, so `ui-field` leaves it unwired.

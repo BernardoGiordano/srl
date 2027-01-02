@@ -4,13 +4,7 @@ import { currentPath } from '@core/navigation/router.js';
 import { nextElementId, optionalAttr } from '../internal/dom.js';
 
 /**
- * A collapsible section of sidebar rows, the accordion every enterprise menu has,
- * with the two behaviours that make one usable.
- *
- *  - It opens itself when the current route is inside it, so a reload on a deep
- *    link does not present a closed menu with no indication of where you are.
- *  - A click still wins, so opening a section to look at it does not fight the
- *    router, and closing the section you are inside stays closed.
+ * A collapsible section of sidebar rows.
  *
  *     <ui-sidebar-group match="/settings" trigger-class="…" panel-class="…">
  *       <span slot="trigger" class="…">icon, label, chevron</span>
@@ -19,20 +13,17 @@ import { nextElementId, optionalAttr } from '../internal/dom.js';
  *       </div>
  *     </ui-sidebar-group>
  *
+ * It opens itself when the current route is inside it. A click still wins, so closing the
+ * section you are inside stays closed.
+ *
  * A click raises `open-change`, whose `detail` is the new `open`. A caller that keeps
- * the open state itself, say to remember it across a reload, leaves `match` empty,
- * binds `[.open]` and writes back what the event says. With no `match` the route plays
- * no part, so `open` is the whole state and the caller's copy cannot disagree with it.
- * The event does not bubble, because a group may sit inside another, and a listener on
- * the outer one must not hear the inner.
+ * the open state itself leaves `match` empty, binds `[.open]` and writes back what the event
+ * says. The event does not bubble, because a group may sit inside another.
  *
  *     <ui-sidebar-group [.open]="isOpen(key)" (open-change)="setOpen(key, $event)">
  *
- * Named content must be a whole element. `slot="trigger"` has to sit on an element
- * that exists when this component captures its content, so a `*if` or `*for` cannot
- * produce the trigger itself and has to wrap it, as above. The default slot has no
- * such rule, because projection moves the caller's binding anchors along with its
- * output, so a structural directive can stand on its own there. See
+ * `slot="trigger"` has to sit on an element that exists when this component captures its
+ * content, so a `*if` or `*for` has to go inside it. The default slot has no such rule. See
  * projection.js.
  */
 export class UiSidebarGroup extends SignalElement {

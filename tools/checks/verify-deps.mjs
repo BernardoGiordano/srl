@@ -1,97 +1,43 @@
 /**
- * The guard that keeps a buildless app honest.
+ * The repository-wide check that a buildless application still resolves, loads and holds
+ * its boundaries.
  *
- * Sixteen failure modes are invisible without it, and each either breaks production
- * silently or opens a hole:
+ *   npm run verify
  *
- *  1. An unpinned or unhashed remote URL. The import maps currently point only at
- *     /lib/vendor, but this check stays because re-adding a CDN entry is one line
- *     and its bytes would have to be pinned, exact, and free of sub-imports the
- *     integrity map cannot cover. ADR-0032.
- *  2. A vendored file with no integrity hash. The hash is what makes
- *     source/lib/vendor a control rather than a copy. ADR-0032.
+ *  1. An unpinned or unhashed remote URL in an import map. ADR-0032.
+ *  2. A vendored file with no integrity hash. ADR-0032.
  *  3. Type drift. node_modules holds a different version than /lib/vendor serves,
- *     so tsc validates against an API the browser will not have. This is the
- *     sharpest edge of the whole architecture. The type checker and the runtime
- *     read from two different places, and nothing but this check ties them
- *     together.
- *  4. Undeclared runtime dependencies. A source file imports a bare specifier the
- *     import map does not declare. It resolves to nothing, and only on the route
- *     that happens to import it.
- *  5. A CSP that blocks the import map. An import map is an inline script, so
- *     `script-src 'self'` alone leaves every bare specifier unresolvable, which is
- *     a blank page whose error names module resolution rather than the header that
- *     caused it. The hash to allow is computed on every run, per application and as
- *     the whole set a deployment has to carry.
+ *     so tsc validates against an API the browser will not have.
+ *  4. A source file imports a bare specifier the import map does not declare.
+ *  5. A CSP that blocks the import map. The hash to allow is computed on every run,
+ *     per application and as the whole set a deployment has to carry.
  *  6. A layering violation, such as something under source/lib importing @app/, or
- *     an import map whose library prefixes do not resolve to source/lib. Either one
- *     turns "the library is a package you build on" back into "the library is
- *     whatever the application happens to contain", which is what this directory
- *     structure exists to prevent.
+ *     an import map whose library prefixes do not resolve to source/lib.
  *  7. A missing template. A component's markup is the sibling `.html` of its
- *     module, resolved at runtime, so a renamed or deleted file is a 404 on one
- *     route and nothing anywhere else.
- *  8. A template no component definition claims. Always a leftover from a rename,
- *     and invisible, because the old markup keeps being served and renders
- *     nowhere.
- *  9. A message the source asks for and no bundle declares. It renders as its own
- *     key, in every language. The rule is cli/message-catalog/'s, and so are 10 and
- *     11. This sweep runs it and reports what it found, because a repository-wide
- *     gate is where a raw key in the page should stop a merge. ADR-0117.
+ *     module, so a renamed file is a 404 on one route.
+ *  8. A template no component definition claims.
+ *  9. A message the source asks for and no bundle declares. ADR-0117.
  * 10. A message key present in a translation but absent from the default locale, or
- *     a missing default-locale bundle. The first still renders in the one locale
- *     that has it, and the second makes every partial translation show raw keys.
- * 11. A remote with no navigation label. `ui-nav` builds its remote links from the
- *     manifest and asks for `nav.<name>`, so a mounted remote whose name has no
- *     message key puts a raw key in the header of every locale. No source names
- *     that key, which is why it is checked here and not with the others.
- * 12. A manifest the runtime would refuse, such as a cross-origin or unpinned
- *     remote, a cross-origin auth destination, two remotes claiming one mount, or a
- *     locale bundle outside this origin. The document is admitted here by
- *     `@core/remotes/manifest-policy.js`, the same module the browser runs at
- *     startup, so a manifest that would fail in production fails in the build
- *     instead and neither side can drift into a policy the other does not have.
- *     What stays local to this check is the part only a filesystem can see, which
- *     is that every JS artifact in a remote's folder must be covered by the
- *     integrity map.
+ *     a missing default-locale bundle.
+ * 11. A remote with no navigation label. `ui-nav` asks for `nav.<name>`, and no
+ *     source names that key.
+ * 12. A manifest the runtime would refuse, admitted here by the module the browser
+ *     runs, `@core/remotes/manifest-policy.js`. Every JS artifact in a remote's
+ *     folder must also be covered by the integrity map.
  * 13. A component declaration static analysis cannot read, such as a computed tag,
- *     an `element` that is not a class, a `uses` entry naming a class nothing
- *     defines, or two modules claiming one tag. Such a declaration may work in the
- *     browser, and every tool here is blind to it, this one, the template checker
- *     and the template bundler alike. cli/project-model/ finds them, and this fails
- *     on them.
+ *     or two modules claiming one tag.
  * 14. A library or shared-collection module reaching for `localStorage` or
- *     `sessionStorage` itself instead of going through @core/preferences/persistence.js.
- *     Invisible until an application configures its own store, such as a memory
- *     store under test, an encrypted wrapper or a synchronously hydrated backend
- *     cache, and gets it for the table and the filters but not for the theme,
- *     because that one kept its own slot. `source/lib/auth/` is exempt by path,
- *     because credentials are a different seam.
- *
- * 15. A documentation surface under source/. The durable ones are README.md and
- *     docs/, and the contract tables in docs/reference/ are generated from the
- *     project model. A nested README goes stale in the directory somebody edits
- *     first.
+ *     `sessionStorage` itself. ADR-0015.
+ * 15. A documentation surface under source/ other than its README.md.
  * 16. Four descriptions of one published interface disagreeing. source/package.json
- *     declares the library's surface, and the generated import-map fragment, the
- *     `exports` map, the tsconfig paths and every application's inline map are
- *     supposed to restate it. Nothing at runtime notices when one of them stops.
- *     The browser follows the map, tsc follows the paths, npm follows exports, and
- *     each resolves a different set of files. This check makes the manifest the
- *     source rather than the fourth opinion.
+ *     is the source, and the import-map fragment, the `exports` map, the tsconfig
+ *     paths and every application's inline map restate it.
  *
- * Untranslated keys are counted and reported, not failed. Shipping a locale at
- * 60% is a normal state and the fallback handles it key by key.
+ * Untranslated keys are counted and reported, not failed, because the fallback handles them
+ * key by key.
  *
- * Every check runs for every application in the repository, because "it works in
- * example" says nothing about the one deployed next week.
- *
- * `verifyDependencies()` returns every finding as a `Diagnostic` and prints nothing.
- * cli/diagnostics/index.mjs owns the report, so `--json` is free, and this file has an
- * interface a suite can assert against instead of a process to run and a terminal to
- * scrape. ADR-0072.
- *
- * Run: npm run verify
+ * Every check runs for every application in the repository. `verifyDependencies()` returns
+ * every finding as a `Diagnostic`. ADR-0072.
  */
 
 import { createHash } from 'node:crypto';
@@ -256,16 +202,12 @@ export async function verifyDependencies() {
   /* ── 16. The package's published interface is one declaration ──────────── */
 
   /**
-   * source/package.json declares the library's surface once, and three other files
-   * are supposed to say the same thing. Those are the generated import-map fragment
-   * a consumer pastes or fetches, the `exports` map npm reads, and the tsconfig paths
-   * tsc resolves. Nothing at runtime notices when they drift, because the browser
-   * follows the map, tsc follows the paths, and a registry consumer follows exports,
-   * each happily resolving a different set of files.
+   * source/package.json declares the library's surface once. The generated import-map
+   * fragment, the `exports` map and the tsconfig paths restate it, and the browser, npm and
+   * tsc each follow their own copy.
    *
-   * The fragment is compared as bytes because it is committed. A buildless consumer
-   * reads it from the repository without running anything here, so "regenerate it and
-   * it would change" is a stale artifact rather than a warning.
+   * The fragment is compared as bytes, because it is committed and a buildless consumer reads
+   * it from the repository.
    */
   const fragment = await importMapFragment();
   const fragmentOnDisk = await readText(IMPORT_MAP_FILE).catch(() => null);
@@ -402,21 +344,16 @@ export async function verifyDependencies() {
   );
 
   /**
-   * tsconfig paths are the type checker's copy of the same table, and they live in
-   * the package for the same reason the import-map fragment does. A consumer extends
-   * one file instead of copying four mappings that are then free to drift. ADR-0068.
-   * They stay literals because tsc reads those files and not this one, so all this can
-   * do is refuse to let a copy differ.
+   * tsconfig paths are the type checker's copy of the same table, published so that a consumer
+   * extends one file. ADR-0066. tsc needs them as literals, so this refuses a copy that
+   * differs.
    *
-   * There are two tables, and they differ in one way. source/tsconfig.base.json is
-   * published and maps each prefix into the declarations built from the directory the
-   * import map serves. source/tsconfig.source.json maps it into that directory, for
-   * this repository, which edits the modules the declarations are built from.
-   * ADR-0066.
+   * source/tsconfig.base.json is published and maps each prefix into the declarations built
+   * from the directory the import map serves. source/tsconfig.source.json maps it into that
+   * directory, for this repository. ADR-0066.
    *
-   * Package-relative rather than repository-relative. Path targets in an extended
-   * config resolve against the file that declares them, which is inside the package
-   * wherever it was installed, and that is what publishing it buys.
+   * Path targets in an extended config resolve against the file that declares them, so they
+   * are relative to the package.
    */
   const baseTsconfigFile = join(PACKAGE, 'tsconfig.base.json');
   const sourceTsconfigFile = join(PACKAGE, 'tsconfig.source.json');
@@ -984,16 +921,12 @@ export async function verifyDependencies() {
     /* ── 5. The CSP hash this application's import map needs ─────────────── */
 
     /**
-     * An import map is an inline script, so a CSP of `script-src 'self'` blocks it.
-     * The page then loads, fetches main.js and dies on "Failed to resolve module
-     * specifier @core/foundation/reactive.js": a blank page whose error points at
-     * module resolution rather than at the header that caused it, with no visible
-     * violation in Chrome's console.
+     * An import map is an inline script, so a CSP of `script-src 'self'` blocks it. The page
+     * then dies on "Failed to resolve module specifier @core/foundation/reactive.js", and
+     * Chrome's console shows no violation.
      *
-     * The hash is of the map's exact text, so any edit to the map changes it. This
-     * repository does not own the deployment's CSP and therefore cannot assert the
-     * value is present anywhere; what it can do is compute it on every run, so the
-     * number to put in `script-src` is never something anyone has to derive by hand.
+     * The hash is of the map's exact text. This repository does not own the deployment's CSP, so
+     * it computes the value for `script-src` on every run.
      */
     const expected = `sha256-${createHash('sha256').update(mapBody, 'utf8').digest('base64')}`;
     importMapHashes.set(app.name, expected);
@@ -1070,31 +1003,22 @@ export async function verifyDependencies() {
     /* ── 14. UI preference storage has one owner ─────────────────────────── */
 
     /**
-     * `source/lib/core/preferences/persistence.js` owns synchronous non-auth
-     * preference storage, meaning the keying, the schema versions, the migrations and
-     * one failure policy. ADR-0015. This check makes a second module reaching for
-     * `localStorage` itself impossible.
+     * `source/lib/core/preferences/persistence.js` owns synchronous non-auth preference storage.
+     * ADR-0015. This check refuses a second module that reaches for `localStorage`.
      *
-     * Four things are exempt, deliberately and by path.
+     * Four things are exempt, by path.
      *
-     *  - The owning module, which reads the store as the page environment's
-     *    `localStorage`.
-     *  - The page environment, whose browser adapter is where the one
-     *    `globalThis.localStorage` lives. ADR-0147. The field shares the global's name,
+     *  - The owning module.
+     *  - The page environment, whose browser adapter holds the one
+     *    `globalThis.localStorage`. ADR-0147. The field shares the global's name,
      *    so any other module reading it is refused here too.
-     *  - `source/lib/auth/`, because tokens are a different seam with a different
-     *    threat model. Its stores hold nothing in web storage today, using memory, an
-     *    HttpOnly cookie or a non-extractable IndexedDB key, and the day one needs to
-     *    it must not have to ask the preference module for permission. The exemption
-     *    runs in both directions, so auth may not import the preference store either,
-     *    because an application supplies that adapter and a credential must never be
-     *    handed to it.
-     *  - Test source, which legitimately asserts what did and did not reach the real
-     *    browser store.
+     *  - `source/lib/auth/`, because tokens have a different threat model. Auth may not
+     *    import the preference store either, because an application supplies that adapter
+     *    and a credential must never be handed to it.
+     *  - Test source, which asserts what did and did not reach the real browser store.
      *
-     * The references come from the project model's AST rather than a text search, so a
-     * module explaining why it does not use `localStorage` is not a violation, and
-     * `globalThis.localStorage` is.
+     * The references come from the project model's AST, so prose that mentions `localStorage` is
+     * not a violation, and `globalThis.localStorage` is.
      */
     for (const record of model.modules.values()) {
       const inLibrary =
@@ -1208,16 +1132,9 @@ export async function verifyDependencies() {
     /* ── 9/10/11. Messages ───────────────────────────────────────────────── */
 
     /**
-     * Comparing locale files with each other finds a key renamed in one language and
-     * cannot find the failure that reaches a user, a reference no key answers.
-     * `t('orders.titel')` satisfies every rule of that kind and renders
-     * `orders.titel` in the page, in every language.
-     *
-     * cli/message-catalog/ owns what a key is, which bundle answers for a file and
-     * what a reference resolves to. It is the same module `srl check messages` runs
-     * in an installed application and the editor runs on the file being typed. Its
-     * findings keep their own `messages/` codes, because the rule belongs to that
-     * module and a filter or a suppression should name it where it lives. ADR-0117.
+     * cli/message-catalog/ owns what a key is, which bundle answers for a file and what a
+     * reference resolves to. Its findings keep their own `messages/` codes, so a filter names a
+     * rule where it lives. ADR-0117.
      */
     const messages = await readMessages(app, model);
     found.push(...messageFindings(messages));
@@ -1292,17 +1209,11 @@ export async function verifyDependencies() {
   }
 
   /**
-   * The two files a registry page is made of, per published package, which the rule
-   * above deliberately does not forbid. They sit at a package root rather than inside
-   * `lib/` or `components/`, and they address the consumer reading npm rather than this
-   * repository. README.md is a package's landing page and has to exist or the listing
-   * is blank. LICENSE has to be a copy rather than a link, because a tarball carries no
-   * repository around it, so the copy is checked byte for byte instead of trusted.
+   * The two files a registry page is made of, per published package. README.md is a package's
+   * landing page. LICENSE is a copy, because a tarball carries no repository around it, and is
+   * checked byte for byte.
    *
-   * Two packages, so two of each. source/ is @srljs/core and cli/ is @srljs/cli. The
-   * second is spelled out rather than discovered, because `workspaces` in the root
-   * manifest is a list of directories and this check is about which of them a stranger
-   * installs.
+   * source/ is @srljs/core and cli/ is @srljs/cli.
    */
   const rootLicense = await readText(join(REPO, 'LICENSE'));
   let publishedPages = 0;
@@ -1391,16 +1302,13 @@ export async function verifyDependencies() {
 
   /*
    * Every vendored package is a devDependency pinned exactly at the version
-   * source/lib/vendor serves. Three things need that, and each breaks on its own:
+   * source/lib/vendor serves.
    *
-   *   Types. node_modules is where tsc reads the API the browser will have, so a
-   *   different version there validates source against an API that does not ship.
-   *   Only the two type-backed specifiers care.
+   *   Types. tsc reads the API the browser will have from node_modules.
    *   Notices. `npm run vendor` copies each notice out of the LICENSE of the
-   *   installed version. An undeclared package has no LICENSE to copy, so the
-   *   notice this repository redistributes would be whatever was typed by hand.
+   *   installed version.
    *   The version itself. A caret would let npm resolve something else, and both of
-   *   the above would then be checked against bytes that are not the vendored ones.
+   *   the above would then be checked against other bytes.
    */
   for (const entry of provenance.files) {
     const packageName = String(entry.package);
@@ -1588,15 +1496,12 @@ export async function verifyDependencies() {
 /* ── Helpers ───────────────────────────────────────────────────────────── */
 
 /**
- * Strip comments before matching source patterns.
+ * Strip comments before matching source patterns, because a doc comment can look like code.
+ * component.js and signal-element.js both document a definition, and remote-host.js contains
+ * the words `from "a guard that always allows"`, which would read as a specifier.
  *
- * Needed for two checks, for the same reason both times. This file's patterns
- * describe code, and a doc comment is prose that can look like code. component.js and
- * signal-element.js both document what a definition looks like, so without this the
- * template check reports templates that were never meant to exist. The definition
- * pattern is anchored to the start of a line for the same reason, since an error
- * message quotes the call too. remote-host.js contains the words `from "a guard that
- * always allows"`, which the specifier check reads as an undeclared dependency.
+ * The definition pattern is anchored to the start of a line, since an error message quotes
+ * the call too.
  *
  * @param {string} source
  * @returns {string}

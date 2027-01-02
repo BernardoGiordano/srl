@@ -1,23 +1,13 @@
 /**
- * Turn an application's index.html into its production form, on stdout.
+ * Turn an application's index.html into its production form, on stdout. ADR-0080.
  *
  *   node cli/delivery/production-html.mjs application > staged/index.html
  *
- * Every index.html in this repository ships in development mode. Tailwind v4 is
- * loaded as a browser script and compiles the stylesheet from a MutationObserver on
- * every page load, and the <link> to the compiled app.css sits commented out beside
- * it. That is the right default for a clone and the wrong thing to serve, because it
- * costs every visitor a build the CLI already did and it rules out the
- * Content-Security-Policy the deployed config carries. ADR-0041.
+ * A development index.html loads Tailwind as a browser script and keeps the `<link>` to the
+ * compiled app.css commented out. This swaps the two. Either one missing exits non-zero,
+ * because a page without a stylesheet still answers HTTP 200.
  *
- * A transform at deploy time rather than an edit before it, so neither state depends
- * on remembering. Both substitutions are required and each is asserted. Dropping the
- * JIT without linking app.css renders a page with no stylesheet, which answers HTTP
- * 200 and is unusable, so a miss exits non-zero.
- *
- * The import map is deliberately not touched. Its exact text is hashed into the
- * deployed CSP, so a transform that reformatted it, even by a space, would block the
- * map and take module resolution down with it.
+ * The import map is not touched. Its exact text is hashed into the deployed CSP.
  */
 
 import { readFileSync } from 'node:fs';

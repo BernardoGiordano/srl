@@ -1,31 +1,19 @@
 /**
- * The reference workloads, answering how fast this machine is right now.
+ * The reference workloads, answering how fast this machine is right now. ADR-0044.
  *
- * Two runs on a developer machine do not get the same computer, so each run measures
- * fixed work no change to this repository can affect, and comparisons are scaled by how
- * much slower or faster that work got. ADR-0043.
+ * Each run measures fixed work no change to this repository can affect, and comparisons are
+ * scaled by how much slower or faster that work got. A reference can only normalise work of
+ * its own kind, so there are two.
  *
- * There are two of them because a reference can only normalise work of its own kind. An
- * arithmetic loop reports an interactive desktop as unchanged while every render
- * workload is halved.
+ *   `reference`        integer and float arithmetic, no allocation, no DOM.
+ *   `layoutReference`  build a few thousand styled elements and force one layout,
+ *                      covering allocation, style and layout.
  *
- *   `reference`        integer and float arithmetic, no allocation, no DOM. The CPU
- *                      clock, and nothing else.
- *   `layoutReference`  build a few thousand styled elements and force one layout.
- *                      The renderer's throughput, covering allocation, style, layout
- *                      and whatever else is competing for the machine.
+ * Every result file reports both, and `tools/benchmark/measure.mjs` picks the one that
+ * matches the suite it is comparing. Neither stands for disk, network or a child process, so
+ * the tooling suite carries a much wider threshold.
  *
- * Both are reported in every result file, both are re-measured at the end of a run,
- * and `tools/benchmark/measure.mjs` picks the one that matches the suite it is
- * comparing. Neither touches a line of repository source, which is what makes a
- * change in either one environmental by construction.
- *
- * Neither is a proxy for disk, network or a child process. That is the known limit of
- * the approach rather than a bug in it, and it is why the tooling suite carries a much
- * wider threshold instead. ADR-0043.
- *
- * Neither loop may ever be tuned. Changing one invalidates every baseline ever
- * recorded, because a scale factor is only meaningful against identical work.
+ * Neither loop may ever be tuned. Changing one invalidates every recorded baseline.
  */
 
 import { expect } from './support.js';

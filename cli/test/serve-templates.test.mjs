@@ -12,23 +12,17 @@ import { extractImportMap } from '../package/interface.mjs';
 /**
  * What a development server announces about templates.
  *
- * The rule being pinned is a parity one, and it has no other guard. A built
- * artifact's manifest carries `templateFiles`, and a source manifest without one
- * leaves `startApplication`'s templates step running in production and nowhere else.
- * Nothing fails when that is true, because the application works at one round trip
- * per component per reload, which is why the assertions here are about the manifest a
- * browser receives rather than about any function that helps build it.
+ * A source manifest without `templateFiles` still works, at one round trip per component, so
+ * nothing else fails when the announcement is wrong. The assertions read the manifest a
+ * browser receives.
  *
- * Each case is one way the announcement can be wrong while still looking right:
- *
- *   an empty list          the model found nothing and the step is skipped again
+ *   an empty list          the model found nothing and the step is skipped
  *   a Remote's markup      announced on the shell, which spends the request the
  *                          Remote's guard exists to refuse
- *   a shape the runtime    admitted by `admitManifest` here, or the page throws on
- *   refuses                a manifest that passed every check this repository has
+ *   a shape the runtime    admitted by `admitManifest` here, or the page throws
+ *   refuses
  *   a bundle overridden    an application that configured `templateBundle` by hand
- *                          gets a list beside it, and the runtime prefers the
- *                          bundle, so the list is requests nothing ever reads
+ *                          gets a list nothing ever reads
  *   a failure that is      a half-typed module must cost the announcement, never
  *   fatal                  the server
  */

@@ -9,27 +9,20 @@ import { AuthUnavailable } from '@auth/session-policy.js';
  * The authenticated request lifecycle, whole.
  *
  * This module owns one session, from restore to disposal, and every outbound request
- * that carries it. Callers get `login`, `logout`, `fetch`, `json` and three signals.
- * They do not get the ordering rules, because those are the part that keeps escaping. A
- * refresh has to be shared across concurrent 401s, coordinated across tabs, scheduled
- * before expiry, retried when the network is down but not when the grant is refused,
- * and abandoned on disposal. Spread across files, module scope and nowhere, those five
- * rules do not hold together.
+ * that carries it. Callers get `login`, `logout`, `fetch`, `json` and three signals. A
+ * refresh is shared across concurrent 401s, coordinated across tabs, scheduled before
+ * expiry, retried when the network is down but not when the grant is refused, and abandoned
+ * on disposal.
  *
- * The single-flight refresh is a private field rather than module state, so two sessions
- * on one page do not deduplicate against each other. ADR-0022.
+ * The single-flight refresh is a private field, so two sessions on one page do not share it.
  *
- * No token lives in this file, and that is what makes the seam an interface. A
- * `TokenStore` is supplied by the application, and it owns the endpoints, the request
- * bodies, the response field names and the headers, because those are its backend's
- * facts rather than the library's. `@auth/session-policy.js` has the errors and the
- * `Session` builder a store is written against. ADR-0021 says why the seam is shaped
- * this way, and the applications in this repository each carry a worked implementation.
+ * The application supplies a `TokenStore`, which owns the endpoints, the request bodies, the
+ * response field names and the headers. `@auth/session-policy.js` has the errors and the
+ * `Session` builder a store is written against.
  *
- * The interface exposes no way to get a raw token. Stores authorize a `Request`, never
- * hand out a credential, and neither does this class. They stay adapters behind that
- * seam, performing an exchange and admitting its payload, and deciding nothing about
- * session state, retries or scheduling.
+ * Nothing here exposes a raw token. A store authorizes a `Request`, performs an exchange and
+ * admits its payload, and decides nothing about session state, retries or scheduling.
+ * ADR-0021.
  *
  * This class makes three decisions a store never sees. Audience says which origins a
  * request may carry credentials to. Renewal extends only a live session, so a 401 after
@@ -145,15 +138,11 @@ export class AuthSession {
 
   /**
    * Restore a persisted session and start the refresh cycle. Call once, before
-   * the router resolves its first route, so guards see a settled state rather
-   * than racing the restore.
+   * the router resolves its first route, so guards see a settled state.
    *
-   * Resolves null for "nobody is signed in", which is the ordinary first-visit path
-   * rather than a failure. It rejects when the token endpoint could not be reached or
-   * refused the exchange for any other reason, because startup owns failure containment
-   * and an application that booted to a login screen because the authorization server
-   * was down would be indistinguishable, to the user, from one that had signed them
-   * out.
+   * Resolves null for "nobody is signed in". It rejects when the token endpoint could not be
+   * reached or refused the exchange for any other reason, because a login screen would tell the
+   * user they had been signed out.
    *
    * A login, logout or cross-tab change that lands during the restore wins. `init`
    * then resolves with the session that change produced.

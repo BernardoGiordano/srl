@@ -227,15 +227,13 @@ function targetOf(request, url) {
  * Forward one request upstream and stream the answer back, headers and status
  * untouched.
  *
- * Untouched is what makes it useful. Set-Cookie arrives with whatever Path,
- * SameSite and HttpOnly the backend chose, a 401 stays a 401, and the browser
- * follows a redirect itself, so the application sees what it will see through nginx.
- * Host is rewritten, because a backend may route on it. That hides the browser's
+ * The browser follows a redirect itself, so the application sees what it will see through
+ * nginx. Host is rewritten, because a backend may route on it. That hides the browser's
  * Host from the backend, so the origin admits the Host before this runs.
  *
- * The body is piped, not buffered, so an upload never sits in this process's memory. The
- * headers go out before the first byte of the answer's body, so an event stream opens
- * before its first event.
+ * The body is piped, so an upload never sits in this process's memory. The headers go out
+ * before the first byte of the answer's body, so an event stream opens before its first
+ * event.
  *
  * Each request has a connection of its own. An upstream may close an idle one just as the
  * next request is written to it, and a write lost that way can't be sent again.

@@ -21,22 +21,13 @@ import { assert, present } from '../harness.js';
 import { pinOf, withPagePins } from '../page-pins.js';
 
 /**
- * Internationalisation, tested against real message files over real HTTP. Nothing is
- * stubbed, and the bundles are fetched and merged exactly as they are in production.
+ * Internationalisation, tested against real message files over real HTTP.
  *
- * They are this suite's own fixtures. Pointed at `/i18n/{locale}.json`, which the test
- * runner mounts to whichever application is under test, the framework's suite would
- * assert the content of one application's message files, and pointing `APP` at another
- * would fail eight tests in a layer that had not changed. A library test that needs one
- * application to pass is the boundary leaking, which is what source/lib/test says about
- * itself in the config's header.
+ * The bundles are this suite's own fixtures. `/i18n/{locale}.json` is mounted to whichever
+ * application is under test, and a library test must not need one application to pass.
  *
- * The pattern is built by hand rather than with `new URL`, because the URL parser
- * percent-encodes the braces in `{locale}` and the substitution would then never match.
- *
- * The test that carries the architectural claim is "changes every reader when the locale
- * changes". Everything else is behaviour, and that one is why this approach was chosen
- * over a build-time substitution.
+ * The pattern is built by hand, because `new URL` percent-encodes the braces in `{locale}`
+ * and the substitution would then never match.
  */
 
 const FIXTURES = `${new URL('../fixtures/i18n/', import.meta.url).href}{locale}.json`;

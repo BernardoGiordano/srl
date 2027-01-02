@@ -1,30 +1,19 @@
 /**
- * One accessible interaction journey, written once and run by every engine.
+ * One accessible interaction journey, written once and run by every engine. ADR-0116.
  *
- * The journey is the unit a support claim is made about. Its steps are the composed
- * behaviour the focused suites each prove in isolation and nothing proves together. A
- * windowed table keeps its selection and its focus while the window moves under it, a
+ * A windowed table keeps its selection and its focus while the window moves under it, a
  * field's asynchronous answer arrives as an error assistive technology is pointed at, a
  * combobox is driven entirely from the keyboard, and a modal takes focus, is answered
  * with a key, and gives focus back.
  *
- * It may touch keys, and readings taken through the accessibility surface. It never
- * calls a component method, never asserts on a class field, and never clicks, because a
- * journey that calls `table.toggleRow()` proves the application can call itself, which
- * is not in doubt and is identical on every engine. Focus is seeded into the page
- * twice, once onto a row's checkbox and once onto the email control, because a journey
- * that tabbed forty times to reach a form would be measuring the shell's tab order
- * rather than the screen's. Both seeds land where a keyboard user could have landed,
- * and every interaction after them is a real key.
+ * It presses keys and takes readings through the accessibility surface. It never calls a
+ * component method, reads a class field or clicks. Focus is seeded twice, onto a row's
+ * checkbox and onto the email control, where a keyboard user could have landed.
  *
- * Navigation goes through the history API rather than a link, for the same reason. The
- * interaction under test at the end is the discard dialog rather than the sidebar. The
- * route guard, the rollback and the dialog it raises are all the real ones.
+ * Navigation goes through the history API, so the route guard, the rollback and the discard
+ * dialog are the real ones.
  *
- * Each step returns a record of what it observed, which is what the support matrix
- * publishes. A step that passed silently would leave the matrix saying "green" and
- * nothing else, and "green" is the claim this whole arrangement exists to replace.
- * ADR-0116.
+ * Each step returns a record of what it observed, which the support matrix publishes.
  */
 
 import assert from 'node:assert/strict';

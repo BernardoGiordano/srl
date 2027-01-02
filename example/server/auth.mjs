@@ -1,36 +1,26 @@
 /**
- * The backend half of the `bff` token strategy.
- *
- * `src/auth/bff-cookie-store.js` is the browser half, and the contract between
- * the two is three endpoints:
+ * The backend half of the `bff` token strategy. `src/auth/bff-cookie-store.js` is the
+ * browser half, and the contract between the two is three endpoints.
  *
  *   POST   /auth/login    credentials in, Set-Cookie + a CSRF token out
  *   DELETE /auth/login    clears the cookie and forgets the session
  *   GET    /auth/session  the current session, or 401
- *
- * JavaScript cannot set a cookie JavaScript may not read, so an in-browser fake cannot
- * demonstrate the strategy this application uses. This file is the whole of it, about a
- * hundred lines, roughly the honest cost of that architecture.
  *
  * The browser gets two things.
  *
  *   sid    an opaque session id in an HttpOnly, SameSite=Strict cookie. No
  *          JavaScript on the origin can read it, so an XSS payload cannot copy it
  *          out to another machine.
- *   csrf   a random string returned in the JSON body, readable on purpose. Its job
- *          is to be attachable by this application's JavaScript and not by a
- *          cross-site form post, so every mutating request must carry it in
- *          `X-CSRF-Token`.
+ *   csrf   a random string returned in the JSON body. This application's JavaScript can
+ *          attach it and a cross-site form post can't, so every mutating request must
+ *          carry it in `X-CSRF-Token`.
  *
- * `Secure` is deliberately absent, because this server is http://localhost and a
- * Secure cookie would never be stored, which would look exactly like a broken login. In
- * production it is mandatory, and the flag is set below where a deployment would flip
- * it.
+ * `Secure` is absent, because this server is http://localhost and a Secure cookie would
+ * never be stored. In production it is mandatory, and the flag is set below where a
+ * deployment would flip it.
  *
- * `apiValidUntil` reproduces a real BFF's access-token expiry. API requests past it are
- * refused with a real 401, and `GET /auth/session`, which is what the store's
- * `refresh()` calls, extends it. That is the path `authorizedFetch` retries through, so
- * the example exercises refresh-and-retry rather than describing it.
+ * `apiValidUntil` reproduces a BFF's access-token expiry. API requests past it are refused
+ * with a 401, and `GET /auth/session`, which the store's `refresh()` calls, extends it.
  */
 
 import { randomUUID } from 'node:crypto';

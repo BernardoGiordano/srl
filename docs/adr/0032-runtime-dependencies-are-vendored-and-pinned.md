@@ -12,7 +12,7 @@ Vendoring without hashes only swaps an uncontrolled CDN for a folder anyone with
 
 ## Decision
 
-Runtime dependencies are committed under `source/lib/vendor/`, served from the same origin and pinned by integrity hash in every import map. `npm run vendor` fetches and verifies them. `npm run verify` fails on:
+Runtime dependencies are committed under `source/lib/vendor/`, served from the same origin and pinned by integrity hash in every import map. `npm run vendor` verifies the committed bytes offline, and its `--fetch` flag downloads them again. A fetch refuses bytes that don't match the recorded hash, unless `--accept-new` is given. `npm run verify` fails on:
 
 - an undeclared bare specifier
 - a cross-origin import map entry

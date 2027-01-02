@@ -146,14 +146,11 @@ export interface TemplateGlobal {
  * Something the static model cannot understand, or a project rule it can see broken,
  * before it becomes a `Diagnostic` with a `project/` code.
  *
- * `project/dynamic` matters most. A declaration built at runtime works in the browser
- * and is invisible to every tool here, so the model reports it rather than skipping it.
+ * `project/dynamic` is a declaration built at runtime, which works in the browser and is
+ * invisible to every tool here.
  *
- * An `error` fails verification and the build. A `warning` covers two cases. One is
- * dynamism that is the mechanism itself, such as the `customElements.define` inside
- * `defineComponent`. The other is a test that declares something invalid on purpose,
- * to assert that the runtime rejects it. Failing the build on either would mean
- * deleting the framework's own code to satisfy a tool that reads it.
+ * An `error` fails verification and the build. A `warning` covers the `customElements.define`
+ * inside `defineComponent`, and a test that declares something invalid on purpose.
  */
 export interface ModelFinding {
   code:

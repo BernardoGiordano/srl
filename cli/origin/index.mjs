@@ -1,43 +1,30 @@
 /**
- * One application origin. Node only, zero dependencies.
+ * One application origin. Node only, zero dependencies. ADR-0075.
  *
- * Serving one srl application is a small, exact set of rules. Resolve a URL through
- * an ordered mount table, refuse anything that climbs out of a mount, answer a
- * directory with its `index.html`, fall back to the application document for a
- * navigation, and name the type by extension. The dev server, the host of a built artifact
- * (`cli/server/host.mjs`), the prerender, the benchmark and the test origins all need that
- * set. ADR-0075.
- *
- * This module owns the rules. Each server states only what makes it different, through
- * four options.
+ * It resolves a URL through an ordered mount table, refuses anything that climbs out of a
+ * mount, answers a directory with its `index.html`, falls back to the application document
+ * for a navigation, and names the type by extension. The dev server, the host of a built
+ * artifact (`cli/server/host.mjs`), the prerender, the benchmark and the test origins each
+ * state only what makes them different, through four options.
  *
  *   route       the adapter's own endpoints, consulted before anything static
  *   transform   a body to send instead of the file's bytes
  *   headers     extra response headers for a static hit
  *   fallback    the document a navigation with no file gets, or a function that answers it
  *
- * Admission comes before all of them. A request whose Host names another site is
- * refused before any route or mount sees it, because a page that rebinds its own
- * hostname to 127.0.0.1 is otherwise a same-origin reader of everything served here.
- * `allowedHosts` names any hostname beyond the loopback names and IP literals.
+ * Admission comes first. A page that rebinds its own hostname to 127.0.0.1 is otherwise a
+ * same-origin reader of everything served here, so a request whose Host names another site is
+ * refused. `allowedHosts` names any hostname beyond the loopback names and IP literals.
  * ADR-0131.
  *
- * Conditional requests are this module's rather than an option, because they are a
- * rule about files rather than a policy. A file streamed from disk is sent with an
- * `ETag`, and an `If-None-Match` naming it is answered 304. Whether a browser ever
- * asks is the adapter's `headers`, where `no-store` means it never will and
- * `no-cache` means it will on every reload. ADR-0081.
+ * A file streamed from disk is sent with an `ETag`, and an `If-None-Match` naming it is
+ * answered 304. Whether a browser asks follows from the adapter's `headers`. ADR-0081.
  *
- * There is no proxy option, and there must not be one. `forwarding.mjs` holds the
- * forwarding rule, and the adapters that forward, which are the dev server, the
- * prerender and the host, call it from their own `route` (ADR-0149). A `route` runs before the
- * method check and the mounts, which is what a proxy needs, because a
- * `POST /api/session` must not be answered 405 by a server that is right to refuse a
- * `POST` of a stylesheet. An origin whose interface grew a `proxy` parameter would
- * carry its callers' deployments in every caller's signature.
+ * There is no proxy option. An adapter that forwards calls `forwarding.mjs` from its own
+ * `route`, which runs before the method check, so a `POST /api/session` isn't answered 405.
+ * ADR-0149.
  *
- * Published, and named in the testing guide. A repository that installs
- * the toolchain gets `@srljs/core/testing/harness.js`, and this is what runs it.
+ * Published, and named in the testing guide.
  */
 
 import { open, realpath, stat } from 'node:fs/promises';
@@ -80,20 +67,13 @@ export function requestUrl(request) {
 }
 
 /**
- * A validator for the bytes of one file on disk, so a caller that states a
- * revalidating cache policy gets 304s instead of whole bodies.
+ * A validator for the bytes of one file on disk.
  *
- * Derived from size and mtime rather than from a hash, which is what nginx does and
- * for the same reason. Answering a conditional request must not cost reading the
- * file the answer says not to send. Weak, because that is what a validator built
- * from metadata is, and `If-None-Match` is compared weakly in any case, so nothing
- * is lost by saying so.
+ * Derived from size and mtime, as nginx does, so a 304 costs no read of the file. Weak,
+ * because it is built from metadata.
  *
- * Only the streamed path gets one. A `transform` returns bytes this module did not
- * read, and stat cannot speak for them. A body that also depends on the adapter's
- * configuration would be revalidated against a file whose mtime that configuration
- * does not change. A transform that wants revalidation states its own `ETag` in
- * `Representation.headers`, where it knows what it built.
+ * Only the streamed path gets one. Stat can't speak for the bytes a `transform` returns, so
+ * a transform that wants revalidation states its own `ETag` in `Representation.headers`.
  *
  * `revision` tells two deploys apart whose files share a size and a time.
  *
@@ -196,14 +176,12 @@ export function hidden(pathname) {
 /**
  * Which mount claims a path, and what is left of the path after the prefix.
  *
- * Pure string work over an already-decoded path, so the same table serves a file
- * server and the test runner's URL rewrite, which is the one consumer that maps a
- * prefix to another prefix rather than to a directory.
+ * Pure string work over an already-decoded path, so the test runner's URL rewrite uses the
+ * same table.
  *
- * Matching is on a segment boundary. A prefix ending in `/` matches by being one, so
- * `/libraries` cannot be taken for `/lib/`. A prefix that is a whole path, such as
- * the test runner's `/app.manifest.json`, matches itself and nothing it happens to
- * be a substring of. `/` matches everything, which is why it is declared last.
+ * Matching is on a segment boundary, so `/libraries` isn't taken for `/lib/`. A prefix that
+ * is a whole path, such as `/app.manifest.json`, matches only itself. `/` matches everything,
+ * so it is declared last.
  *
  * @param {string} pathname Root-absolute and already percent-decoded.
  * @param {ReadonlyArray<Mount>} mounts

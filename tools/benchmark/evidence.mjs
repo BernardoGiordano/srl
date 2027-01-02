@@ -1,34 +1,19 @@
 /**
- * One interface between a measurement and a performance claim.
+ * One interface between a measurement and a performance claim. ADR-0099.
  *
- * A number becomes a claim the moment somebody quotes it. Without one interface the
- * quoting happens three times over, as the runner prints a report, the guide restates a
- * table by hand, and a reader reconstructs what was actually proved from a baseline
- * file, a budgets file and a prose paragraph. Three assemblies of the same facts drift,
- * and they drift in the direction that flatters.
+ * A claim carries a median, its provenance, its standing and the coverage around it.
+ * Provenance says which machine, which browser, which dependency versions and how far the
+ * reference readings moved while it was taken. Standing is `limited` when an absolute budget
+ * holds it on any machine, `gated` when a later run is compared against it, and `reported`
+ * when nothing fails if it moves.
  *
- * A claim carries a median and the three things that decide what it is worth. Its
- * provenance, meaning which machine, which browser, which dependency versions and how
- * far the reference readings moved while it was taken. Its standing, which is `limited`
- * when an absolute budget holds it on any machine, `gated` when a later run is compared
- * against it, and `reported` when nothing fails if it moves. And the coverage around
- * it, because a green run of half the workloads is not evidence about the other half.
+ * Standing is computed here. `measure.mjs` decides whether a comparison failed, which is a
+ * different question from what a number proves. An incomparable run demotes every claim it
+ * did not hold absolutely. ADR-0044 sets when a difference is real.
  *
- * Standing is computed here rather than read from the run. `measure.mjs` decides
- * whether a comparison failed, which is a different question from what a number proves,
- * and only the second one reaches a reader. An incomparable run still produces medians,
- * and those medians are exactly the numbers somebody copies into a slide. So an
- * incomparable run demotes every claim it did not hold absolutely, and the demotion is a
- * field rather than a footnote, because a caller that wants to print "gated" has to read
- * a value that says so. ADR-0044 sets when a difference is real, and this sets when a
- * number may be quoted as proved.
- *
- * Origins are adapters. Source and dist are two measured sets of the same shape, a
- * `BaselineFile`, read from two files. The runner builds one from the run it just
- * finished, and the documentation check reads both from disk. Neither knows anything
- * this module does not.
- *
- * ADR-0099.
+ * Source and dist are two measured sets of the same shape, a `BaselineFile`. The runner
+ * builds one from the run it just finished, and the documentation check reads both from
+ * disk.
  */
 
 import { DURATION } from './measure.mjs';
@@ -308,7 +293,7 @@ export function groupGaps(evidence) {
  * What a run does not cover, as report lines.
  *
  * The runner prints this so a green exit cannot be read as full coverage, and the guide
- * generates the same lists from the same call. ADR-0037.
+ * generates the same lists from the same call.
  *
  * @param {EvidenceDocument} evidence
  * @returns {string[]}

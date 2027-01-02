@@ -34,42 +34,27 @@ const CONTACTS_MAX = 5;
 /**
  * One customer, read, edited or created. Three modes, one screen.
  *
- * The screen is built on `@core/forms` and `<ui-field>`, so what is left below is the
- * part that is actually about customers. Which rules apply, what the server is asked,
- * and where to go afterwards.
- *
  * The mode is in the URL. `/sales/customers/:id` reads, `?edit=true` edits, and
- * `/sales/customers/new` creates. Nothing here holds an `editing` flag. That is also
- * why the discard prompt is not asked on the way in or out of edit mode, because the
- * guard is about leaving the screen and a query change does not leave it. Only
- * `cancel()` discards, and it says so on the button.
+ * `/sales/customers/new` creates. The guard is about leaving the screen, and a query change
+ * does not leave it, so only `cancel()` discards on the way out of edit mode.
  *
- * The rules are the declaration. `group()` is the whole of the form's state. Validity,
- * touched, dirty, the timing rule for showing an error, and the server's per-field
- * answers are all derived from it, and none of them appears as a signal in this class.
+ * `group()` is the whole of the form's state. Validity, touched, dirty, the timing rule for
+ * showing an error, and the server's per-field answers are all derived from it.
  *
- * Two of the server's rules are about data no client holds, because a name and an email
- * address are unique across the account. The name arrives as a 422 and `applyErrors`
- * puts it under its field. The address is asked about while the user types, through an
- * `async` validator on the field, so the answer arrives beside the control the user has
- * just left rather than after eight more fields. The 422 is still the authority and
- * still lands the same way, and the check only moves the common case forward.
+ * A name and an email address are unique across the account, which no client can check
+ * alone. The name arrives as a 422 and `applyErrors` puts it under its field. The address is
+ * asked about while the user types, through an `async` validator, and the 422 is still the
+ * authority.
  *
- * A third rule is about the set of contacts rather than one of them. `uniqueBy` answers
- * it against the array, and `<ui-form-error>` is where the answer goes, because there is
- * no control on screen for "the contacts".
+ * `uniqueBy` answers a rule about the set of contacts, and `<ui-form-error>` shows it,
+ * because there is no control on screen for "the contacts".
  *
- * This screen still owns loading, saving, and translating between the form's strings and
- * the API's types. Values stay strings until `toInput`, because `Number('')` is `0` and
- * a form that converts per keystroke cannot tell an empty revenue field from a customer
- * who has spent nothing.
+ * Values stay strings until `toInput`, because `Number('')` is `0` and a form that converts
+ * per keystroke cannot tell an empty revenue field from a customer who has spent nothing.
  *
- * `canLeave()` is the route's `canDeactivate`, declared in `routes.js`. It resolves
- * against a `<ui-dialog>` rather than `confirm()`, because the native prompt blocks the
- * event loop, cannot be styled or translated, and reads as a browser error to the user.
- * The dialog is `mandatory`, because the guard is holding a promise that only an answer
- * can resolve. `beforeunload` still covers closing the tab, which is the one navigation
- * no application can intercept.
+ * `canLeave()` is the route's `canDeactivate`, declared in `routes.js`. It resolves against a
+ * `mandatory` `<ui-dialog>`, because the guard holds a promise only an answer can resolve.
+ * `beforeunload` covers closing the tab, which no application can intercept.
  */
 export class CustomerDetailPage extends SignalElement {
   form = group({
@@ -92,8 +77,7 @@ export class CustomerDetailPage extends SignalElement {
     revenue: field('', [nonNegativeAmount]),
     notes: field('', [maxLength(NOTES_MAX)]),
     /*
-     * The repeating row, and the reason `@core/forms` grew arrays at all.
-     * ADR-0009. What the screen writes is the shape of one contact; the array
+     * The repeating row. The screen writes the shape of one contact. The array
      * owns how many there are, what each is called in a 422, whether adding one
      * counts as an unsaved change, and putting the deleted ones back on cancel.
      */
@@ -174,17 +158,11 @@ export class CustomerDetailPage extends SignalElement {
   /**
    * Editable, and the one derivation the rest of the screen hangs off.
    *
-   * Creating has nothing to read, so the mode is not a question there. Editing is,
-   * and the query alone does not answer it, because a URL is typed by anyone and a
-   * form that enabled itself for a reader would let them fill in a save the server is
-   * going to refuse.
+   * Anyone can type `?edit=true`, so the query alone does not answer it.
    *
-   * `sales:write` is checked in both branches even though `customers/new` is a guarded
-   * route, because a guard runs once at navigation and this is a signal. A session that
-   * loses the scope while the screen is mounted, from a second tab signing in as a
-   * reader against the same cookie or a refresh that comes back with fewer
-   * entitlements, leaves a live form behind an entitlement that is gone, and the first
-   * thing the user learns is a 403 on a filled-in record.
+   * `sales:write` is checked in both branches even though `customers/new` is a guarded route.
+   * A guard runs once at navigation and this is a signal, so a session that loses the scope
+   * while the screen is mounted closes the form.
    *
    * @type {import('@core/foundation/types.js').ReadonlySignal<boolean>}
    */
@@ -333,16 +311,13 @@ export class CustomerDetailPage extends SignalElement {
   }
 
   /**
-   * The codes this application owns, to sentences. Read by every `ui-field` and by
-   * the contacts' `ui-form-error`, both of which resolve an application's code
-   * before falling back to standard text. `ui.field.*` already covers every code
-   * the framework's own validators produce, which is why this table is three
-   * entries rather than a dozen.
+   * The codes this application owns, to sentences. Every `ui-field` and the contacts'
+   * `ui-form-error` read it before falling back to standard text, which already covers every
+   * code the framework's own validators produce.
    *
-   * `taken` is the server's answer and the email check's alike, one rule reached two
-   * ways. `duplicate` is the server's answer against the contact row that repeats and
-   * `duplicated` is `uniqueBy`'s against the array as a whole. They read as one
-   * sentence, because to the user they are one fact.
+   * `taken` is the server's answer and the email check's alike. `duplicate` is the server's
+   * answer against the contact row that repeats, and `duplicated` is `uniqueBy`'s against the
+   * array.
    *
    * @type {import('@core/foundation/types.js').ReadonlySignal<Readonly<Record<string, string>>>}
    */

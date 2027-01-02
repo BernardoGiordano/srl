@@ -1,25 +1,16 @@
 /**
  * The browser engines a journey runs on, and the thin driver each one answers through.
+ * ADR-0116.
  *
- * There are three of them and one of everything else. An engine adapter here may
- * navigate, press a real key, evaluate the observer and report its version, and
- * nothing more. Every judgement about what a running application looks like belongs to
- * `observer.mjs`, and every judgement about what the application should do belongs to
- * `journey.mjs`. ADR-0116. A driver that grew a `selectRow()` would be the
- * browser-compatibility layer this arrangement exists to avoid, because the same
- * expectation would then be written three times and could quietly mean three things.
+ * An adapter may navigate, press a real key, evaluate the observer and report its version.
+ * `observer.mjs` judges what a running application looks like, and `journey.mjs` judges what
+ * it should do. A driver with a `selectRow()` would write one expectation three times.
  *
- * The keys are real. `element.focus()` and `element.click()` are the application
- * calling itself, and a keyboard event synthesised in the page skips the part every
- * engine implements differently, such as default actions, focus order and what a
- * native `<dialog>` does with focus when it closes. The journey presses keys through
- * the driver, and reaches into the page only to put focus somewhere a pointerless user
- * could have put it.
+ * The keys are real, because a synthesised event skips default actions, focus order and what
+ * a native `<dialog>` does with focus when it closes. The page is reached into only to put
+ * focus somewhere a pointerless user could have put it.
  *
- * The origin is the only origin. Every request to anywhere else is refused, in every
- * engine, by the same route handler. The built artifact is self-contained by
- * construction, and a journey that silently reached a CDN would be proving something
- * about the network rather than about the bytes.
+ * Every request to another origin is refused, in every engine, by the same route handler.
  */
 
 import { mkdir } from 'node:fs/promises';
@@ -33,17 +24,12 @@ import { OBSERVER_SOURCE } from './observer.mjs';
 /**
  * The engines the journey declares, in the order the support matrix lists them.
  *
- * `id` is what a record and a `--engine` argument name. `engine` is the rendering
- * engine, which is what a support claim is actually about, so "Chrome and Edge" is one
- * entry here rather than two.
+ * `id` is what a record and a `--engine` argument name. `engine` is the rendering engine, so
+ * "Chrome and Edge" is one entry.
  *
- * `nextControl` is the one per-engine fact in this file, and it is a platform setting
- * rather than a workaround. WebKit ships with full keyboard access off, so plain Tab
- * moves between links and text fields only and skips a checkbox entirely. Option+Tab
- * is the documented way to reach every control, and it is what a Safari user with the
- * default settings actually presses. Recording it beats hiding it, so the support
- * matrix says which key each engine needed and a reader can see that one of them needs
- * a different one.
+ * `nextControl` is a platform setting. WebKit ships with full keyboard access off, so plain
+ * Tab skips a checkbox and a Safari user presses Option+Tab. The support matrix says which
+ * key each engine needed.
  *
  * @type {ReadonlyArray<{ id: string, title: string, engine: string, nextControl: string, browser: import('playwright').BrowserType }>}
  */

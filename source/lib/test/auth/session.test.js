@@ -9,17 +9,9 @@ import { assert, present } from '../harness.js';
  * The authenticated request lifecycle. One refresh shared by every caller, a scheduled
  * refresh that acts without a human present, and a disposal that actually stops.
  *
- * These are the invariants that fall between files. A module-level single-flight refresh
- * is shared by every session in the process rather than by every caller of one. A
- * refresh timer with no failure behaviour turns a rejected refresh into an unhandled
- * rejection and leaves `isAuthenticated` true against a token that is already dead. A
- * BroadcastChannel nothing closes and a timer nothing clears leave a disposed session
- * refreshing.
- *
- * Timings here are deliberate rather than arbitrary. `AuthSession` refreshes halfway
- * through a lifetime shorter than two minutes, so a session restored 40 ms from expiry
- * refreshes 20 ms later, which is how these tests reach the scheduled path without
- * waiting a minute for it.
+ * `AuthSession` refreshes halfway through a lifetime shorter than two minutes, so a session
+ * restored 40 ms from expiry refreshes 20 ms later. These tests reach the scheduled path that
+ * way.
  */
 
 /** Far enough out that no scheduled refresh fires during a test. */

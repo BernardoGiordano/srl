@@ -1,14 +1,9 @@
 /**
  * Editor workloads, measuring what the language server costs the editor waiting on
- * it.
+ * it. ADR-0044.
  *
  * One module owns the fixture repositories, the cold and warm session states, the sample
- * loops and the correctness a sample has to satisfy before its timing counts. Callers get
- * workload records like any other suite.
- *
- * As one assertion in cli/test/live-analysis.test.mjs the claim would be a single
- * completion under 1000 ms. The suites keep the ordering facts, and the timings are
- * here with a sample policy behind them. ADR-0096.
+ * loops and the correctness a sample has to satisfy before its timing counts.
  *
  * Fixtures are copies of the selected application in a temporary root, one for 1x and
  * ten for 10x, because the srl checkout is a project no consumer has.
@@ -418,9 +413,7 @@ async function interactive(context, scale) {
  * Ten edits written together, then the answer.
  *
  * `validations` is the structural half. One burst inside one debounce window is one
- * check on any machine, which is what makes it the editor fact an absolute budget can
- * hold.
- * ADR-0096.
+ * check on any machine, so an absolute budget can hold it. ADR-0044.
  *
  * @param {NodeWorkloadContext} context
  * @returns {Promise<BenchmarkSample[]>}

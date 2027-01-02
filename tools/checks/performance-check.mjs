@@ -1,29 +1,20 @@
 /**
- * The performance guide's claims, generated from the measurements they come from.
+ * The performance guide's claims, generated from the measurements they come from. ADR-0099.
  *
  *   node tools/checks/performance-check.mjs            fail if a generated section drifted
  *   node tools/checks/performance-check.mjs --write     rewrite the generated sections
  *   node tools/checks/performance-check.mjs --file X    operate on X instead of the guide
  *
- * A performance number copied into prose once outlives the run that produced it. A
- * typed envelope table can say 88 ms, 51 requests and Chrome 150 while the checked-in
- * baseline says 84.6 ms, 57 requests and Chrome 151, and nothing in the repository
- * notices. Every row here is derived from `tools/benchmark/evidence.mjs` instead, from
- * the same baselines the gate compares against, so a number in the guide cannot
- * disagree with the number the harness holds.
+ * Every row is derived from `tools/benchmark/evidence.mjs`, from the baselines the gate
+ * compares against. It also generates which machine and browser produced the medians, which
+ * of them a later run fails on, what is declared and unmeasured, and whether anything
+ * automated runs the gate, read from the workflows.
  *
- * It also generates what a table of medians cannot say on its own. Which machine and
- * which browser produced them. Which of them a later run actually fails on, and which are
- * reported only. What is declared and unmeasured. And whether anything automated runs the
- * gate at all, read from the workflows rather than assumed, because "the gate is green"
- * means very little when the gate runs on one laptop by hand.
- *
- * Prose stays hand-written. Only the blocks between the markers are owned here, and the
- * marker grammar is `generated.mjs`'s. Diagnostics are returned rather than printed, so a
- * suite can assert which section drifted. ADR-0072.
+ * Prose stays hand-written. The marker grammar is `generated.mjs`'s, and diagnostics are
+ * returned. ADR-0072.
  *
  * No browser and no network. It reads two baseline files, the budgets, the workload
- * registry and the workflows. ADR-0099.
+ * registry and the workflows.
  */
 
 import { readFile, readdir, writeFile } from 'node:fs/promises';

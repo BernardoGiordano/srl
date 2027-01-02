@@ -88,18 +88,12 @@ export class SrlLanguageService {
    *
    * A template is checked through a shim that imports the component's own module, the
    * module of every custom element the template names, and the module of every global it
-   * may use. An unsaved edit to any of those changes that template's diagnostics while
-   * the template's own text stands still, so the dependency is the shim's import list
-   * rather than the file the editor happened to change.
+   * may use. An unsaved edit to any of those changes that template's diagnostics.
    *
-   * Only open documents are answered. A closed file's diagnostics are not on screen, and
-   * revalidating every template in the repository on each keystroke is the cost this
-   * question exists to avoid.
+   * Only open documents are answered, because a closed file's diagnostics are not on screen.
    *
-   * The shim's own imports are followed, not theirs. An unsaved edit to a module that
-   * only an element's module imports is seen on save, when the model reloads and every
-   * open document is stale again; following it live would mean an import graph whose
-   * only consumer is a keystroke.
+   * The shim's own imports are followed and theirs are not. An edit further away is seen on
+   * save, when the model reloads and every open document is stale again.
    *
    * @param {string} path
    * @returns {string[]} document URIs to revalidate
@@ -387,15 +381,12 @@ export class SrlLanguageService {
   /**
    * Every place a tag is named as a tag, in both authoring forms this project supports.
    *
-   * An external srl template is read through the shared semantic snapshot, so a name
-   * written in a comment or inside `<script>` text is not a use. A handwritten Lit
-   * component writes its markup in `html` templates in JavaScript instead. A scan
-   * that visited template files alone would report no uses for markup that is really
-   * there, which makes rename edit half a project and call it done.
+   * An external srl template is read through the shared semantic snapshot, so a name written
+   * in a comment or inside `<script>` text is not a use. A handwritten Lit component names tags
+   * in its `html` templates, so a rename has to read those too.
    *
-   * A file whose text never contains the name cannot contain a span of it, so it is
-   * skipped before it is parsed. Callers receive the text each span was measured in,
-   * because a range is only meaningful against it.
+   * A file whose text never contains the name is skipped before it is parsed. Callers receive
+   * the text each span was measured in.
    *
    * @param {string} name
    * @returns {Promise<Array<{ uri: string, text: string, spans: Array<{ start: number, end: number }> }>>}

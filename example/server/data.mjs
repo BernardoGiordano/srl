@@ -1,18 +1,9 @@
 /**
  * The dataset, in memory.
  *
- * No database, on purpose. An example application's backend should be readable in one
- * sitting and runnable with `node`, and every query in api.mjs is a few array
- * operations over the arrays below. What it does not fake is HTTP: paging,
- * sorting, filtering and authorization all happen here rather than in the browser,
- * so the client code is the code a real API needs and not a demo shortcut.
- *
- * Everything is generated from one seed, so two boots produce the same rows and a
- * screenshot or a failing assertion reproduces.
- *
- * Mutations, such as an order's status or a user's state, are applied to these objects
- * and are therefore lost on restart. That is the intended lifetime, because this is a
- * fixture rather than storage.
+ * Every query in api.mjs is a few array operations over the arrays below. Everything is
+ * generated from one seed, so two boots produce the same rows. Mutations are applied to
+ * these objects and are lost on restart.
  */
 
 import { createRandom } from './random.mjs';
@@ -434,15 +425,11 @@ export const AUDIT = Array.from({ length: 26 }, (_unused, index) => ({
 }));
 
 /**
- * Which scopes a role carries. The three roles exist so that the shell's guards have
- * something to refuse. A viewer cannot reach `/settings/users` and cannot mount the
- * analytics remote, and both refusals are visible in the UI rather than hypothetical.
+ * Which scopes a role carries. The three roles give the shell's guards something to refuse.
+ * A viewer cannot reach `/settings/users` and cannot mount the analytics remote.
  *
- * Every scope listed here is enforced somewhere a user can see. A scope no route guard,
- * no control and no endpoint reads would still be printed on the profile screen and
- * still be announced on the sign-in screen, which is an entitlement the application
- * advertises and does not have. That is the one thing this list must not do, so the
- * enforcement points are, exhaustively:
+ * Every scope listed here is enforced somewhere a user can see, because the profile and
+ * sign-in screens print them. The enforcement points are, exhaustively:
  *
  *   sales:read       the orders and customers routes, and their endpoints
  *   sales:write      the order and customer controls, and their endpoints

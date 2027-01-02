@@ -1,19 +1,13 @@
 /**
- * Memory and lifecycle workloads.
+ * Memory and lifecycle workloads, answering whether releasing something releases it.
  *
- * Everything here answers one question. Does releasing something actually release it?
- * The exit criterion is no monotonic retained-node or retained-listener growth, and
- * monotonic is the operative word, because a single before-and-after pair cannot tell a
- * leak from a page that grew once and stayed put. Each sample therefore runs its cycles
- * in batches and reads three counters between them, and a sample whose counters climb
- * in every batch fails no matter how fast it was.
+ * A single before-and-after pair cannot tell a leak from a page that grew once. Each sample
+ * runs its cycles in batches and reads three counters between them, and a sample whose
+ * counters climb in every batch fails.
  *
- * The counters come from the DevTools protocol, after two forced collections. They are
- * used JavaScript heap, retained DOM nodes and retained event listeners. Forcing
- * collection
- * is confined to these workloads. Doing it inside a timed loop elsewhere would
- * measure the collector, which is the mistake that makes most homegrown memory
- * benchmarks unreadable.
+ * The counters are used JavaScript heap, retained DOM nodes and retained event listeners,
+ * read over the DevTools protocol after two forced collections. Only these workloads force a
+ * collection, because inside a timed loop it would measure the collector.
  */
 
 /** @import { BenchmarkSample, BenchmarkPage, NodeWorkloadContext, WorkloadSpec } from '../types.js' */
@@ -158,9 +152,8 @@ async function repeatCycles(context, options) {
  * Mount a full table, read the heap while it is mounted, release it, collect, and
  * read the heap again.
  *
- * The two figures the first measurements reported (ADR-0037), now with a stated sample
- * count. `recovered` is the derived one that matters, the heap after release against
- * the baseline taken before anything was mounted.
+ * `recovered` is the heap after release against the baseline taken before anything was
+ * mounted.
  *
  * @param {NodeWorkloadContext} context
  * @param {number} rows

@@ -1,28 +1,14 @@
 /**
- * What a measurement means, with no browser and no filesystem in sight.
- *
- * The harness has two halves and this is the one that can be tested in a
- * millisecond, with samples in and one comparable record out. Everything that can go
- * wrong about a number is decided here rather than inside the code that drives
- * Chrome, whether that is too few samples, a workload that was fast because it
- * rendered the wrong thing, or a comparison against a baseline recorded on another
- * machine.
- *
- * It enforces three rules.
+ * What a measurement means, with no browser and no filesystem. Samples go in and one
+ * comparable record comes out.
  *
  *  1. Correctness before timing. A sample carries the answer its workload
  *     produced, and `aggregate` refuses the whole workload when any sample's
- *     check failed. A fast wrong render must never be reportable as a fast
- *     render, which is the failure mode that makes homegrown benchmarks worse
- *     than no benchmark at all.
+ *     check failed.
  *  2. A single sample is not a measurement. Every reported figure is a median
- *     and a p95 over a stated sample count, and the count and the warmup count
- *     travel with the figure so a reader can tell a 30-sample median from a
- *     lucky one.
- *  3. A comparison needs the same environment. Regression budgets are relative
- *     to a checked-in baseline, so a baseline from a different machine is
- *     reported as incomparable instead of quietly failing the build for having
- *     a slower CPU.
+ *     and a p95, and the sample count and the warmup count travel with it.
+ *  3. A comparison needs the same environment. A baseline from a different
+ *     machine is reported as incomparable and fails nothing.
  */
 
 /**
@@ -45,18 +31,13 @@ export const BASELINE_VERSION = 2;
 /**
  * Which reference workload normalises which suite.
  *
- * Measured rather than chosen. Under a memory-bandwidth load, three real render
- * workloads slowed by 31%, 34% and 36% while the arithmetic reference reported 12% and
- * the layout reference reported 30%. Scaling by arithmetic would leave about 20% of
- * environmental slowdown looking like a repository regression, and scaling by layout
- * left 1 to 6%, inside the threshold. Everything that runs in a page is therefore
- * scaled by the layout reference.
+ * Under a memory-bandwidth load, three render workloads slowed by 31%, 34% and 36% while the
+ * arithmetic reference reported 12% and the layout reference 30%. Everything that runs in a
+ * page is therefore scaled by the layout reference.
  *
- * The tooling suite is scaled by arithmetic because neither reference describes a
- * fresh `tsc` process reading a few hundred files, and arithmetic at least tracks the
- * clock. What carries that suite is its much wider threshold in budgets.json. The
- * editor suite is the same case, with child processes and a worker thread and no
- * renderer.
+ * Neither reference describes a fresh `tsc` process reading a few hundred files. The tooling
+ * and editor suites are scaled by arithmetic, which at least tracks the clock, and rely on a
+ * much wider threshold in budgets.json.
  *
  * @type {Record<Suite, ReferenceKind>}
  */
@@ -194,15 +175,11 @@ function push(into, name, value) {
  * Turn the reference readings taken during a run into the record that travels with
  * its results.
  *
- * One reading is taken before each suite rather than one per run, because the noise
- * this corrects for is local in time. A laptop warms up over ninety seconds, a video
- * plays for thirty, an indexer wakes up once. A single reading at the start describes
- * the machine the first suite got and no other. `spread` is the largest ratio between
- * any two readings of the same reference in one run, and it is how a run reports that
- * the machine did not hold still while it was being measured.
+ * One reading is taken before each suite, because the noise this corrects for is local in
+ * time. `spread` is the largest ratio between any two readings of the same reference in one
+ * run, and says whether the machine held still.
  *
- * A repeated suite keeps its first reading. The runner takes one reading per suite, so
- * this only guards the shape of the record.
+ * A repeated suite keeps its first reading.
  *
  * @param {ReadonlyArray<{ suite: string } & ReferenceReading>} readings
  * @returns {CalibrationRecord}
@@ -257,17 +234,13 @@ export function unstableReference(calibration, maxRunSpread) {
  * Decide whether this run may fail a build, and by how much each suite's baseline
  * should be scaled.
  *
- * Four reasons to report instead of gate, and each of them is a false red build
- * otherwise:
+ * It reports instead of gating in four cases.
  *
  *   1. No baseline. Nothing to compare against.
  *   2. A baseline from an older harness. Its calibration means something different.
  *   3. A different machine, by environment profile.
  *   4. A machine that changed too much, either against the baseline's
- *      (`maxSpeedDrift`) or during the run itself (`maxRunSpread`). Scaling by a
- *      factor of three is arithmetic rather than measurement, and a machine whose
- *      layout reference moved 40% mid-run cannot tell a regression from the load that
- *      caused the move.
+ *      (`maxSpeedDrift`) or during the run itself (`maxRunSpread`).
  *
  * @param {{
  *   baseline: BaselineFile | null,
@@ -349,27 +322,17 @@ export function comparability(input) {
 /**
  * Compare a run against a checked-in baseline.
  *
- * Two kinds of budget. A regression budget is relative, so the median may not exceed
- * the baseline by more than `threshold`, and the p95 is reported beside it rather than
- * gated. A product budget is absolute, comes from the target application rather than
- * from a previous run, and is only applied to the metrics that declare one.
+ * A regression budget is relative. The median may not exceed the baseline by more than the
+ * suite's `threshold` and by a minimum delta for its unit, and the p95 is only reported.
+ * ADR-0044. A product budget is absolute, comes from the target application, and applies to
+ * the metrics that declare one.
  *
- * A regression has to be over the threshold and over a minimum meaningful delta for
- * its unit, thresholds are per suite, and the gate reads the median rather than the
- * p95. ADR-0044. Everything is still reported, and those rules only decide what can
- * fail a build.
+ * The baseline is scaled by how much faster or slower the machine is now. The
+ * factor is per suite through `speedBySuite`, from the reading taken when that suite started
+ * and the reference kind `REFERENCE_FOR_SUITE` names. A single scalar for the whole run is
+ * the fallback.
  *
- * The baseline is additionally scaled by how much faster or slower the machine is now,
- * from the fixed reference workloads in tools/benchmark/browser/calibration.js.
- * ADR-0043. The factor is per suite through `speedBySuite`, from the reference reading
- * taken when that suite started and the reference kind that suite's work resembles,
- * which `REFERENCE_FOR_SUITE` decides. A single scalar for the whole run is the
- * fallback, and it is only right when the machine held still from the first workload
- * to the last.
- *
- * Nothing here fails on a missing baseline entry. A new workload has no history, and
- * reporting it as new is more useful than either passing it silently or failing a
- * build for having added a measurement.
+ * A missing baseline entry is reported as new and fails nothing.
  *
  * @param {readonly WorkloadRecord[]} current
  * @param {BaselineFile | null} baseline

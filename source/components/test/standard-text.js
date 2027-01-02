@@ -1,16 +1,10 @@
 /**
  * The suites' standard-text resolver.
  *
- * A suite must not depend on a fetched message bundle, and the collection ships
- * no prose, so every suite that mounts a table, a filter, a combobox or a range
- * editor installs this dictionary through the same seam an application would use.
- * It is the third implementation of `TextResolver`, after the message table and
- * whatever an application injects, which is what makes the seam real rather than
- * hypothetical.
- *
- * The wording is deliberately terse and stable, so assertions read `Previous`
- * rather than `ui.table.previous`. Nothing here is translated, because nothing
- * here ships.
+ * The collection ships no prose and a suite must not fetch a message bundle, so every suite
+ * that mounts a table, a filter, a combobox or a range editor installs this dictionary
+ * through the seam an application uses. Assertions then read `Previous` in place of
+ * `ui.table.previous`.
  */
 
 import { configureCollectionText, STANDARD_TEXT } from '@components/internal/text.js';

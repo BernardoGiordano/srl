@@ -29,18 +29,14 @@ import { nextElementId, optionalAttr } from '../internal/dom.js';
  * A searchable select, with chips for what is chosen, a text input, and a panel
  * of options underneath.
  *
- * Options are data rather than markup. `<ui-table-column>` is declarative because
- * a consumer authors columns by hand. Nobody authors eight thousand `<option>`
- * elements, and the interesting sources, a fetch or a typeahead, produce arrays.
+ * Options are data, because a fetch or a typeahead produces an array.
  *
- * Everything visual is the consumer's. Rich option and chip content arrive as
- * `optionRenderer` and `chipRenderer` callbacks, the same escape hatch `ui-table`
- * gives cells, so this component can carry a spinner inside an option without
- * knowing what a spinner is.
+ * Rich option and chip content arrive as `optionRenderer` and `chipRenderer` callbacks, as a
+ * cell's does in `ui-table`.
  *
- * No text is shipped. What the control says about itself is standard text resolved
- * through `text.js`. What names the data stays a property, which covers the
- * not-found line, the add-tag prefix, the label and the placeholder.
+ * What the control says about itself is standard text resolved through `text.js`. What names
+ * the data stays a property, which covers the not-found line, the add-tag prefix, the label
+ * and the placeholder.
  */
 export class UiCombobox extends SignalElement {
   static properties = {
@@ -893,10 +889,8 @@ export class UiCombobox extends SignalElement {
 /**
  * Where `element` sits in `container`'s scrolled content.
  *
- * Measured from rectangles rather than `offsetTop`, which is relative to whichever
- * ancestor happens to be positioned. That was the panel's parent while the panel
- * sat in the flow and is the panel itself now that it floats, and code that
- * assumed either one silently scrolls to the wrong place when the other is true.
+ * Measured from rectangles, because `offsetTop` is relative to whichever ancestor
+ * happens to be positioned.
  *
  * @param {HTMLElement} container @param {HTMLElement} element
  */

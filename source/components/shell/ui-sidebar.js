@@ -15,29 +15,20 @@ const PERSIST_DEBOUNCE_MS = 250;
  * A collapsible sidebar. It holds one piece of state, collapsed or not, and
  * renders nothing but its own children.
  *
- * The state is published three ways, on purpose, because three different kinds of
- * consumer need it.
+ * The state is published three ways.
  *
- *  - `data-collapsed` on the host, for CSS. This is how the width changes and how
- *    every label inside disappears, with no JavaScript involved.
+ *  - `data-collapsed` on the host, for CSS.
  *
  *        <ui-sidebar class="group/sidebar w-60 data-collapsed:w-[76px]">
  *          <span class="group-data-collapsed/sidebar:hidden">Settings</span>
  *
  *  - `collapsedSignal`, for components that must re-render when it changes.
- *    `<ui-sidebar-toggle>` reads it to keep `aria-expanded` honest.
+ *    `<ui-sidebar-toggle>` reads it for `aria-expanded`.
  *  - `collapsed`, an ordinary property, for imperative callers.
  *
- * Set `storage-key` and the choice survives a reload. That is one line here and
- * a bug report otherwise, because a sidebar that forgets is noticed on every
- * single navigation.
- *
- * The key names a `preferences/persistence.js` entry rather than a raw
- * `localStorage` slot, so an application that swaps the store swaps it here too.
- * ADR-0015. The stored value is the versioned envelope every other preference uses,
- * under `ui.component-state:ui-sidebar:<storage-key>`. A value written by an
- * earlier build is not read, so the first load after upgrading starts expanded
- * once.
+ * Set `storage-key` and the choice survives a reload. The key names a
+ * `preferences/persistence.js` entry, stored under
+ * `ui.component-state:ui-sidebar:<storage-key>`. ADR-0015.
  */
 export class UiSidebar extends SignalElement {
   static properties = {

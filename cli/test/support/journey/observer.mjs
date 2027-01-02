@@ -1,25 +1,14 @@
 /**
- * What a journey may see, expressed once and evaluated inside the page.
+ * What a journey may see, expressed once and evaluated inside the page. ADR-0116.
  *
- * This is the observable interaction interface the journey is written against. It keeps
- * the engine adapters thin, because an adapter navigates, presses a key and forwards one
- * `evaluate` call. Everything about what a running application looks like is decided
- * here, once, for every engine, including where focus is, what a dialog is announcing,
- * and which rows a window is holding.
+ * Every reading is taken through the accessibility surface. Focus is
+ * `document.activeElement` and the name it carries. A field's error is the `role="alert"`
+ * paragraph its control points `aria-describedby` at, a combobox's highlighted option is its
+ * `aria-activedescendant`, and a window's position is `aria-rowindex` and `aria-rowcount`. A
+ * private class field could be right while a screen reader is told nothing.
  *
- * Every reading is taken through the accessibility surface rather than through the
- * component's internals. Focus is `document.activeElement` and the name it carries. A
- * field's error is the `role="alert"` paragraph its control points `aria-describedby`
- * at, a combobox's highlighted option is its `aria-activedescendant`, and a window's
- * position is `aria-rowindex` and `aria-rowcount`. An assertion written against a
- * private class field
- * would pass on an engine where a screen reader is told nothing, which is the failure this
- * journey exists to notice.
- *
- * It is a source string rather than a module because it is installed into a page over a
- * debugging protocol. The page's own Content-Security-Policy forbids script this file
- * would otherwise be delivered as, and the point of driving the built artifact is to leave
- * that policy exactly as production serves it.
+ * It is a source string because the page's own Content-Security-Policy forbids another
+ * script, so it is installed over a debugging protocol.
  */
 
 /**

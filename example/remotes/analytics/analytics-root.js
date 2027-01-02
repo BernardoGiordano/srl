@@ -1,26 +1,17 @@
 /**
  * The analytics remote's root element.
  *
- * Written the way a foreign application would be, not the way this repository writes
- * components: no base class, no signals, no `.html` template, no expression compiler. A
- * plain `HTMLElement`, DOM built by hand, state in ordinary fields, a `render()` that
- * replaces its own subtree, and every subscription torn down by hand in
- * `disconnectedCallback`.
+ * Written as a foreign application would be. It is a plain `HTMLElement` with DOM built by
+ * hand, state in ordinary fields, a `render()` that replaces its own subtree, and every
+ * subscription torn down in `disconnectedCallback`. This is what a team on another stack
+ * pays to integrate, inside its own folder.
  *
- * That is real ceremony the shell's own components do not pay, and showing the cost is
- * what this file is for. It is what a team on another stack pays to integrate here, they
- * pay it inside their own folder, and the shell is unaffected.
+ * The contract carries translation and authorization. Its strings come from its own bundle
+ * merged into the shell's table. Its API calls go through the shell's outbound HTTP path,
+ * and the context offers no way to obtain a token.
  *
- * Two things it does not do differently, because the contract carries them, are
- * translation and authorization. Its strings come from its own bundle merged into the
- * shell's table, and its API calls go through the shell's outbound HTTP path, with the
- * shell's credential attachment, refresh and retry. It never sees a token and it cannot,
- * because the context exposes `fetch` and `json` and no way to obtain one.
- *
- * The re-render strategy is the crudest possible. Throw the subtree away and rebuild it.
- * No diffing, so nothing here may hold focus or scroll position across a render, and
- * nothing does. A remote at real scale would bring its own renderer, which is exactly
- * what it is allowed to do.
+ * A render throws the subtree away, so nothing here may hold focus or scroll position across
+ * one.
  */
 
 /** @import { HostContext } from '../../../source/lib/core/remotes/types.js' */

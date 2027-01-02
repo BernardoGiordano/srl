@@ -1,21 +1,12 @@
 /**
- * The API.
+ * The API. One function per resource, dispatched from a small table at the bottom.
  *
- * One function per resource, dispatched from a small table at the bottom. Three things
- * here are worth more than the data they return.
- *
- *  1. **Paging, sorting and filtering happen on this side.** `/api/orders` returns
- *     one page and a total count, so the orders screen is written the way a screen
- *     over a real API is written, with `pagination="server"`, one `query-change`
- *     handler and an AbortController per request, rather than the way a demo over a
- *     local array is.
- *  2. **Scopes are enforced here, not only in the router.** A guard hides a screen and
- *     does not stop a request. Every endpoint below states the scope it needs and
- *     answers 403 without it, which is why the shell's guards can be understood as
- *     usability rather than as the security boundary they are often mistaken for.
- *  3. **401 is real.** Past its access window a request is refused, and the browser's
- *     `authorizedFetch` refreshes through `GET /auth/session` and retries once. See
- *     the header of auth.mjs.
+ *  1. Paging, sorting and filtering happen on this side. `/api/orders` returns one page and
+ *     a total count, so the orders screen is written as a screen over a real API is.
+ *  2. Scopes are enforced here. A guard hides a screen and does not stop a request, so every
+ *     endpoint states the scope it needs and answers 403 without it.
+ *  3. Past its access window a request gets a 401, and the browser's `authorizedFetch`
+ *     refreshes through `GET /auth/session` and retries once. See auth.mjs.
  */
 
 import {
@@ -237,26 +228,17 @@ function page(rows, offset, limit) {
 /* ── Customer validation ──────────────────────────────────────────────────── */
 
 /**
- * The rules a customer has to satisfy, checked here because this is the side that
- * cannot be skipped. The screen checks the same ones as the user types, and that
- * duplication is deliberate rather than accidental. The client copy exists to answer
- * within a keystroke, and this one exists because a client is not an authority.
+ * The rules a customer has to satisfy. The screen checks most of them as the user types, and
+ * this side is the authority.
  *
- * Two rules have no client counterpart at all, because a name and an email address must
- * be unique across the account and no client holds the data to answer them. They are
- * why the response carries per-field codes rather than one message, since a screen that
- * can only say "saving failed" cannot put the caret in the field that caused it.
+ * A name and an email address must be unique across the account, which no client holds the
+ * data to answer. The response carries a code per field, so the screen can put the caret in
+ * the field that caused it.
  *
- * A contact's rules are addressed the same way, by a path. `contacts.1.email` names the
- * email of the second contact, which is the string the form's `firstInvalid` produces
- * and the string its `<ui-field name>` carries. Nothing here knows that, because dotted
- * paths are simply what a nested body is addressed by, and it is why a 422 against a
- * repeating row lands under the row that caused it rather than at the top of the
- * screen.
+ * A contact's rules are addressed by a path. `contacts.1.email` names the email of the second
+ * contact, and is the string its `<ui-field name>` carries.
  *
- * Codes rather than sentences. `too_short` is resolved to a language by whoever displays
- * it,
- * which is the same rule the rest of this server follows for `status` and `role`.
+ * Whoever displays a code such as `too_short` resolves it to a language.
  *
  * @param {Record<string, unknown>} body
  * @param {string | null} id The customer being updated, excluded from the uniqueness
@@ -325,17 +307,12 @@ const CONTACT_LIMIT = 5;
 /**
  * The contacts, each addressed by its index.
  *
- * The duplicate rule is about the *set* of rows, so no single row answers it. It is
- * reported against the second occurrence, because that is the row the user has to
- * change and `contacts.1.email` is an address the form can place. The screen answers
- * the same rule early with `uniqueBy('email')` on the array, which names no row and
- * shows its code in a `<ui-form-error>`.
+ * The duplicate rule is about the set of rows. It is reported against the second occurrence,
+ * because that is the row the user has to change. The screen answers the same rule early with
+ * `uniqueBy('email')` on the array.
  *
- * The over-the-limit rule names `contacts` itself and the form hands it back as
- * unmatched. A container takes rules of its own now, but a server code carries a
- * clear-on-edit rule with it and which edit below an array answers a code about the
- * array is undecided. Kept anyway, because the client is not an authority on the
- * limit even though its Add control stops before here.
+ * The over-the-limit rule names `contacts` itself, and the form hands it back as unmatched,
+ * because no edit below an array clears a server code about the array.
  *
  * @param {unknown} value The body's `contacts`, unvalidated.
  * @param {Record<string, string>} fields Written into, by path.

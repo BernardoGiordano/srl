@@ -1,47 +1,24 @@
 /**
- * The static half of this application's server, with the same three mounts the dev
- * server and the deployment serve.
+ * The static half of this application's server, an adapter over `cli/origin/`. ADR-0075.
  *
  *   /             example/            this application
  *   /lib/         source/lib/         the framework
  *   /components/  source/components/  the shared collection
  *
- * The rules are not restated here. `cli/origin/` owns them, and this is one more
- * adapter over it beside `cli/dev/serve.mjs`, the benchmark origin and the artifact
- * test origin (ADR-0075). A fifth implementation of the mount walk, the traversal
- * refusal, the history fallback and the content type would be the copy that mattered
- * most, because this is the server `npm run example:serve` starts and so the one a
- * developer of this application is looking at. ADR-0081.
+ *   templates     `app.manifest.json` announced with `templateFiles`, as a built
+ *                 artifact's is. ADR-0081.
+ *   revalidation  `no-cache`, so a reload gets 304s for every file the developer did
+ *                 not touch.
+ *   updates       the development update session `npm start` runs, over this
+ *                 application's own mounts. `cli/dev/updates.mjs`.
  *
- * What this adapter states, and nothing else:
+ * The API, the auth cookie and the event stream must be same-origin with the page.
+ * `SameSite=Strict` on the session cookie, `grants.api` comparing a remote's request against
+ * a pathname, and `EventSource` inheriting the cookie all stop working once the API is on a
+ * second port.
  *
- *   templates     `app.manifest.json` announced with `templateFiles`, computed
- *                 from `cli/project-model/`, the same key the build writes from the
- *                 artifact it emitted, read by the same startup step. Without
- *                 it a chunk's nine components cost nine round trips in a row,
- *                 because each module body learns its own template URL only once
- *                 it runs. ADR-0081 in development.
- *   revalidation  `no-cache` rather than `no-store`, so a reload revalidates
- *                 against the `ETag` the origin sends and gets 304s for every file
- *                 the developer did not touch. `no-store` deleted the browser
- *                 cache outright, which made the second reload cost exactly what
- *                 the first did.
- *   updates       the same development update session `npm start` runs, over this
- *                 application's own mounts, so an `.html` edit is re-rendered into
- *                 the page here too. `cli/dev/updates.mjs`. This half only ever runs
- *                 in development, because `--api-only` never imports this module,
- *                 and the session is what makes the two servers one behaviour rather
- *                 than two, which is the same argument the mount table already won.
- *
- * This application serves its own files rather than letting `npm start` do it because
- * the API, the auth cookie and the event stream must be same-origin with the page. `SameSite=Strict` on the session cookie, `grants.api` comparing a remote's
- * request against a pathname, and `EventSource` inheriting the cookie all stop
- * working the moment the API is on a second port. One origin is the requirement;
- * one process is the simplest way to have it.
- *
- * `--api-only` never imports this module, which is why importing `cli/` here is
- * safe: the deployment that omits that directory is the deployment where nginx
- * serves the files and this half does not run.
+ * `--api-only` never imports this module, so a deployment where nginx serves the files can
+ * omit `cli/`.
  */
 
 import { readFile } from 'node:fs/promises';

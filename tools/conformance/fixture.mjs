@@ -1,13 +1,11 @@
 /**
  * The projects an installed editor is driven against. ADR-0097.
  *
- * Four roots, because what an editor does with a project is decided by what the project
- * is: two installed ones (a window may hold more than a single server), one that asks for
- * srl and has not installed it, one that never asked. The installed pair is built from
- * the tarballs this repository would publish, scaffolded by the published `srl new` and
- * `srl generate component`, and installed from the manifest the scaffold wrote, as the
- * packaged-install probe does. The fixture is the toolchain's own idea of an application
- * rather than a second one written here. ADR-0098, ADR-0122.
+ * There are four roots. Two are installed, because a window may hold more than one server,
+ * one asks for srl and has not installed it, and one never asked. The installed pair is built
+ * from the tarballs this repository would publish, scaffolded by the published `srl new` and
+ * `srl generate component`, and installed from the manifest the scaffold wrote. ADR-0098,
+ * ADR-0122.
  */
 
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';

@@ -1,33 +1,23 @@
 /**
- * The benchmark runner.
+ * The benchmark runner. ADR-0044.
  *
  *   node tools/benchmark/run.mjs --suite router,table --only keyed
  *
- * `npm run benchmark` is the local, detailed profile, with more samples and every
- * workload.
+ * `npm run benchmark` is the local, detailed profile, with more samples and every workload.
  * `npm run benchmark:ci` is the gate, with fewer samples, a bounded runtime, and a
- * non-zero exit when a median or p95 has regressed past the threshold in budgets.json
+ * non-zero exit when a median has regressed past the threshold in budgets.json
  * or an absolute product budget is exceeded.
  *
- * Five things make it a gate rather than a report.
- *
- *   1. A workload whose correctness check failed fails the run. Fast and wrong is
- *      not a result.
- *   2. A workload that could not run fails the run. In particular a missing Chrome
- *      is an environment failure that exits non-zero, never a suite that passed by
- *      running nothing.
+ *   1. A workload whose correctness check failed fails the run.
+ *   2. A workload that could not run fails the run, a missing Chrome included.
  *   3. A comparison against a baseline from another machine is reported and not
- *      failed, because the alternative is a gate that fails for having a different
- *      CPU and gets switched off within a week.
- *   4. `--ci` has a wall-clock ceiling from budgets.json. Overrunning it fails, so
- *      the gate cannot grow into something nobody runs.
- *   5. A run that measured a machine which did not hold still is reported and not
- *      failed, and `--update-baseline` refuses to record from it. The reference
- *      readings taken before each suite are what decide that.
+ *      failed.
+ *   4. `--ci` has a wall-clock ceiling from budgets.json. Overrunning it fails.
+ *   5. A run on a machine that did not hold still is reported and not failed, and
+ *      `--update-baseline` refuses to record from it. The reference readings taken
+ *      before each suite decide that.
  *
- * Nothing here may change production behaviour, and no workload may be tuned to
- * look good. The only legitimate reason to touch a workload after seeing its number
- * is that the number was wrong. ADR-0037.
+ * Nothing here may change production behaviour, and no workload may be tuned to look good.
  */
 
 import { readFile } from 'node:fs/promises';
@@ -439,15 +429,11 @@ function agrees(first, second, tolerance) {
 /**
  * Both reference workloads' medians, in milliseconds.
  *
- * Measured through the same page and the same sample loop as everything else, so their
- * own overhead is the overhead the workloads pay too. Sample counts are fixed here
- * rather than in the registry because these are not workloads anybody may filter out.
- * Without them there is no scale factor, and without a scale factor the gate is a coin
- * toss on a laptop.
+ * Measured through the same page and the same sample loop as everything else. Sample counts
+ * are fixed here, because nobody may filter these out. Without them there is no scale factor.
  *
  * One page for both, and a fresh one per reading, because the layout reference leaves
- * 4,000 elements behind per sample for the scope to release and a page that has done
- * that seven times is not the page the first reading measured.
+ * 4,000 elements behind per sample for the scope to release.
  *
  * @param {import('./types.js').BenchmarkBrowser} browser
  * @returns {Promise<ReferenceReading>}

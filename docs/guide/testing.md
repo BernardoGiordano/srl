@@ -89,14 +89,3 @@ runs one file, and `--watch` reruns on save.
   leak between cases. A fresh scope still reads the browser's `localStorage`.
 - Install the collection text resolver before mounting elements. Restore it after
   they are removed, since mounted elements can still read it during teardown.
-
-## In this repository
-
-The library and collection suites run beside the example's, as more `files`
-in the root `web-test-runner.config.mjs`. Keep framework fixtures under
-`source/lib/test/fixtures/`, because the library suite must run with any
-application mounted at `/`. `APP=<name> npm test` runs another application's
-suite.
-
-The separate [cross-browser journey](browser-support.md) runs a composed flow
-against a built artifact on Blink, Gecko, and WebKit.

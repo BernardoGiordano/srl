@@ -1,15 +1,10 @@
 /**
- * Where a prepared release is going, which is the half of delivery a repository
- * owns.
+ * Where a prepared release is going.
  *
  * `prepareRelease()` turns a verified artifact into a transport tree of immutable
- * assets, one versioned release directory and one signed-by-hash report. That much is
- * true of every deployment. A site name, an nginx template, a supervisor program or a
- * database directory that must outlive the release is not, and none of it belongs in
- * a module a second repository is meant to import.
- *
- * A ReleaseTarget carries those facts across the seam. It is opened in two phases,
- * because the release id sits between them.
+ * assets, one versioned release directory and one signed-by-hash report. A ReleaseTarget
+ * adds what only one deployment knows, such as a site name or an nginx template. It is opened
+ * in two phases, because the release id sits between them.
  *
  *   open()    everything knowable before the id, which is the payload a target adds
  *             to the release and the `identity` value folded into the hash the id is
@@ -18,10 +13,8 @@
  *   render()  everything that needs the id, which is the configuration files, whose
  *             paths and contents name the versioned release root.
  *
- * `staticTarget()` is the first adapter and ships with the framework, a plain
- * directory tree with no configuration, serveable by any host. The second lives in
- * the repository that owns the deployment. Two adapters is what makes this a seam
- * rather than a parameter.
+ * `staticTarget()` is a plain directory tree with no configuration, serveable by any host.
+ * A repository that owns a deployment writes its own target.
  */
 
 import { createHash } from 'node:crypto';
@@ -161,14 +154,10 @@ export function validateProgram(program) {
  * The http-scope variable prefix for one deployment, from a site or a program name.
  * `app-rehearsal.example.com` and `app-rehearsal` both give `space_rehearsal`.
  *
- * Variable and zone names declared by a site file are http-scoped, so two deployments
- * sharing one prefix are a duplicate declaration `nginx -t` refuses for the whole
- * host. That is what keeps a rehearsal stack from claiming production's requests.
- * nginx also hashes every variable name into `variables_hash_bucket_size`, 64 by
- * default, where a name built from a whole hostname overflows and is reported as
- * `could not build variables_hash` for every site the host loads rather than only
- * this one. Both budgets are cheaper to check here than to discover as a refused
- * configuration.
+ * Variable and zone names in a site file are http-scoped, so `nginx -t` refuses two
+ * deployments that share a prefix, for the whole host. nginx also hashes each variable name
+ * into `variables_hash_bucket_size`, 64 by default, which a name built from a whole hostname
+ * overflows.
  *
  * @param {string} name
  * @returns {string}

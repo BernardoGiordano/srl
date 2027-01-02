@@ -13,16 +13,11 @@ import { panelBinding } from '../internal/open-panel.js';
  *       <div>…</div>
  *     </ui-menu>
  *
- * Positioning is the consumer's. `relative` on the host and `absolute` on the
- * panel covers the case every header needs, and a component that took a `placement`
- * prop would owe you a collision detector.
+ * Positioning is the consumer's, with `relative` on the host and `absolute` on the panel.
  *
- * What is here is closing, the part that is always the same and always
- * half-finished. A dropdown must close on a click outside it, on Escape with focus
- * returning to the trigger, and on a navigation. The first two belong to every open
- * panel and come from `open-panel.js`, which also writes the `aria-expanded` and
- * `aria-controls` pair. The third is this element's own, and it is the one that
- * gets forgotten, leaving a user menu floating over the page it just linked to.
+ * It closes on a click outside it, on Escape with focus returning to the trigger, and on a
+ * navigation. The first two come from `open-panel.js`, which also writes the `aria-expanded`
+ * and `aria-controls` pair.
  */
 export class UiMenu extends SignalElement {
   static properties = {

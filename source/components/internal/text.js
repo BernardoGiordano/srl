@@ -1,27 +1,18 @@
 /**
  * The standard interaction text of the shared collection.
  *
- * One key per standard string, named by the collection and resolved here. An
- * element asks for `empty`, and this module asks the resolver for `ui.table.empty`.
- * The application still owns the language, because the key names a message in its
- * own bundle and nothing here ships prose in any language. It owns it once per
- * application rather than once per element per screen. A property per string would
- * mean two screens carrying forty label bindings, and no twenty-first affordance
- * without editing every caller.
+ * An element asks for `empty`, and this module asks the resolver for `ui.table.empty`. The
+ * key names a message in the application's own bundle, and nothing here ships prose.
  *
- * Per-instance properties survive only where the wording names the data rather
- * than the interaction, which is `ui-table.emptyLabel`, `ui-combobox.notFoundLabel`
- * and `ui-combobox.addTagLabel`. "No employees yet" belongs to a screen, and "Sort
- * ascending by" belongs to a table.
+ * Per-instance properties survive only where the wording names the data, which is
+ * `ui-table.emptyLabel`, `ui-combobox.notFoundLabel` and `ui-combobox.addTagLabel`.
  *
- * The resolver is a signal holding a function, and resolution happens inside the
- * caller's render, so a locale change re-renders every mounted element that
- * resolved a key with no subscription in the collection. Replacing the resolver
- * invalidates the same way, because assigning one writes the signal.
+ * The resolver is a signal holding a function, and resolution happens inside the caller's
+ * render, so a locale change or a new resolver re-renders every mounted element that
+ * resolved a key.
  *
- * `undefined` from the resolver is a missing message and the key renders in its
- * place. The empty string is a deliberate "no words here" rather than a miss, which
- * is what lets a range chip read `3/3 – 3/7` instead of `from 3/3 to 3/7`.
+ * `undefined` from the resolver is a missing message and the key renders in its place. The
+ * empty string is a deliberate "no words here", so a range chip can read `3/3 – 3/7`.
  */
 
 import { messageTable } from '@core/localization/i18n.js';

@@ -1,32 +1,17 @@
 /**
- * The shape of an srl application, as a module.
+ * The shape of an srl application, as a module. ADR-0122.
  *
  *   srl generate app <name>        add one to the current project
  *   srl new <project>              write one inside a new project (./project.mjs)
- *
- * The application boots the way a real one does. `main.js` calls `startApplication`,
- * which fetches the manifest and loads the locale bundle, and the root element attaches
- * the router, which loads the home page as its own chunk. Every file written here is
- * read by the page, the build or a check.
- *
- * Every file is also a contract this toolchain enforces after the fact. The document
- * carries the eight facts the production HTML transform requires (ADR-0041). Its import
- * map carries the library's published fragment entry for entry and hash for hash, or
- * the page is blank. The manifest must pass the library's own admission policy. The
- * stylesheet reaches into the installed package by node_modules path. The build needs
- * at least two JavaScript chunks. The tsconfig extends the published base so `@core/`
- * resolves for tsc. ADR-0073, ADR-0122.
- *
- * Two halves.
  *
  *   `applicationFiles(facts)`   pure. Path to contents, so a test can assert the shape
  *                              without a build, a temp directory or a subprocess.
  *   `emitApplication(root, …)`  the adapter. It finds the facts in the installed
  *                              library, refuses to overwrite, and writes.
  *
- * The facts are found rather than typed. The import map is the fragment the library
- * ships, the integrity hash is computed from the bytes in the package, and the mount
- * URLs come from the library's own manifest through cli/package/interface.mjs.
+ * The page, the build or a check reads every file written here. The import map is the
+ * fragment the library ships, the integrity hash is computed from the bytes in the package,
+ * and the mount URLs come from the library's own manifest.
  */
 
 import { join, relative, sep } from 'node:path';
@@ -74,15 +59,13 @@ export function applicationFiles(facts) {
   const app = /** @param {string} path @returns {string} */ (path) => `${name}/${path}`;
 
   /*
-   * The production HTML transform requires exactly one of each of these: the two
-   * collection stylesheets, the import map, the browser Tailwind and its inline input,
-   * the entry module, the root element and the noscript. The palette alone may be
-   * absent, for an application that replaces it. ADR-0041.
+   * The production HTML transform requires exactly one of each of these: the import map, the
+   * browser Tailwind and its inline input, the entry module, the root element and the
+   * noscript. An application may leave out the two collection stylesheets. ADR-0080.
    *
-   * The map is the library's own, pasted, so no specifier or hash here can drift from
-   * it. The Tailwind build is a classic script, so its hash is an attribute, and
-   * `srl check importmap` requires one. Its input block stays empty, because
-   * `srl serve` fills it from src/app.css, the file the build compiles. ADR-0137.
+   * The map is the library's own, pasted. The Tailwind build is a classic script, so its hash
+   * is an attribute, and `srl check importmap` requires one. Its input block stays empty,
+   * because `srl serve` fills it from src/app.css, the file the build compiles. ADR-0137.
    */
   const index = `<!doctype html>
 <html lang="en">
@@ -197,14 +180,14 @@ await defineComponent({
 
   /*
    * One locale with one bundle, and nothing a host or a session needs. `$schema` gives
-   * the editor completion from the installed library. ADR-0010, ADR-0123.
+   * the editor completion from the installed library. ADR-0010.
    */
   const manifest = {
     $schema: facts.manifestSchemaPath,
     i18n: { defaultLocale: 'en', bundles: ['/i18n/{locale}.json'] },
   };
 
-  // Extended, never copied, so `@core/` resolves for tsc from one table. ADR-0068.
+  // Extended, never copied, so `@core/` resolves for tsc from one table. ADR-0066.
   const tsconfig = {
     extends: '@srljs/core/tsconfig.base.json',
     compilerOptions: { types: ['node'] },

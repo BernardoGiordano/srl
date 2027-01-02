@@ -287,7 +287,7 @@ export interface RequestRecord {
  *
  * The harness resolves no host, so every request is answered locally in well under a
  * millisecond. A workload that wants a round trip to cost something states what it
- * costs here, and states it in its own title too. ADR-0100.
+ * costs here, and states it in its own title too. ADR-0082.
  */
 export interface NetworkConditions {
   /** Added round-trip time, in milliseconds. */

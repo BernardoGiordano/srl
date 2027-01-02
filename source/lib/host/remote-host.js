@@ -13,21 +13,18 @@ import { AUTH_SESSION } from '@auth/session.js';
 /**
  * The shell's side of the micro-frontend host contract.
  *
- * The one module in the library above both `core` and `auth`. It knows a session
- * exists, so that an application does not reimplement the grant enforcement below.
- * `core/remotes/mfe.js` asks the injector for a REMOTE_HOST provider and this is the
- * one installed for it, from `host/runtime.js`. An application with a different policy
- * provides its own and imports nothing from here.
+ * `core/remotes/mfe.js` asks the injector for a REMOTE_HOST provider, and `host/runtime.js`
+ * installs this one. It is the one module in the library above both `core` and `auth`. An
+ * application with a different policy provides its own and imports nothing from here.
  *
- * What crosses the boundary is a capability rather than a credential. The remote
- * receives a function that performs an authorized request rather than the means to
+ * The remote receives a function that performs an authorized request, and never the means to
  * authorize one. Each remote gets its own object, bounded by its own grants, and the
  * shell can take it back. ADR-0016.
  *
  * This is not a sandbox. A remote runs in the shell's realm, on the shell's origin, and
  * hostile remote code can reach `document` and patch `fetch`. The grants are least
  * privilege against mistakes and scope creep between trusted teams, plus an audit
- * point, and the API allowlist is defence in depth for the same reason. ADR-0026.
+ * point. ADR-0016.
  */
 
 /**

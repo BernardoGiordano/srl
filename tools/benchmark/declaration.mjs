@@ -1,10 +1,8 @@
 /**
  * What an application declares about its own artifact benchmarks.
  *
- * The delivery workloads walk one application's lazy routes and talk to one
- * application's backend. Both are that application's facts, so the harness reads them
- * from `<app>/benchmark.json` rather than holding a table that names somebody's
- * screens.
+ * The delivery workloads walk one application's lazy routes and talk to its backend, so the
+ * harness reads both from `<app>/benchmark.json`.
  *
  *   {
  *     "backend": "test/fake-server.js",
@@ -13,11 +11,8 @@
  *                            "module": "<app>/src/pages/settings-page.js" }
  *   }
  *
- * Opt-in, and silent when absent. An application that ships no declaration contributes
- * no artifact workloads and gets no fake backend behind its origin. That is what
- * keeps
- * one application's route names out of another's numbers, and it is why adding the
- * second artifact pilot is a file in that application rather than an edit here.
+ * An application that ships no declaration contributes no artifact workloads and gets no
+ * fake backend behind its origin.
  */
 
 import { existsSync, readFileSync } from 'node:fs';

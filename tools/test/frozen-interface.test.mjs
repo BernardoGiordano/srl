@@ -8,20 +8,14 @@ import { PACKAGE, SPECIFIERS } from '../../cli/package/interface.mjs';
 import { projectIndex, readProject } from '../../cli/project-model/index.mjs';
 
 /**
- * The public facts a refactor may not change, pinned so that changing one is a
- * decision with a diff rather than a side effect of a file move.
+ * The public facts a refactor may not change, pinned so that changing one is a decision.
  *
- * Each assertion covers a fact with no compile-time protection. Those are the
- * custom-element tags the library and the shared collection define, the host contract
- * version every deployed remote was built against, and the fields each application's
- * `app.manifest.json` carries.
+ * Nothing at compile time protects the custom-element tags the library and the shared
+ * collection define, the host contract version every deployed remote was built against, or
+ * the fields each application's `app.manifest.json` carries.
  *
- * Storage keys and the preference migrations are frozen too, and their tripwires are
- * the browser suites that own them. `source/lib/test/preferences/persistence.test.js`,
- * `theme.test.js` and `i18n.test.js` assert the schema version, the per-owner key shape
- * and the one-time adoption of each legacy key against the real storage adapter.
- * Restating them here from a Node process that cannot reach `localStorage` would be a
- * second, weaker copy.
+ * Storage keys and the preference migrations are frozen by the browser suites that own them,
+ * `source/lib/test/preferences/persistence.test.js`, `theme.test.js` and `i18n.test.js`.
  */
 
 /** Every tag the shared collection defines. Permanent names: pages are written against them. */

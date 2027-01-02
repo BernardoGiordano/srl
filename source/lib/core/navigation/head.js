@@ -16,7 +16,7 @@ import { defineElementDefault } from '@core/elements/element-defaults.js';
  */
 
 /**
- * The attribute that marks a written element. `cli/delivery/prerender.mjs` repeats it,
+ * The attribute that marks a written element. `cli/delivery/page-render.mjs` repeats it,
  * because the prerender reads the marked elements back.
  *
  * @internal

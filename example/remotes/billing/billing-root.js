@@ -11,22 +11,16 @@ import { UiTableColumn } from '@components/data/ui-table-column.js';
  * The billing remote's root.
  *
  * It shares the stack, meaning Lit, the signals library, the template compiler, the i18n
- * module and two elements from `source/components`. A remote using the shell's component
- * collection is worth demonstrating, because the collection imports nothing from an
- * application, so it works here exactly as it does in `src/` and this screen's table has
- * the same sorting, column chooser and accessible names as the shell's own.
+ * module and two elements from `source/components`.
  *
- * It does not share the shell's state. Routing arrives through `mount(host)` rather than
- * by importing `currentPath` and `navigate`, which would resolve, duplicate the mount
- * path and bypass a capability `revoke()` can take back. ADR-0016.
+ * It does not share the shell's state. Routing arrives through `mount(host)`. Importing
+ * `currentPath` and `navigate` would bypass a capability `revoke()` can take back. ADR-0016.
  *
- * Sub-view routing stays this remote's business. The shell's route table knows nothing of
- * `/invoices` or `/plans`, which is what lets this folder add or rename a sub-view with no
- * shell change, and the prefix those views hang off comes from `host.mount`.
+ * The shell's route table knows nothing of `/invoices` or `/plans`, so this folder can add a
+ * sub-view with no shell change. Their prefix comes from `host.mount`.
  *
- * The data is local on purpose, because this remote is granted no API access in the
- * manifest and needs none. `remotes/analytics/` is the one that calls a server, and its
- * grants say exactly which paths it may reach.
+ * The data is local, because this remote is granted no API access in the manifest.
+ * `remotes/analytics/` is the one that calls a server.
  */
 export class BillingRoot extends SignalElement {
   /** This mount's capabilities, handed over by `remote-entry.js` before connection. */

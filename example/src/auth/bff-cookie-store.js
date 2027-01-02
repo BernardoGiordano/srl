@@ -14,28 +14,22 @@ import {
 /** @import { Session, TokenStore } from '@auth/types.js' */
 
 /**
- * Backend-for-frontend. The recommended architecture, and the only one here that
- * actually removes tokens from the browser's threat model.
+ * Backend-for-frontend. The recommended architecture, and the only one here that removes
+ * tokens from the browser's threat model.
  *
- * This file is application code, deliberately. Every wire fact below is a contract
- * with this application's backend, including the three paths, the JSON bodies, the
- * field names in the response and the `X-CSRF-Token` header, and the library has no
- * business asserting any of it. What the library supplies is the `TokenStore` seam, the
- * two error types and `sessionFrom()`. Copy this file into your own application and
- * change the parts your server disagrees with. Nothing in `source/lib/` needs to
- * know.
+ * This file is application code. The three paths, the JSON bodies, the field names and the
+ * `X-CSRF-Token` header are a contract with this application's backend. The library supplies
+ * the `TokenStore` seam, the two error types and `sessionFrom()`. Copy this file into your
+ * own application and change what your server disagrees with.
  *
  * A same-origin backend performs the OAuth flow, holds the access and refresh
  * tokens in server-side session state, and proxies API calls. The browser gets
  * one HttpOnly, Secure, SameSite cookie that JavaScript cannot read, plus a
- * readable CSRF token to prove requests originate from the app rather than from
- * a cross-site form post.
+ * readable CSRF token to prove requests originate from the app.
  *
- * `authorize()` below adds a CSRF header and nothing else. There is no token to
- * attach, because the browser attaches the cookie and this code never possesses a
- * credential. An XSS payload on this origin can make authenticated requests, which is
- * unavoidable in any browser architecture, but it cannot exfiltrate anything reusable
- * elsewhere, cannot mint proofs, and cannot obtain a token that outlives the cookie.
+ * `authorize()` below adds a CSRF header and nothing else, because the browser attaches the
+ * cookie. An XSS payload on this origin can make authenticated requests. It cannot exfiltrate
+ * anything reusable elsewhere, mint proofs, or obtain a token that outlives the cookie.
  *
  * It costs a backend, one network hop, and session state to operate.
  *

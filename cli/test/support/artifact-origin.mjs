@@ -1,20 +1,13 @@
 /**
  * A static origin that serves one built artifact, and a Chrome to drive it.
  *
- * Shared because two suites need the same origin, the library's own, which builds the
- * example application, and whichever repository pilots the artifact pipeline on a real
- * application of its own.
+ * `cli/origin/index.mjs` serves, under the cache classes, the policy and the mounts
+ * `artifactOrigin` reads from the report, which are the ones a production host answers with.
+ * ADR-0075, ADR-0164. This adds what only a test needs, which is an entry document whose
+ * module is swapped for a test starter, one deliberately unavailable path, and one
+ * deliberately tampered byte.
  *
- * The serving itself is `cli/origin/index.mjs`, under the cache classes, the policy and
- * the mounts `artifactOrigin` reads from the report, which are the ones a production host
- * answers with (ADR-0075, ADR-0164). Driving the built bytes in a browser is worth doing
- * because nothing about the serving is approximate. What is stated here is only what a test needs
- * and production must never have, which is an entry document whose module is swapped
- * for a test starter, one deliberately unavailable path, and one deliberately tampered
- * byte.
- *
- * Not part of the published package. This is test support for repositories that
- * consume cli/, reached by path like the rest of cli/.
+ * Not part of the published package. Repositories that consume cli/ reach it by path.
  */
 
 import assert from 'node:assert/strict';

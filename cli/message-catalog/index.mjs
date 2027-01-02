@@ -9,21 +9,11 @@
  * resolves to a message, a plural family, a set of keys claimed by a computed prefix,
  * or nothing.
  *
- * Comparing catalogs with catalogs answers the wrong question. Reading every locale
- * file and asking whether the translations agree with the default one finds a key
- * renamed in one language, and cannot find the thing that actually reaches a user, a
- * reference nothing answers. `t('orders.titel')` passes every catalog comparison and
- * renders `orders.titel` in the page, in every language.
+ * The repository verifier, `srl check messages` and the editor all read their answer here.
+ * ADR-0117.
  *
- * Three consumers need the same answer, the repository verifier, `srl check messages`
- * in an installed application, and the editor underlining the key as it is typed.
- * Each would otherwise interpret a catalog itself. Flattening, the `$` comment rule,
- * plural families and which bundle a file's references belong to are stated here
- * once. ADR-0117.
- *
- * It does not translate, format, or choose a locale, and it never deletes a key. A
- * computed reference is reported as the claim it is, and an entry no reference names
- * is a warning, because a catalog is also written to by hand.
+ * It does not translate, format, or choose a locale, and it never deletes a key. An entry no
+ * reference names is a warning, because a catalog is also written to by hand.
  */
 
 import { writeFile } from 'node:fs/promises';
@@ -124,16 +114,12 @@ export async function readMessages(app, model) {
 /**
  * Whether a file's message references are this application's to answer for.
  *
- * A suite owns its own message table. `configureI18n` takes whatever a test hands it,
- * and a suite about fallback asks for a key it has deliberately not declared. Vendored
- * bytes are nobody's authored source, and a minified module full of one-letter
- * functions has a `t` that is not this one. The model carries both, and the rules skip
- * them.
+ * A suite hands `configureI18n` a table of its own, and may ask for a key it deliberately
+ * didn't declare. A vendored, minified module has a `t` that is not this one. The model
+ * carries both, and the rules skip them.
  *
- * Decided on the path relative to the root the file is under, meaning the application,
- * the library or the collection, rather than to the repository. An absolute path is
- * somebody's checkout, and a repository that happens to sit under a directory called
- * `test` is not a repository of tests.
+ * Decided on the path relative to the application, the library or the collection, because a
+ * repository may itself sit under a directory called `test`.
  *
  * @param {string} path
  * @param {Application} app
@@ -1070,14 +1056,11 @@ export function missingMessages(messages) {
 /**
  * Write the missing keys into each default-locale bundle, and return what was added.
  *
- * An insertion rather than a rewrite. The entry goes inside the object that already
- * holds its siblings, and every byte a translator or a reviewer put in the file stays
- * where it was, including the ordering, the blank lines between sections and the
- * `$comment` notes. Running this twice adds nothing the second time.
+ * The entry goes inside the object that already holds its siblings, and every other byte of
+ * the file stays where it was. Running this twice adds nothing the second time.
  *
- * The value is the key itself, which is what the page already shows. That is
- * deliberate, because an empty string is a message that renders nothing and a missing
- * sentence should look missing until somebody writes it.
+ * The value is the key itself. An empty string would render nothing, and a missing sentence
+ * should look missing.
  *
  * @param {MessageModel} messages
  * @returns {Promise<Array<{ path: string, added: string[] }>>}

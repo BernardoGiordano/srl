@@ -8,9 +8,8 @@ import { createRemoteHostProvider } from '@host/remote-host.js';
 /**
  * Startup for an application that mounts micro-frontends.
  *
- * The default `REMOTE_HOST` wiring lives here rather than in `core/`, so an
- * application says it mounts remotes by which startup function it calls rather
- * than by installing a library-internal token itself. ADR-0027.
+ * The default `REMOTE_HOST` wiring lives here, because `core/` may not import `auth/`.
+ * An application says it mounts remotes by which startup function it calls.
  *
  * The default is installed before the application's own `providers` hook, and
  * `provide` replaces, so an application with a different capability policy

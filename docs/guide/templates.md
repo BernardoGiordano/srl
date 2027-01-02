@@ -91,14 +91,10 @@ whitespace on the element itself.
 
 ## Expression language
 
-Bindings use a parser and evaluator instead of `eval`. They support member
-access, optional chaining, calls, pipes, arithmetic, comparisons, ternaries,
-logical operators, arrays, and objects. Only an event binding may assign, and only
-with `=`. Arrow functions, `new`, template literals, bitwise operators,
-`typeof`, `in`, `++`, `+=`, and spread are refused. `==` and `!=` compare
-strictly. The [reference](../reference/template-dialect.md#expressions) lists
-each construct with the parser's verdict. Templates read public component
-members.
+Bindings use a parser and evaluator instead of `eval`, over the component's public
+members. Only an event binding may assign. The
+[reference](../reference/template-dialect.md#expressions) lists each construct with
+the parser's verdict.
 
 ## Pipes
 
@@ -164,10 +160,6 @@ needs the signal itself.
 The parser lifts `{{ … }}` expressions before parsing HTML so comparisons
 inside them are not mistaken for tags. Property binding names are normalized
 to camelCase; expression values keep their spelling.
-
-The language rejects `__proto__`, `constructor`, and `prototype` as member
-names for reads, writes, keys, and calls. That rule removes unsafe property
-paths from authored expressions.
 
 ## Fragments
 

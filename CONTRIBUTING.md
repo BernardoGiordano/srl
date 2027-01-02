@@ -63,6 +63,14 @@ rule or surprising choice. Put a longer decision and its tradeoffs in
 [template](docs/adr/0000-template.md) and run `npm run docs:adr:write` after
 adding a record.
 
+## What belongs in the collection
+
+A shared element depends only on library modules or other shared elements.
+It receives content through properties, attributes, or projection. Its
+interaction text comes from standard keys, while application-specific labels
+come from the caller. Pages, routes, and application services stay in the
+application.
+
 ## Tests
 
 Browser suites use Chrome and the real DOM. The application tests replace
@@ -70,12 +78,25 @@ HTTP at their boundary. Use the shared settling helper and manual clock
 rather than timing guesses. [Writing tests](docs/guide/testing.md) has the
 test conventions.
 
+The library and collection suites run beside the example's, as more `files`
+in the root `web-test-runner.config.mjs`. Keep framework fixtures under
+`source/lib/test/fixtures/`, because the library suite must run with any
+application mounted at `/`. `APP=<name> npm test` runs another application's
+suite.
+
+The [cross-browser journey](docs/guide/browser-support.md) has one entry for each
+engine, in `ENGINES` in `cli/test/support/journey/engines.mjs`, and one definition of
+each step, in `journey.mjs` beside it. Steps press keys and read observable page state,
+and never call component methods. Record a run after changing either.
+
 `cli/test/renderer-parity.test.mjs` renders the collection in Chrome and in
 Node. A new element, or a new input of one, needs a state in
 `cli/test/fixtures/artifact-parity`, and the suite names the one it misses.
 
-The [editor guide](docs/guide/editor-support.md#installed-editor-checks)
-explains conformance runs against installed VS Code and WebStorm clients.
+`npm run conformance` installs the packed packages into fixture projects and drives an
+installed VS Code. With `-- --webstorm` it also covers WebStorm's session scenarios, which
+need a local licensed IDE. CI runs the VS Code half. `--report <path>` writes the result as
+Markdown.
 
 ## Pull requests
 
@@ -88,25 +109,7 @@ can be reviewed together.
 `@srljs/core`, `@srljs/cli` and both editor extensions release together at one
 version. Each release's notes are on its GitHub release.
 
-The `release` and `editors` workflows are disabled for now, and the maintainer
-publishes by hand. Once they are enabled again, a release is a pushed tag.
-
-1. Set the version in `source/package.json`, `cli/package.json` (its own version
-   and the exact `@srljs/core` peer), `editors/vscode/package.json` and
-   `editors/webstorm/pom.xml`.
-2. Commit, then tag and push the tag, such as `git tag v0.10.0 && git push origin v0.10.0`.
-
-The `release` workflow runs `npm run check` on the tagged commit, refuses a tag that
-disagrees with either package version, runs the packaged-install probe and publishes
-the core, then the CLI, with npm provenance. The `editors` workflow publishes each
-extension to every marketplace whose token the repository holds. Each token reaches
-only the step that publishes with it.
-
-| Secret | Publishes |
-|---|---|
-| `NPM_TOKEN` | `@srljs/core` and `@srljs/cli` |
-| `VSCE_PAT` | The VS Code extension to the Visual Studio Marketplace |
-| `OVSX_PAT` | The VS Code extension to Open VSX |
-| `JETBRAINS_TOKEN` | The WebStorm plugin, after its first version is uploaded by hand |
+The maintainer publishes by hand. The `release` and `editors` workflows are disabled. They
+publish on a pushed `v*` tag, and name the secrets they need.
 
 Report security issues as [SECURITY.md](SECURITY.md) describes.

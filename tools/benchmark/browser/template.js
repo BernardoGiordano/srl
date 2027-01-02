@@ -2,15 +2,11 @@
  * Template runtime workloads, covering compiling markup, updating one binding, and
  * moving keyed rows around.
  *
- * These are the workloads that decide whether "templates are compiled at runtime"
- * costs anything worth talking about. Compilation happens once per template per page,
- * so its absolute cost matters at startup and nowhere else. The update and keyed-list
- * workloads are the ones that run while somebody is looking at the screen, and they
- * are measured through the DOM rather than through the compiler's own bookkeeping,
- * because a fast update that did not reach an element is not an update.
+ * Compilation happens once per template per page, so its cost matters at startup. The update
+ * and keyed-list workloads run while somebody is looking at the screen, and they are
+ * measured through the DOM.
  *
- * Every source here is generated from a count, so the same workload runs at 10
- * bindings or 200 and the report can say which one regressed.
+ * Every source is generated from a count, so the same workload runs at 10 bindings or 200.
  */
 
 import { render } from 'lit';

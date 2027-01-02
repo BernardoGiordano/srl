@@ -17,21 +17,11 @@
  * One file is generated whole. `app.manifest.schema.json` comes from the manifest
  * admission policy, through `manifest-schema.mjs`.
  *
- * Restating those facts by hand is how a manual starts lying, because an element renamed
- * in one commit stays right in the source and wrong in the document nobody re-read. Every
- * fact in a generated block comes from the module the runtime or the toolchain reads, so
- * the document cannot hold a second opinion. These pages ship inside both packages, so a
- * drifted table would mislead a consumer at the installed version.
- *
  * `--file` picks the generator by the file name, so a copy of a page elsewhere is checked
  * as that page.
  *
- * Prose stays hand-written. Only the blocks between the markers are owned here.
- *
- *   <!-- generated:elements -->  … <!-- /generated:elements -->
- *
- * The marker grammar, and what it refuses, belong to `generated.mjs`. This file owns the
- * tables rather than the mechanics of a page that carries them.
+ * Prose stays hand-written. The marker grammar, and what it refuses, belong to
+ * `generated.mjs`.
  *
  * No network and no npm install. It reads source and writes one file.
  */

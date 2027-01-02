@@ -4,15 +4,12 @@ import { defineComponent } from '@core/elements/component.js';
 /**
  * A component module that declares a different class each time it is evaluated.
  *
- * Replacing a component means running its module again, so the subject cannot be a
- * class written inside a test file. It has to be a real file the browser imports twice.
- * This is that file, and `?case=` picks which edit it stands for, covering the one edit
+ * Replacing a component means running its module again, so the subject has to be a real file
+ * the browser imports twice. `?case=` picks which edit it stands for, covering the one edit
  * a live page can adopt and one of each it must refuse.
  *
- * The revision query is read rather than the file rewritten. `reviseComponentModule`
- * appends `?srl-revision=<n>` to get past the module map, which is the signal that this
- * evaluation is the edited one, so the class body can branch on it and the second
- * evaluation genuinely differs from the first.
+ * `reviseComponentModule` appends `?srl-revision=<n>` to get past the module map, and the
+ * class body branches on it.
  */
 
 const here = new URL(import.meta.url);

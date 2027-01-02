@@ -1,47 +1,50 @@
-# ADR-0044: A regression must be both relatively and absolutely large, and the gate reads the median
+# ADR-0044: A benchmark comparison fails only on a change the code made
 
 - Status: accepted
 - Date: 2026-08-12
-- Affects: `tools/benchmark/measure.mjs`, `tools/benchmark/budgets.json`
+- Affects: `tools/benchmark/measure.mjs`, `tools/benchmark/budgets.json`, `tools/benchmark/environment.mjs`, `tools/benchmark/browser.mjs`, `tools/benchmark/browser/`, `tools/benchmark/node/editor.mjs`
 
 ## Context
 
-A relative threshold alone produces noise instead of signal, and both corrections below
-were added after watching two runs of identical code disagree.
+Two runs of identical code disagree. A laptop that warms up during the first run reports the second one slower. Chrome quantises `performance.now()` to 100 µs, so a 0.1 ms workload reports 0.1 or 0.2, and a percentage between the two is noise. A gate that fails on any of these gets switched off.
 
-Chrome quantises `performance.now()` to 100 µs. A 0.1 ms workload therefore reports 0.1 or
-0.2, and a percentage between those is arithmetic on noise; a 1.4 ms compile that measures
-1.6 ms is the same story one tick up.
+Five alternatives lost.
 
-Suites also differ in how repeatable they are. A workload inside one warm page repeats to
-within a few percent; a workload that starts a fresh compiler process on a shared machine
-does not. One threshold for both either ignores real runtime regressions or fails every
-second run on tooling variance.
+- A relative threshold alone turns one clock tick into a regression.
+- An arithmetic loop as the only reference misses what slows a page. Desktop load slowed every render workload by 45 to 75% while the loop reported the machine unchanged at 1.01x.
+- `@web/test-runner` owns the sample loop and decides when a page is recycled. It gives a suite no way to collect garbage or read a heap.
+- `setRequestInterception` blocks the network and also disables Chrome's cache, which a warm start needs.
+- An absolute limit on an editor's response time, set near one machine's numbers, fails on every slower machine.
 
 ## Decision
 
-Two kinds of budget. A *regression* budget is relative: median and p95 may not exceed the
-baseline by more than the threshold. A *product* budget is absolute, comes from the target
-application rather than from a previous run, and applies only to metrics that declare one.
+### What makes two runs comparable
 
-A regression must be over the threshold **and** over a minimum meaningful delta for its
-unit. Thresholds are per suite. Everything is still reported, and the slack only decides
-what can fail a build. The baseline is additionally scaled by the machine's current speed
-(ADR-0043).
+- A result file describes the machine, the browser and the runtime dependency versions, and comparisons key on a hash of them. The versions are in it because a faster median after a Lit upgrade is a different fact from a faster median after an optimisation.
+- Each run also measures two fixed workloads, one of arithmetic and one that builds styled elements and forces a layout. A time in the baseline is scaled by the one that matches the suite's kind of work.
+- Neither loop may be tuned. A changed loop invalidates every recorded baseline.
+- A run from another environment, or one whose references moved too far, is reported and fails no relative limit. A run whose references moved too far can't become the baseline.
 
-The gate reads the median, not the p95. Both are reported, because a growing tail is worth
-seeing, but a p95 over a handful of samples moves by tens of percent between two runs of
-identical code. The median over a stated sample count is the figure a comparison can carry.
+### What fails
+
+- A regression has to exceed a relative threshold and a minimum change for its unit. Thresholds are per suite. The tooling suite has a much wider one, because neither reference stands in for a disk or a child process.
+- The gate reads the median. The p95 is reported, because a growing tail is worth seeing, but over a few samples it moves by tens of percent between two runs of identical code.
+- A workload with no baseline entry is reported as new.
+- `budgets.json` also holds four absolute limits, which are compared raw on any machine. Two are counts, one of them chain depth (ADR-0082). Two are the 16 ms of one frame, for a table window (ADR-0107). Each is a requirement with room in it.
+- `editor/edit-burst.validations` is limited to 1. Ten edits inside one debounce window are one check on any machine, and the relative gate can't see a change of one under a `minDelta.count` of 20. No editor duration has an absolute limit.
+
+### How a sample is taken
+
+- The harness drives Chrome over the DevTools protocol. `--host-resolver-rules` and `--proxy-server` block the network and leave the cache alone. A workload that reaches for a CDN fails.
+- The sample loop runs inside the page, because a protocol round trip per sample costs more than some workloads.
+- Each sample's Lit root is cleared, because clearing it releases the signal effects `render()` owns.
+- Each sample's answer is checked in the page and again in Node. A fast wrong answer fails the workload.
+- A benchmark uses an element's public interface, so a change behind that interface needs no new benchmark.
+- Editor workloads run over the real protocol against copies of the application in a temporary directory. Interactive ones take a hundred samples in the ci profile, so their p95 can be read.
 
 ## Consequences
 
-Nothing fails on a missing baseline entry. A new workload has no history, and reporting it
-as new is more useful than passing it silently or failing a build for having added a
-measurement.
-
-A comparison against a baseline from another machine is reported and not failed, for the
-same reason the relative gate exists at all.
-
-No product budget is set today, so nothing absolute can fail and the row-windowing
-question stays open. The trigger is a known target machine and a known target application
-scale.
+- A uniformly slower machine reports no regression. A workload that got slower relative to the machine still does.
+- A run slowed by a busy disk or network is not normalised.
+- Results are comparable only within one environment profile.
+- Reopen the absolute editor limit if an interactive p95 approaches its 100 ms target on a named machine.

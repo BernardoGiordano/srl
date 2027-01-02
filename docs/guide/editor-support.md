@@ -43,9 +43,7 @@ npm install --save-dev @srljs/core@1.3.0-ssr.6 @srljs/cli@1.3.0-ssr.6
 
 ## VS Code
 
-A release tag publishes the extension, `bernardogiordano.srl`, to the Visual
-Studio Marketplace and Open VSX once the repository holds their tokens. To try a
-change, build and install it from this repository.
+Build the extension, `bernardogiordano.srl`, and install it from this repository.
 
 ```bash
 cd editors/vscode
@@ -70,10 +68,8 @@ adds syntax scopes and snippets for srl markup.
 
 ## WebStorm
 
-A release tag publishes the plugin, `dev.santella.srl`, to the JetBrains
-Marketplace once its first version is listed there. To try a change, build with
-Java 21 and install the resulting ZIP through **Settings | Plugins | Install
-Plugin from Disk**.
+Build the plugin, `dev.santella.srl`, with Java 21 and install the resulting ZIP
+through **Settings | Plugins | Install Plugin from Disk**.
 
 ```bash
 cd editors/webstorm
@@ -89,19 +85,6 @@ Live templates in the `srl` group provide interpolation, conditionals,
 loops, events, properties, and component declarations. Tag rename needs
 WebStorm 2026.1.1 or newer. `mvn -Pverify-plugin verify` checks the ZIP
 against an installed IDE.
-
-## Installed-editor checks
-
-```bash
-npm run conformance
-npm run conformance -- --webstorm
-```
-
-Conformance installs packed packages into fixture projects and drives the
-installed editor. The VS Code run covers language features. WebStorm covers
-the session scenarios available through its external interface. CI runs the
-VS Code half; WebStorm needs a local licensed IDE. Use `--report <path>` to
-write the result as Markdown.
 
 ## Other LSP clients
 

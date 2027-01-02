@@ -10,7 +10,7 @@
  * The worker helps later loads, so its request and install shouldn't compete with the
  * first view. Registration waits for the page's `load` event and, when a router is
  * attached, for its first navigation to settle. A call that startup itself waits for
- * registers on `load` alone, so the two never wait for each other. ADR-0154.
+ * registers on `load` alone, so the two never wait for each other. ADR-0088.
  */
 
 import { startupInHook, startupSettled } from '@core/application/runtime.js';

@@ -20,18 +20,11 @@ import { customElementsManifest } from '../project-model/custom-elements.mjs';
 import { clearParseCache, parseModule } from '../project-model/parse.mjs';
 
 /**
- * The project model's invariants, over a fixture project rather than this repository.
+ * The project model's invariants, over a fixture project that states each bad declaration
+ * once.
  *
- * Every case here is one that three tools answering these questions separately could
- * get wrong. A definition whose template is declared rather than a sibling, a `uses`
- * entry naming a class nothing defines, two modules claiming one tag, markup left
- * behind by a rename, a computed tag no static tool can read. The fixture project
- * states each of them once, so a change to discovery has one place to be verified
- * against.
- *
- * The fixtures are deliberately not compiled or linted, and the exclusions are in
- * tsconfig.json and eslint.config.js. A declaration that no static tool can read cannot
- * also be a file that satisfies every static tool.
+ * The fixtures are not compiled or linted, because no static tool can read some of them. The
+ * exclusions are in tsconfig.json and eslint.config.js.
  */
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/project-model', import.meta.url));

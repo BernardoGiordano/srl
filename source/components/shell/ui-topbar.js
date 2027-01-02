@@ -2,19 +2,15 @@ import { SignalElement } from '@core/elements/signal-element.js';
 import { defineComponent } from '@core/elements/component.js';
 
 /**
- * The page header strip. Projects its children unchanged and adds the two
- * things a header needs that markup cannot express:
+ * The page header strip. Projects its children unchanged and adds two things.
  *
- *  - `role="banner"`, unless the consumer set a role, so the region is
- *    announced and reachable by landmark navigation.
- *  - `data-stuck` once the page has scrolled past `stuck-offset`, which is how
- *    a header grows a shadow when content passes underneath it without any
- *    application writing a scroll handler:
+ *  - `role="banner"`, unless the consumer set a role.
+ *  - `data-stuck` once the page has scrolled past `stuck-offset`, so a header can grow a
+ *    shadow without a scroll handler in the application.
  *
  *        <ui-topbar class="sticky top-0 data-stuck:shadow-md">
  *
- * The scroll listener is passive and attached to the element's lifetime, so it
- * unregisters itself when the header leaves the DOM.
+ * The scroll listener is passive and ends with the element's lifetime.
  */
 export class UiTopbar extends SignalElement {
   static properties = {

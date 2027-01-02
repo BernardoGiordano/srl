@@ -1,9 +1,8 @@
 /**
  * The machine a result came from.
  *
- * A benchmark number without this is not evidence, it is an anecdote. ADR-0037.
- * Every result file therefore carries a full description, and a one-line `profile`
- * that comparisons key on. It includes the runtime dependency versions rather than
+ * Every result file carries a full description, and a one-line `profile` that
+ * comparisons key on. ADR-0044. It includes the runtime dependency versions rather than
  * only the hardware, because a faster median after a Lit upgrade is a different fact
  * from a faster median after an optimisation.
  */

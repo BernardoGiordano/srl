@@ -1,23 +1,17 @@
 /**
  * How deep a load's request chain is, meaning how many of its transfers had to wait
- * for another one to arrive first rather than how many it made.
+ * for another one to arrive first. ADR-0082.
  *
- * Zero network comes from `--host-resolver-rules`, so nothing measured here pays a
- * real round trip and every request is answered by a local server in well under a
- * millisecond. That makes depth the only latency fact that survives the measurement. A
- * request count cannot tell twenty transfers in one round trip from twenty in series,
- * and a byte total cannot either, because both are identical in the two cases. That is
- * how a page that spent a second discovering ten kilobytes of JavaScript one hop at a
- * time passes a green gate.
+ * Nothing measured here pays a real round trip, and a request count and a byte total are the
+ * same for twenty transfers in one round trip as for twenty in series. Depth tells them
+ * apart.
  *
- * A chain is the causal graph the protocol already reports. Each request names the
- * parser, script or preload that asked for it, and `browser.mjs` keeps that as
- * `initiator.url`. A request whose initiator is on the origin hangs off it. The
+ * Each request names the parser, script or preload that asked for it, which `browser.mjs`
+ * keeps as `initiator.url`. A request whose initiator is on the origin hangs off it. The
  * navigation itself, and anything the protocol attributes to no URL, is a root. Depth
  * is the longest root-to-leaf walk, counting the root as 1.
  *
- * Pure, with records in and depth out, so the rule is asserted from a literal rather
- * than by loading a page and hoping it is slow in the right way. ADR-0082.
+ * Pure, with records in and depth out.
  */
 
 /** @import { RequestRecord } from './types.js' */

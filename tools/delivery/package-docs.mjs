@@ -1,23 +1,17 @@
 /**
  * The documentation half of each package, which is the docs tree and an llms.txt index.
+ * ADR-0121.
  *
  *   node tools/delivery/package-docs.mjs            copy docs/ into both published packages
  *   node tools/delivery/package-docs.mjs --check    fail if a copy is absent or stale
  *
- * Source comments in both packages cite decision records by number, and the guides
- * explain what the packages export. Someone who installed the packages has no checkout.
- * So each package carries `docs/` as it stood when the package was built, with an
- * `llms.txt` at its root that lists every page. A citation in
- * `node_modules/@srljs/cli` then resolves inside `node_modules/@srljs/cli`, at the
- * installed version. ADR-0121.
+ * Source comments in both packages cite decision records by number, and someone who installed
+ * the packages has no checkout. Both carry the whole tree, because a path from one package
+ * into the other depends on how the package manager laid out node_modules.
  *
- * Both packages carry the whole tree. The CLI pins the core version, but a path from one
- * package into the other depends on how the package manager laid out node_modules.
- *
- * The copy is refused when a page links to a file the package does not contain,
- * because that link works in the checkout and breaks once installed. The index is
- * refused when a guide or reference page is missing from docs/README.md, because
- * llms.txt is built from that page's tables.
+ * It refuses a page that links to a file the package does not contain, and a guide or
+ * reference page missing from docs/README.md, because llms.txt is built from that page's
+ * tables.
  */
 
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';

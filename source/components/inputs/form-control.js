@@ -1,43 +1,27 @@
 /**
- * What `ui-field` needs from the thing it wraps.
+ * What `ui-field` needs from the thing it wraps. ADR-0028.
  *
- * A native `<input>`, `<textarea>` or `<select>` already satisfies all of it with
- * `value`, an `input` event, a `blur` event, an assignable `id` and attributes
- * that mean something. This module exists for the other case, a custom element
- * whose value is not a string, whose focusable node is generated inside it, and
- * whose change event has a name of its own. `ui-combobox` is exactly that.
- * ADR-0011.
- *
- * It is duck-typed. An element implements the contract by having the members
- * rather than by extending anything, and `isFormControl` is the whole runtime
- * check.
+ * A native `<input>`, `<textarea>` or `<select>` already satisfies it. This contract is for a
+ * custom element such as `ui-combobox`, whose value is not a string and whose focusable node
+ * is generated inside it. An element implements it by having the members, and
+ * `isFormControl` is the whole runtime check.
  *
  *   formValue          get and set. The value in whatever shape the form wants,
- *                      such as a code, a list of codes or a boolean, rather than
- *                      the shape the element renders. The setter must tolerate
- *                      being called before the element has its options and apply
- *                      the value when it does, because a form fills its fields
- *                      from a record that arrives before the lookup that explains
- *                      it.
+ *                      such as a code, a list of codes or a boolean. The setter must
+ *                      tolerate being called before the element has its options and
+ *                      apply the value when it does.
  *   formEvent          the event name that means "the user changed it". Bubbling
  *                      is not required, since `ui-field` listens on the element.
  *   focusControl()     put focus where typing goes. `focus()` on a custom element
- *                      with no tabindex does nothing, which is why this exists.
- *   setInvalid(state)  reflect invalidity onto whatever the accessibility tree
- *                      actually sees.
+ *                      with no tabindex does nothing.
+ *   setInvalid(state)  reflect invalidity onto whatever the accessibility tree sees.
  *   setDescribedBy(id) point the focusable node at the error text, or clear it
  *                      with the empty string.
- *   setLabelledBy(id)  point it at the visible label. A `<label for>` cannot
- *                      reach a node the element generates, so the association a
- *                      screen reader needs has to be made from the inside.
- *   setDisabled(state) refuse or accept editing. A native control has one
- *                      attribute for this. An element that renders its own input
- *                      and its own chips has to switch off each of them, which is
- *                      why this is the element's job rather than `ui-field`'s.
+ *   setLabelledBy(id)  point it at the visible label, because a `<label for>` cannot
+ *                      reach a node the element generates.
+ *   setDisabled(state) refuse or accept editing, for every control the element renders.
  *
- * The last four are methods rather than properties because the element usually
- * has to forward them to a node it renders rather than to itself, and a property
- * that has to be forwarded anyway is a property plus a `willUpdate`.
+ * The last five are methods, because the element forwards them to a node it renders.
  */
 
 /**

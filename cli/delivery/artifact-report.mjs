@@ -1,20 +1,8 @@
 /**
- * The artifact report. One name, one shape, one module that writes and reads it.
+ * The artifact report. `writeReport` is the only writer of `artifact.json` and `readReport`
+ * the only reader, so every tool downstream gets typed properties.
  *
- * `artifact.json` is the central value of the delivery pipeline. It is what the
- * build produces beside the bytes, what a release is prepared from, what a live
- * origin is verified against and what the benchmark measures.
- *
- * Declared as `Record<string, unknown>` it would be six hand-rolled validations of
- * a shape this repository writes, with the build poking at its own output and every
- * downstream tool checking a different subset. `writeReport` is the only thing that
- * writes one and `readReport` the only thing that reads one, so a field added here
- * reaches every consumer as a typed property rather than as a cast at six call
- * sites.
- *
- * `parseReport` is pure, taking bytes in and giving an `ArtifactReport` out, which
- * makes the contract testable without running Vite over a real application.
- * ADR-0074.
+ * `parseReport` is pure, taking bytes in and giving an `ArtifactReport` out. ADR-0074.
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
@@ -59,7 +47,7 @@ export const RENDERED_CACHE = 'private, no-store';
 /** How long a served file may be cached, by class. `metadata` is never served. */
 const CACHE_CLASSES = new Set(['immutable', 'revalidate', 'metadata']);
 
-/** How templates reach the browser. ADR-0081, ADR-0081. */
+/** How templates reach the browser. ADR-0081. */
 const DELIVERIES = new Set(['split', 'split-lazy', 'bundle']);
 
 const NAME = /^[a-z0-9][a-z0-9._-]*$/u;
@@ -578,18 +566,14 @@ function admitChunks(value, where) {
 /**
  * How deep the entry's static module graph is, in round trips.
  *
- * Breadth-first rather than longest-path, because the number this answers is when a
- * browser discovers a chunk, and a chunk reachable in one hop is discovered in one
- * hop however many longer routes also reach it. Breadth-first is also the only shape
- * that terminates on a circular chunk graph, which the engine is free to emit.
+ * Breadth-first, because a browser discovers a chunk by the shortest route that reaches it.
+ * It also terminates on a circular chunk graph, which the bundler may emit.
  *
- * Static imports only. A route chunk is a dynamic import, which route a visitor
- * lands on is not a build fact, and following those would report the depth of the
- * whole application rather than of its startup. `entryHints` draws the same line.
+ * Static imports only, as in `entryHints`. A route chunk is a dynamic import, and which
+ * route a visitor lands on is not a build fact.
  *
- * The entry itself is depth 1, because it is a transfer and it is the one the
- * document names. A graph the document flattens completely still reports the depth
- * its modules would have cost, which is what makes the number worth gating.
+ * The entry itself is depth 1. A graph the document flattens completely still reports the
+ * depth its modules would have cost.
  *
  * @param {string} entry
  * @param {ReadonlyArray<Pick<ArtifactChunk, 'path' | 'imports'>>} chunks
@@ -646,18 +630,12 @@ export function carriedChunk(chunks) {
  * Every chunk the entry document has already started transferring by the time the
  * application's first module runs.
  *
- * The entry itself, its static closure, the dynamic imports the entry chunk makes,
- * which is the root module `startApplication`'s last step always reaches, and their
- * static closures. Route chunks are dynamic imports of the root rather than of the
- * entry, so they stay outside it, because which route a visitor lands on is not a
- * build fact. The rules for a rendered page stay outside it too, wherever the bundler
- * put the library that asks for them.
+ * That is the entry, its static closure, the dynamic imports the entry chunk makes and their
+ * static closures. Route chunks are dynamic imports of the root and stay outside it. So do
+ * the rules for a rendered page, wherever the bundler put the library that asks for them.
  *
- * Three consumers state this rule the same way, which is why it is here and not in
- * any one of them. `entryHints` names these chunks in the document, `groupTemplates`
- * calls the templates they define the `entry` group, and the generated service
- * worker precaches them. A fourth definition of what the first paint costs is a
- * fourth chance for the three to disagree about it.
+ * `entryHints`, `groupTemplates` and the generated service worker all read this one
+ * definition.
  *
  * @param {string} entry
  * @param {ReadonlyArray<Pick<ArtifactChunk, 'path' | 'facade' | 'imports' | 'dynamicImports'>>} chunks

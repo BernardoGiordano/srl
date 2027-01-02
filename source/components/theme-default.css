@@ -1,22 +1,16 @@
 /*
- * The default palette: values for every token style.css paints with, and nothing else.
+ * The default palette, with a value for every token style.css paints with.
  *
- * Optional. style.css declares no colour of its own, so an application either links this
- * file or supplies the same token names itself — from its own stylesheet, from a design
- * system it already owns, or through `registerTheme` at runtime. Splitting the two means
- * replacing the palette is deleting one <link>, not overriding a sheet that already won.
+ * Optional. An application links this file or supplies the same token names itself, from
+ * its own stylesheet or through `registerTheme` at runtime. It is achromatic, so it
+ * composes with any hue an application introduces.
  *
- * Deliberately achromatic. A library palette is a stand-in for the consumer's brand, and
- * a neutral one composes with any hue an application later introduces: greys borrow no
- * meaning, so a single application accent reads as the accent rather than as a second
- * blue arguing with the first.
- *
- * One block, each colour written once. A token that differs between the light and the dark
- * palette is a `light-dark()` pair, and the element's `color-scheme` picks the arm wherever the
- * colour is used. `:root` follows the system preference while no theme is chosen; the theme
- * controller writes `data-theme` and an inline `color-scheme`, and both explicit choices win in
- * either direction. A registered theme takes the arm of its own `colorScheme` for every token
- * it does not list. ADR-0142.
+ * Each colour is written once. A token that differs between the light and the dark
+ * palette is a `light-dark()` pair, and the element's `color-scheme` picks the arm wherever
+ * the colour is used. `:root` follows the system preference while no theme is chosen. The
+ * theme controller writes `data-theme` and an inline `color-scheme`, and an explicit choice
+ * wins. A registered theme takes the arm of its own `colorScheme` for every token it does
+ * not list. ADR-0142.
  */
 
 :root {

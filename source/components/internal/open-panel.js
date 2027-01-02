@@ -1,36 +1,20 @@
 /**
- * Everything an open panel has to do, in one place.
+ * Everything an open panel has to do, in one place. ADR-0078.
  *
- * A panel left in the normal flow pushes the rest of the page down when it opens,
- * which is the one thing a dropdown must never do. `position: absolute` fixes that
- * and buys a second bug, because the panel is still painted inside its ancestors.
- * A single `overflow-hidden` on a card, the ordinary way to make a rounded border
- * clip the table inside it, cuts the panel off, and no z-index rescues it.
+ * `openPanel()` opens one and returns the single call that undoes all of it.
+ * `panelBinding()` drives that from a component's `updated()`.
  *
- * So the panel is promoted to the top layer with `popover`, where no ancestor's
- * overflow, stacking context or transform can reach it. Its coordinates are
- * written here. It sits under the anchor, flips above when there is more room
- * there, clamps into the viewport, and is re-measured whenever anything moves.
- * That last part is what a `placement` property owes you and rarely delivers.
+ * It dismisses on a pointer down outside the host and on Escape, keeps the release
+ * bookkeeping, and writes an `aria-expanded` and `aria-controls` pair that names an element
+ * which exists.
  *
- * A browser without `popover` keeps the fixed positioning and loses only the
- * immunity to a clipping ancestor.
+ * It promotes the panel to the top layer with `popover`, where no ancestor's overflow,
+ * stacking context or transform can reach it. The panel sits under the anchor, flips above
+ * when there is more room there, clamps into the viewport, and is measured again whenever
+ * anything moves. A browser without `popover` keeps the fixed positioning and can still be
+ * clipped. A consumer that positions its own panel passes `anchor: null`, as `ui-menu` does.
  *
- * Positioning is the part an open panel shares least. `ui-menu` positions its own
- * with two utility classes and needs none of it. What every open panel does need
- * is the rest: outside-pointerdown dismissal, Escape, the release bookkeeping, and
- * an `aria-expanded` and `aria-controls` pair that names an element which actually
- * exists. Stated per element, those four drift apart.
- *
- * So the concept is the export. `openPanel()` opens one and returns the single
- * call that undoes all of it, and `panelBinding()` drives that from a component's
- * `updated()` without the component tracking what it opened. Positioning is the
- * part you can decline, with `anchor: null`.
- *
- * `ui-dialog` stays out. A native `<dialog>` shown with `showModal()` already owns
- * the top layer, inertness, the focus trap and the focus return, and
- * reimplementing any of that here would be the fight ADR-0029 exists to avoid.
- * ADR-0078.
+ * `ui-dialog` stays out, because a native `<dialog>` already owns all of this. ADR-0029.
  */
 
 import { isRtl, nextElementId } from './dom.js';
@@ -69,21 +53,17 @@ const MIN_HEIGHT = 96;
  *     …
  *     this.#release();
  *
- * `host` is what counts as inside, so a pointer down anywhere else dismisses. It
- * is usually the element, but not always. The table's column chooser lives in a
- * toolbar strip inside a table that fills the screen, and a click on a row has to
- * close the chooser.
+ * `host` is what counts as inside, so a pointer down anywhere else dismisses. It is usually
+ * the element. The table passes the toolbar strip its column chooser lives in, so that a
+ * click on a row closes the chooser.
  *
  * `trigger` is the control that owns the panel in the accessibility tree and the
- * one focus returns to on Escape. It is also the anchor unless `anchor` says
- * otherwise. `null` leaves positioning to the consumer, and an element anchors to
- * something other than the trigger. A combobox, for instance, announces its panel
- * from the `role="combobox"` input but must be as wide as the whole control around
- * it.
+ * one focus returns to on Escape. It is also the anchor unless `anchor` names another
+ * element. A combobox announces its panel from the `role="combobox"` input and anchors it to
+ * the whole control. `null` leaves positioning to the consumer.
  *
- * `align: 'stretch'` matches the anchor's width, which is what a select wants.
- * `'start'` and `'end'` are logical edges and follow the anchor's writing
- * direction.
+ * `align: 'stretch'` matches the anchor's width. `'start'` and `'end'` are logical edges and
+ * follow the anchor's writing direction.
  *
  * @param {HTMLElement} host
  * @param {HTMLElement} trigger
@@ -169,14 +149,12 @@ export function openPanel(host, trigger, panel, options) {
  *
  *     updated(changed) { …; this.#panel.sync(this.open); }
  *
- * The parts are selectors rather than elements, because the element does not
- * exist until the render that opens it and is a different element the next time.
- * This binding keeps the release and the panel it belongs to together, so a
- * re-render that changes neither leaves the panel standing.
+ * The parts are selectors, because the element does not exist until the render that opens it
+ * and is a different element the next time. A re-render that changes neither leaves the panel
+ * standing.
  *
- * `lifetime` is read at each open rather than once, because a `SignalElement`
- * makes a new one every time it re-enters the DOM. Given it, `onDestroy` has
- * nothing to write.
+ * `lifetime` is read at each open, because a `SignalElement` makes a new one every time it
+ * re-enters the DOM. Given it, `onDestroy` has nothing to write.
  *
  * @param {PanelBindingOptions} options
  * @returns {{ sync: (open: boolean) => void, close: () => void }}

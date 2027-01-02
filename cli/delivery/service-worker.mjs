@@ -1,49 +1,27 @@
 /**
- * The cache policy the build already decided, in the one process that can act on it.
+ * Generate the service worker from the artifact report. ADR-0088.
  *
- * `cacheClass()` in `build.mjs` decides `immutable` or `revalidate` for every emitted
- * file, `verifyPayload` refuses a build that leaves one unknown, and `artifact.json`
- * carries the answer to the release, the HTTP verifier and the benchmark's budgets.
- * This generator carries the same answer into the browser, so a policy stated once at
- * build time is not thrown away at the network boundary.
+ * The worker applies the cache classes the build decided. Its precache list comes from
+ * `entryClosure`, the function `entryHints` and `groupTemplates` also use, so it names only
+ * files the artifact contains.
  *
- * It is generated rather than written. The usual arrangement is a bundler plugin that
- * walks the output directory and writes its own file list, which is a second
- * derivation of a fact this repository already derives, admits and validates. The two
- * drift the first time a naming rule changes on one side. Here the whole input is the
- * report the build just wrote, so the worker cannot precache a URL the artifact does
- * not contain and cannot miss one the entry document already preloads. Both lists come
- * from `entryClosure`, the same function `entryHints` and `groupTemplates` answer
- * with.
+ * It answers for two shapes, the shell's own hash-named `/assets/` and the fixed URLs the
+ * shell revalidates. API calls, the event stream and every Remote stay on the network. A
+ * Remote's bytes belong to whoever deployed it, on its own cadence. ADR-0017.
  *
- * A Remote's bytes belong to whoever deployed that Remote (ADR-0016, ADR-0017,
- * ADR-0026). A Remote publishes under `/remotes/<name>/<version>/` on its own cadence,
- * and a shell that cached it would hold a copy of a release it does not own past the
- * moment its deployer replaced it. The fetch handler therefore answers for exactly two
- * shapes, the shell's own hash-named `/assets/` and the fixed URLs the shell
- * revalidates, and returns without responding to everything else. API calls, the event
- * stream and every Remote stay on the network.
+ * Activation deletes only caches under its own `srl:<app>:` prefix, because an origin can
+ * hold caches this application never wrote.
  *
- * The same ownership decides what activation may delete. An origin can hold caches
- * this Application never wrote, such as a second Application deployed beside it, a
- * Remote, or a cache a page opened itself. The worker retires the names under its own
- * `srl:<app>:` prefix and leaves every other name where it found it.
- *
- * A hash name says nothing about the bytes a tampered origin or CDN serves under it,
- * and a cache-first entry outlives the repair of that origin. So the worker stores
- * only bytes a fetch checked against a pin. The precache fetches each file with the
- * digest the page's import map pins for it. The cache-first handler stores a response
- * only when the page's request carried integrity, because the worker's own fetch then
- * enforces it. A request without integrity goes to the network and leaves no copy.
- * The cache name hashes each precached URL with its digest, so changed bytes get a
- * new cache even under an unchanged URL. ADR-0129.
+ * A hash in a name proves nothing about the bytes a tampered origin serves, and a cache-first
+ * entry outlives the repair of that origin. So the worker stores only bytes a fetch checked
+ * against a pin. The precache fetches each file with its digest from the page's import map.
+ * The cache-first handler stores a response only when the page's request carried integrity.
+ * The cache name hashes each precached URL with its digest. ADR-0129.
  *
  * `retiringWorkerSource` is the kill switch. Deployed as `sw.js`, it replaces every
  * installed worker at the next navigation and deletes what they cached.
  *
- * Pure, with facts in and source out. A precache list is asserted without running Vite
- * over a real application, which is what `document-head.mjs` established for the
- * document half of the same question. ADR-0088.
+ * Pure, with facts in and source out.
  */
 
 import { createHash } from 'node:crypto';
@@ -74,21 +52,16 @@ const STARTUP = ['/app.manifest.json', '/build.json'];
 
 /**
  * The facts a worker is derived from. A whole `ShellArtifactReport` satisfies the
- * first three, and so does a literal in a test, which is why the subset is named.
+ * first three.
  *
- * `templateGroups` is the manifest's half of ADR-0081 rather than the report's. The
- * report says which templates exist and the manifest says which chunk names each, and
- * the build holds both at the moment it calls this. `null` is source delivery, which
- * has no chunks to group by and therefore no entry group to precache.
+ * `templateGroups` comes from the manifest, which says which chunk names each template.
+ * `null` is source delivery, which has no chunks to group by.
  *
- * `stylesheet` is the document's own compiled CSS, which `verifyBrowserRoot` has
- * already proved is hash-named, unique and loaded by the entry document. It is not a
- * chunk and reaches no module graph, so nothing else in the build would have named it.
- * Without it the offline shell renders unstyled until a later visit happens to put the
- * file in the cache.
+ * `stylesheet` is the document's compiled CSS. It is in no module graph, and without it the
+ * offline shell renders unstyled.
  *
  * `documents` are the report's. Only the fallback is precached. The worker keeps a
- * route's document once a navigation brings it. ADR-0154.
+ * route's document once a navigation brings it. ADR-0088.
  *
  * @typedef {Pick<ShellArtifactReport, 'app' | 'entry' | 'chunks'> & {
  *   documents: ReadonlyArray<ArtifactDocument>,
@@ -108,25 +81,17 @@ const STARTUP = ['/app.manifest.json', '/build.json'];
 /**
  * Everything the worker precaches at install time, as absolute URLs.
  *
- * The precache holds four groups and nothing else: the fallback document, the
- * stylesheet, the module closure every document names in a `modulepreload`, and the
- * markup those modules define. A cold start on the fallback transfers that set, so an
- * install stores what the browser fetched anyway under a name a second load can find
- * offline.
+ * The precache holds the fallback document, the stylesheet, the module closure every
+ * document names in a `modulepreload`, and the markup those modules define. A cold start on
+ * the fallback transfers the same set.
  *
- * Route documents are absent. Each one would add a page to every install, whether or
- * not the visitor opens it, so the install would grow with the site. The worker keeps a
- * route's document when a navigation brings it, and the install keeps the page that
- * registered it. ADR-0154.
+ * Route documents are absent, because the install would grow with the site. ADR-0088.
  *
- * The stylesheet is in the precache rather than left to the fetch handler, because
- * the handler cannot reach it. A first load requests the CSS from the document, before
- * this worker is installed and controlling the page, so first-use caching would not
- * store it until the second visit and offline would not work until the third.
+ * A first load requests the stylesheet before this worker controls the page, so the fetch
+ * handler couldn't store it until the second visit.
  *
- * Route chunks, locale bundles and every other immutable file are absent on purpose.
- * They are cached on first use by the fetch handler, which is the difference between
- * an install that costs one screen's bytes and one that costs the whole application.
+ * The fetch handler caches route chunks, locale bundles and every other immutable file on
+ * first use.
  *
  * @param {PrecacheFacts} facts
  * @returns {string[]}
@@ -386,11 +351,8 @@ self.addEventListener('fetch', (event) => {
  * and caches.
  *
  * Deploy its output as `sw.js` when a cache may hold bytes that should not be served,
- * such as after a tampered origin is repaired. The browser revalidates the worker
- * script on every navigation, so the next visit installs this one. It skips waiting,
- * so it replaces the running worker at once instead of after the last tab closes.
- * That holds for every caching worker this module ever generated, because the
- * takeover is the browser's update rule and asks nothing of the old worker.
+ * such as after a tampered origin is repaired. The browser revalidates the worker script on
+ * every navigation, so the next visit installs this one, and it skips waiting.
  *
  * Activation deletes every cache under `srl:<app>:`, unregisters, and claims the open
  * tabs. It has no fetch handler, so those tabs reach the network for everything until

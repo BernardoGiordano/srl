@@ -6,112 +6,31 @@
 
 ## Context
 
-Messages were checked by comparing catalogs with each other. `npm run verify` read every
-locale file an application shipped, flattened each one, and asked whether the translations
-agreed with the default locale: a key present in Italian and absent from English was a
-refusal, and the untranslated count was reported per file.
+Comparing locale files with each other finds a key that was renamed in one language. It can't find the failure a user sees. `t('orders.titel')` passes every such comparison and renders `orders.titel` in every language, because no bundle has the key and nothing asks the source.
 
-That finds a real failure, where a key renamed in one language renders correctly in exactly
-that language, and it cannot find the failure that actually reaches a user. `t('orders.titel')`
-satisfied every rule in the repository. The catalogs agreed with each other perfectly,
-none of them had the key, and the page rendered `orders.titel` in every language. The
-source side of the question was never asked, because the strings in the source were
-strings to every tool that read them.
+The repository verifier, an installed application and the editor all need the answer, and each would otherwise interpret a catalog by itself.
 
-Three consumers needed the answer, and each would have had to interpret a catalog itself.
-The repository sweep had the flattening rule and the `$` comment rule written into it. An
-installed application had no equivalent check at all: `srl check importmap` and
-`srl check templates` shipped, and a consumer's own bundles were unexamined. The editor
-could underline an unknown element and an ill-typed binding, and said nothing about the
-key being typed two characters away from the one that exists.
+Four alternatives lost.
 
-A fourth consumer was missing rather than duplicated. Nothing could add an unanswered key
-to a bundle, so the authoring loop was: write the reference, run the app, see the raw key,
-open the right file, guess where it goes.
+- A catalog format with its own extractor, such as `.po`, would make extraction trivial. A translator now opens a nested JSON file with comments in it and reads sentences, and that would go.
+- A provider interface for translations would have one implementation on each side. The command line and the editor are the two adapters, and they are enough.
+- Refusing a build for a key that no source names would get the rule switched off. A key may be one release ahead of its screen, and people also write bundles by hand.
+- A regular expression beside the project model would read the same source a second time.
 
 ## Decision
 
-**One module owns what a message is.** `cli/message-catalog/` reads an application's
-manifest for the bundles it registers, flattens each locale file the way the runtime
-flattens it, keeps the position of every key, and resolves a reference by the runtime's own
-rule, which is the key or a plural variant when the call passes `count`. Nothing else
-interprets a
-catalog. The verifier, `srl check messages` and the language server are adapters over it,
-so they cannot disagree about what a key is.
+`cli/message-catalog/` is the only module that interprets a catalog. It reads the bundles the manifest registers, flattens each one as the runtime does, keeps the position of every key and resolves a reference by the runtime's rule. The verifier, `srl check messages` and the language server are adapters over it.
 
-**A reference is a fact the parse already had.** `cli/project-model/parse.mjs` records
-every `t()` and `standardText()` call while it is reading a module for its element
-declarations, and templates are scanned with the checker's own markup parse and the
-dialect's expression grammar. ADR-0038 and ADR-0093 made one parse answer three questions;
-this is the fourth, and a regular expression beside the model would have been a second
-reading of the same source.
-
-**The strong rule reads calls; the weak rule reads strings.** A reference no bundle answers
-is an error, because it reaches a user as a raw key in every language. A catalog entry no
-source names is a warning, and any dotted string anywhere in the source is enough to
-answer for it, whether a key held in a property, a lookup table, or the head of a template
-literal. The two questions have different costs when wrong, so they read different
-evidence.
-
-**A computed key claims its family.** `t('billing.view.' + name)` is reported for the
-prefix it starts from and the entries it may reach, and those entries are not reported as
-unused. No check can say the built key exists, and none may conclude the entries are dead
-either.
-
-**A remote's bundle answers for the remote.** The shell's bundle answers for everything,
-because its translations are registered at startup; a remote's answers for the remote's own
-directory, because a remote loads on navigation. A shell key answered only by a remote's
-bundle would render after one route and raw before it.
-
-**Extraction inserts, and never deletes.** `srl check messages --write` adds each
-unanswered key to the default-locale bundle that should hold it, inside the object that
-already holds its siblings, with the key as its own message. Ordering, blank lines and
-`$comment` notes stay where they are, and running it twice adds nothing.
-
-**Rejected: a catalog format with its own extractor.** A `.po` file or a flat dictionary
-per screen would make extraction trivial and would replace the one thing the bundles
-already get right, which is that a translator opens a nested JSON file with comments in it
-and reads sentences.
-
-**Rejected: a translator-provider seam.** The collection already has one for standard text,
-and a second interface between the checker and the catalog would be a seam with one
-implementation on each side. CLI output and editor diagnostics are the two adapters, and
-they are enough.
-
-**Rejected: making an unnamed key an error.** A key may be one release ahead of the screen
-that will show it, and a bundle is also written by hand. A rule that refuses the build for
-it would be turned off.
+- The project model records each `t()` and `standardText()` call while it parses a module, so one parse answers this too (ADR-0038). Templates are read with the checker's markup parse and the dialect's expression grammar.
+- A reference that no bundle answers is an error. A catalog entry that no source names is a warning, and any dotted string in the source counts as naming it. A wrong answer costs more in the first case, so the two rules read different evidence.
+- A computed key such as `t('billing.view.' + name)` claims every entry under its prefix. It is reported, and its entries are not called unused, because no check can say which of them it reaches.
+- The shell's bundle answers for every file, because its translations load at startup. A remote's bundle answers for that remote's directory. A shell key that only a remote answers would render raw until the remote loads.
+- `srl check messages --write` adds each missing key beside its siblings in the default-locale bundle, with the key as its message. It never deletes, and it leaves every other line alone.
+- Test files and vendored files are skipped. A suite asks for keys it has left undeclared on purpose, and a minified module's `t` is a different function.
 
 ## Consequences
 
-`verify-deps.mjs` lost its message flattening, its plural-variant rule and its
-catalog-against-catalog comparison, and gained one call. Its findings now carry
-`messages/` codes rather than `deps/` ones, which is where a filter or a suppression should
-name them. The one rule it kept is the one no catalog can answer: `ui-nav` builds a
-remote's link from the manifest and asks for `nav.<name>`, so that key is required by a
-manifest entry rather than by any source.
-
-An installed application gets the check it did not have. `srl check messages` reads the
-same model from the same three roots, the library, the collection and the application, so a
-consumer's bundles are checked the way this repository's are.
-
-The editor answers per keystroke. A reference is read from the buffer rather than the file,
-resolved against the bundles as saved, and reported with the span of the key literal. The
-The whole-project question, whether this entry is still named anywhere, is not asked of one
-file, because one file cannot answer it.
-
-Two grammars are stated twice, deliberately. `{name}` interpolation lives in
-`source/lib/core/localization/i18n.js`, which reaches for signals and the import map and so
-cannot be loaded from Node; `cli/test/message-catalog.test.mjs` pins the two regexes
-against each other. The plural categories are `Intl.PluralRules`'s own list.
-
-A suite's references are skipped. `configureI18n` takes whatever a test hands it, and a
-suite about fallback asks for a key it has deliberately not declared. Vendored bytes are
-skipped for the same reason from the other end: a minified module's `t` is not this one.
-
-**What would reopen it:** a message whose key is genuinely unknowable until runtime, such
-as a server-sent code with no prefix in the source, or a bundle fetched from a service
-instead
-of shipped. Both are reported as computed today, which is the honest answer and not a
-useful one; the next step would be a declaration in the manifest naming the families an
-application resolves dynamically, and that is a new interface rather than a rule.
+- The verifier keeps one message rule of its own. `ui-nav` asks for `nav.<name>` for each remote in the manifest, and no source names that key.
+- The editor checks a reference against the saved bundles as it is typed. It doesn't ask whether an entry is unused, because one file can't answer that.
+- The `{name}` grammar is stated twice, because `i18n.js` can't load in Node without an import map. `cli/test/message-catalog.test.mjs` holds the two to each other.
+- Reopen this for a key nobody can know before runtime, such as a code a server sends. The next step would be a manifest entry that names the families an application resolves at runtime.

@@ -18,7 +18,7 @@ import { emitProject, projectFiles } from '../scaffold/project.mjs';
  * Each file is a contract enforced somewhere else in this toolchain. The probe in
  * tools/checks/pack-check.mjs installs, checks and builds what `srl new` and
  * `srl generate` write. These tests assert the shapes themselves, which needs no
- * install, no tarball and no subprocess. ADR-0073, ADR-0122.
+ * install, no tarball and no subprocess. ADR-0122.
  */
 
 /** The facts, spelled out, so the pure halves are testable without a library on disk. */
@@ -82,7 +82,7 @@ void test('an application is eleven files, and the eight document facts are in t
 
   const html = files.get('web/index.html') ?? '';
 
-  // ADR-0041: exactly one of each, and the transform refuses the document otherwise.
+  // ADR-0080: exactly one of each, and the transform refuses the document otherwise.
   for (const fact of [
     '<link rel="stylesheet" href="/components/style.css" />',
     '<link rel="stylesheet" href="/components/theme-default.css" />',
@@ -165,7 +165,7 @@ void test('the manifest is the smallest one the library admits, and the tsconfig
   assert.deepEqual(admitted.remotes, []);
   assert.equal(admitted.auth, undefined);
 
-  // ADR-0068: extended, never copied.
+  // ADR-0066: extended, never copied.
   assert.deepEqual(JSON.parse(files.get('tsconfig.json') ?? ''), {
     extends: '@srljs/core/tsconfig.base.json',
     compilerOptions: { types: ['node'] },

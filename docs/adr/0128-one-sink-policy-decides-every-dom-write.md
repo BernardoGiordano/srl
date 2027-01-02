@@ -38,7 +38,8 @@ things.
 
 - A name lit reads as its own syntax is `reserved-name`, in attributes, binding targets
   and event names.
-- A template may not contain `<script>`, `<base>`, `<link>` or `<meta>`.
+- A template may not contain `<script>`, `<base>`, `<link>`, `<meta>`, `<object>` or
+  `<embed>`.
 - A raw-text element takes no `{{ }}` and no content property binding. `<textarea>` and
   `<title>` are not on that list, because lit binds their content as text.
 - A static `srcdoc` or `innerhtml` attribute is refused. It has to be bound.

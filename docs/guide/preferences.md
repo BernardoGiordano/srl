@@ -46,9 +46,6 @@ Storage failures follow one policy.
 Each entry carries `schemaVersion` beside its state. It stores no time, so
 loading a page reads no clock (ADR-0155).
 `loadPreference(owner, id, { schemaVersion, migrate })` handles schema changes.
-`migrateLegacyKey(owner, id, legacyKey, { accept })` moves a value from an old
-bare key once. The caller decides whether the value is still valid, and the old
-key is removed after the attempt.
 
 Store UI preferences here. Authentication uses its own store, and `@auth/`
 cannot import this module. Browser storage is shared within a browser profile,

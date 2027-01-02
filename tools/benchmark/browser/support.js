@@ -1,11 +1,8 @@
 /**
- * The sample loop, inside the page.
+ * The sample loop, inside the page. ADR-0044.
  *
- * Node decides how many samples a workload gets and what to do with them, and the loop
- * itself runs here, because a round trip over the DevTools protocol per sample would
- * cost more than the workload. ADR-0045.
- *
- * A workload is four functions, three of them optional.
+ * Node decides how many samples a workload gets. The loop runs here, because a round trip
+ * over the DevTools protocol per sample would cost more than the workload.
  *
  *   prepare(args)          once per page. Import modules, define elements.
  *   setup(scope, args)     once per sample, untimed. Build the fixture.
@@ -13,15 +10,12 @@
  *   check(answer, context)  throws when the answer is wrong.
  *   teardown(state, scope)  untimed. Release anything `scope` cannot.
  *
- * `check` is not optional and not decorative. Every workload here has a cheap
- * observable answer, such as a row count, a matched path or a rendered cell, and a
- * sample whose answer is wrong is thrown away as a failure rather than reported as a
- * fast run. It is enforced twice, here per sample and again in Node, where `aggregate`
- * refuses a workload with any failed sample. ADR-0045.
+ * `check` is required. A sample whose answer is wrong is a failure, and `aggregate` in Node
+ * refuses a workload with any failed sample.
  *
- * Each sample gets a fresh scope. `scope` hands out a container that is removed after
- * the sample, with its Lit root explicitly cleared, which is what releases the signal
- * effects a standalone `render()` owns. ADR-0045.
+ * Each sample gets a fresh scope. `scope` hands out a container that is removed after the
+ * sample, with its Lit root cleared, which releases the signal effects a standalone
+ * `render()` owns.
  */
 
 import { nothing, render } from 'lit';

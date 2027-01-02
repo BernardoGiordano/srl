@@ -137,8 +137,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      # The fixture is built from `npm pack` of both workspaces and links the rest of its
-      # dependencies from here, so the repository has to be installed first.
+      # The fixture packs both workspaces with this repository's tools, so the repository
+      # has to be installed first.
       - run: npm ci
 
       # VS Code is an Electron application: it needs an X server. The libraries it links

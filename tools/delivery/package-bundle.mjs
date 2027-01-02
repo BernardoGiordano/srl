@@ -1,61 +1,33 @@
 /**
  * The registry half of the package, which is the files a consumer with a bundler
- * installs.
+ * installs. ADR-0066.
  *
  *   node tools/delivery/package-bundle.mjs            build source/dist/
  *   node tools/delivery/package-bundle.mjs --check    fail if it is absent or stale
  *
- * The library is written against bare prefixes, `@core/`, `@auth/`, `@host/` and
- * `@components/`, that a browser resolves through the import map the package
- * publishes. That is the whole delivery story for the consumer this framework is for,
- * and nothing here changes it. `lib/` and `components/` still ship as source, still
- * carry `importmap.json`, and an application that pastes the fragment gets the
- * library's own bytes with no build.
+ * The library is written against the prefixes `@core/`, `@auth/`, `@host/` and
+ * `@components/`, which only an import map resolves. This resolves each one at build time, so
+ * the emitted file imports nothing but its declared dependencies.
  *
- * A consumer who resolves through Node or a bundler has no import map, so those same
- * prefixes are unresolvable specifiers and the `exports` map would advertise a surface
- * that throws on first import. This module resolves every internal prefix at build
- * time, so the emitted file imports nothing but its declared dependencies. ADR-0066.
+ * `srl-components.js` imports the framework from `./srl-core.js`. Inlining core into both
+ * would put two custom element registries, injectors and template caches in one page.
  *
- * There are two files rather than one, and the second imports the first.
- * `srl-components.js` treats the framework as external and imports it from
- * `./srl-core.js`. Inlining core into both would put two copies of the custom element
- * registry, the injector and the template cache in one page, and the second
- * `defineComponent` for a tag would throw against a registry the first one filled. One
- * copy is a correctness requirement rather than a size optimisation.
+ * The core loads a module the manifest lists under `deferred` with `import()`. It is emitted
+ * beside the bundle, minified and not. ADR-0169.
  *
- * A module the manifest lists under `deferred` is the exception to one file. The core
- * loads it with `import()`, so it is emitted beside the bundle, minified and not, and only
- * a page that needs it fetches it. ADR-0169.
+ * The members are walked, so a layer added once reaches this consumer too. An
+ * export marked `@internal` leaves the bundle's flat namespace, by the rule in
+ * `cli/package/door.mjs`.
  *
- * The members are walked rather than listed, so a layer added once reaches this
- * consumer too, which is ADR-0033's guarantee and nothing here weakens it. What each
- * member contributes is the member's own answer, and an export marked `@internal`
- * stays importable by path while leaving the bundle's flat namespace.
- * `cli/package/door.mjs` owns that rule, and ADR-0066 says why.
+ * Inside a bundle every module shares one `import.meta.url`, which `defineComponent` derives
+ * a template's path from. The transform below gives each declaration an explicit `template`
+ * path and seeds the compiler with that file's bytes under the same URL.
  *
- * A component is a `.js` and a sibling `.html`, and `defineComponent` derives the
- * second from `import.meta.url`. Inside a bundle every module shares one
- * `import.meta.url`, so the derivation collapses onto one file name and fifteen
- * components would fight over it. The transform below gives each declaration an
- * explicit `template` path and seeds the compiler with that file's bytes under the URL
- * the same expression produces at runtime, so the seeded key and the looked-up key are
- * computed identically and cannot drift.
- *
- * The prefixes are a resolution problem for the type layer too, because tsc ignores an
- * import map and a declaration that still said `@core/…` would fail for a bundler
- * consumer one import down exactly as the JavaScript did. The same answer is applied
- * twice. `emitDeclarations` writes one declaration per module into `dist/types/`,
- * mirroring the package's own layout, and rewrites every prefix it emitted into a
- * relative path. That is arithmetic rather than a second resolution, because the tree
- * mirrors the source and a relative path is the same in both. Each bundle then gets a
- * barrel over its members' declarations, and that barrel is what `exports` points a
- * `types` condition at. ADR-0066.
- *
- * The declarations are not rolled up into one file. A rollup has to rename every
- * colliding local type and reproduce tsc's own emit rules to do it, and nothing is
- * bought. A resolver reads the barrel, and the tree beside it is the same set of facts
- * a browser consumer already gets from the JSDoc in `lib/`.
+ * tsc ignores an import map too. `emitDeclarations` writes one declaration per module into
+ * `dist/types/`, mirroring the package's layout, and rewrites every prefix into a relative
+ * path. Each bundle then gets a barrel over its members' declarations, which `exports` points
+ * a `types` condition at. Rolling them up into one file would mean renaming every colliding
+ * local type.
  */
 
 import { createHash } from 'node:crypto';
@@ -450,15 +422,12 @@ function assertSelfContained(fileName, text, siblings) {
 /**
  * Refuse a bundle whose sibling stopped offering a name it imports.
  *
- * This is the failure the curated door introduces. `@internal` on a name in `lib/` is
- * invisible to a component that imports it. Inside `srl-components` that import
- * resolves to `./srl-core.js`, and a core bundle that does not export the name ships a
- * pair of files that throws on the consumer's first import, in a file they never
- * wrote. Nothing else here would see it, because the browser suites resolve the same
- * import through the import map, where every export is still reachable by path.
+ * An `@internal` name in `lib/` is left out of `srl-core.js`, so a component that imports it
+ * would throw on the consumer's first import. The browser suites resolve the same import
+ * through the import map, where every export is still reachable by path.
  *
- * Read out of the sibling's emitted bytes rather than from the door tables, so a
- * barrel that narrowed for any other reason is caught by the same check.
+ * It reads the sibling's emitted bytes, so a barrel that narrowed for any other reason is
+ * caught too.
  *
  * @param {string} fileName
  * @param {string} text
@@ -593,17 +562,12 @@ async function declarationInputs() {
 /**
  * A package that declares a type, mapped to the dependency that re-exports it.
  *
- * TypeScript writes an inferred type as `import('…').Thing`, and the module it names
- * is the one that declares the thing rather than the one the source imported it from.
- * `nothing` comes into the library from `lit` and is declared in `lit-html`. A
- * consumer installs what `dependencies` says, so a declaration naming the second
- * resolves only where a flat `node_modules` happens to hoist it, and fails on the
- * install layout that does not.
+ * TypeScript writes an inferred type as `import('…').Thing`, and names the module that
+ * declares it. `nothing` comes into the library from `lit` and is declared in `lit-html`,
+ * which a consumer resolves only where a flat `node_modules` happens to hoist it.
  *
- * Sound only where the dependency really does re-export the name, which does not have
- * to be assumed. The suite type-checks the emitted tree against the declared
- * dependencies alone, so a rewrite to a package that does not offer the name fails
- * there.
+ * The suite type-checks the emitted tree against the declared dependencies alone, so a
+ * rewrite to a package that does not offer the name fails there.
  */
 const REDECLARED_BY = /** @type {Record<string, string>} */ ({ 'lit-html': 'lit' });
 
@@ -676,22 +640,15 @@ function importedFrom(node) {
 /**
  * One declaration with the library's prefixes rewritten to paths.
  *
- * Spliced into the text rather than reprinted, so the emitted comments reach the
- * tarball as they were written. They are the library's own JSDoc, and half the reason
- * a consumer wants these files.
+ * Spliced into the text, so the library's own JSDoc reaches the tarball as it was written.
  *
- * That is also why the JSDoc is walked as syntax rather than searched as text. A
- * comment that mentions `@core/elements/mount.js` in a sentence is prose about the
- * library and stays that way. A `@type` tag that names an `import('…')` of it is a
- * specifier, and in a tree where nothing resolves an import map it has to become a
+ * The JSDoc is walked as syntax. A comment that mentions `@core/elements/mount.js` in a
+ * sentence stays that way, and a `@type` tag that names an `import('…')` of it becomes a
  * path.
  *
- * A source module's `@import` tags survive into the emitted declaration as comments
- * and are left as written, because declaration emit has already turned each one into a
- * real `import type` statement and a declaration file's JSDoc is not read for
- * imports.
- * The suite type-checks the emitted tree with `skipLibCheck` off, so a TypeScript
- * that began reading them would fail there rather than in a consumer's install.
+ * A source module's `@import` tags survive as comments and are left as written, because
+ * declaration emit has already turned each one into an `import type` statement. The suite
+ * type-checks the emitted tree with `skipLibCheck` off.
  *
  * @param {string} text
  * @param {string} fileName Used in the parse only.

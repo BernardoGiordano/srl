@@ -1,26 +1,16 @@
 /**
  * Live project analysis. What is current, what is stale, what runs next, and where it
- * runs.
+ * runs. ADR-0090.
  *
- * It owns the lifetime of every open document, the set of documents whose answers are
- * stale, which documents a change makes stale, when the project model is re-read, when
- * the template checker's cached compiler stops being about this project's
- * configuration, and the thread a check executes on.
+ * It owns the lifetime of every open document, which documents a change makes stale, when
+ * the project model is re-read, when the template checker's cached compiler stops being
+ * about this project's configuration, and the thread a check executes on.
  *
- * As two timers and a most-recent-URI in the protocol adapter, dispatching a message
- * would mean knowing about scheduling. A second file opened within the debounce window
- * would replace the first one's pending validation, and the first would never get
- * diagnostics at all. Ordering is not a protocol concern, and freshness is not a
- * per-message decision. ADR-0090.
+ * A check is one synchronous compiler call. A check stops because its answer stopped being
+ * wanted, so freshness and execution are decided together.
  *
- * Execution lives here for the same reason. A check is one synchronous compiler call,
- * so the only bound a protocol thread has is a time budget, and a check the budget
- * cancels is retried without one. Freshness and execution are one decision, because
- * the reason to stop a check is that its answer stopped being wanted. ADR-0090.
- *
- * It does not expose the lane. Callers ask for the current outcome of an editor
- * document, and whether that costs a thread, a restart or nothing is this module's to
- * decide.
+ * Callers ask for the current outcome of an editor document. Whether that costs a thread, a
+ * restart or nothing is decided here.
  */
 
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
@@ -310,9 +300,8 @@ export class LiveAnalysis {
   /**
    * Abandon the running check when its own document went stale under it.
    *
-   * This is what replaces the time budget. A check stops because the text it is about has
-   * been replaced, not because a clock ran out, so no document keeps losing its answer to
-   * a deadline. ADR-0090.
+   * A check stops only because the text it is about has been replaced. A time budget
+   * would let one document keep losing its answer to a deadline. ADR-0090.
    */
   #abandonSuperseded() {
     const flight = this.#inFlight;
@@ -384,7 +373,7 @@ export class LiveAnalysis {
   async #reload() {
     // The compiler caches the parsed tsconfig.json, so a project whose configuration
     // changed is not the project it was built for, on either thread. Source edits keep
-    // it, because discarding it costs the cold rebuild ADR-0039 exists to avoid.
+    // it, because discarding it costs a cold rebuild.
     const configuration = this.#reloadConfiguration;
     this.#reloadConfiguration = false;
     if (configuration) {

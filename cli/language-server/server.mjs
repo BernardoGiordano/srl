@@ -1,22 +1,18 @@
 #!/usr/bin/env node
 
 /**
- * srl Language Server Protocol adapter.
+ * srl Language Server Protocol adapter. ADR-0090.
  *
- * No protocol dependency. stdio framing and JSON-RPC dispatch are small, and every
- * language feature lives in `service.mjs`. Both VS Code and WebStorm start this file
- * from the project's own `@srljs/cli`, so editor semantics match installed srl
- * semantics. ADR-0090.
+ * stdio framing and JSON-RPC dispatch are small, so there is no protocol dependency. Every
+ * language feature lives in `service.mjs`. VS Code and WebStorm start this file from the
+ * project's own `@srljs/cli`, so the editor agrees with the installed srl.
  *
- * Dispatch answers messages; it does not decide when analysis runs, or where. Document
- * lifetime, staleness, scheduling and the thread a check executes on belong to
- * `analysis.mjs`, so a message handler is a single call with no ordering knowledge in it.
- * This thread does no typechecking, which is what keeps a completion answerable while a
- * template is being validated. ADR-0090, ADR-0090.
+ * Document lifetime, staleness, scheduling and the thread a check executes on belong to
+ * `analysis.mjs`. This thread does no typechecking, so a completion stays answerable while a
+ * template is being validated.
  *
- * What it asks of the client it asks once, and only where the client says it can answer:
- * the watchers for this project are registered here rather than also beside each editor
- * adapter, and an unimplemented method is refused rather than answered. ADR-0090.
+ * The project's file watchers are registered here, once, when the client supports it. An
+ * unimplemented method is refused.
  */
 
 import { pathToFileURL } from 'node:url';
