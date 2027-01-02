@@ -15,6 +15,7 @@ problem, and the finding's message says where it is and how to fix it. `srl chec
 | `check/no-application` | The repository root holds no directory with an index.html, so there is nothing to check. |
 | `check/unknown-application` | `--app` names no application in the repository root. |
 | `check/unknown-subject` | `srl check` was given a subject it does not have. |
+| `check/usage` | The command line holds something `srl check` does not take, such as an unknown flag. |
 | `check/write-outside-messages` | `--write` edits message bundles, so it runs only with the `messages` subject alone. |
 | `project/read` | The project model read the application and found nothing that fails the build. |
 | `project/dynamic` | A component definition is built at runtime, so no static tool can see the element it defines. |
@@ -95,6 +96,7 @@ problem, and the finding's message says where it is and how to fix it. `srl chec
 | `runtime/uncaught` | An error with no code of its own reached the page uncaught. |
 | `runtime/module-load` | A module script, or a module it imports, did not load, so nothing after it ran. |
 | `runtime/unknown-binding` | A template reads a name no local, member or template global answers, so it renders as undefined. |
+| `runtime/takeover` | A prerendered document showed a view, or took a click, that the live page did not keep when the application took over. The page works, but the visitor sees it change. |
 | `types/ts<number>` | TypeScript reports this error in a file tsconfig.json includes. The number is TypeScript's own. |
 | `templates/ts<number>` | TypeScript reports this error in a template binding, placed at the binding. The number is TypeScript's own. |
 

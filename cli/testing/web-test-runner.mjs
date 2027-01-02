@@ -44,9 +44,9 @@ const require = createRequire(import.meta.url);
 
 /**
  * The Trusted Types policies the library and the harness create. A test page enforces
- * Trusted Types, so markup reaches the DOM only through these.
+ * Trusted Types, so markup and script URLs reach the DOM only through these.
  */
-const LIBRARY_POLICIES = ['lit-html', 'ui-test', 'ui-test-template', 'test-harness'];
+const LIBRARY_POLICIES = ['lit-html', 'ui-test', 'ui-test-template', 'srl-worker', 'test-harness'];
 
 /** The specifier `exports` publishes the harness under, which a test page also maps. */
 export const HARNESS = '@srljs/core/testing/harness.js';

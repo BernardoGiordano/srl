@@ -11,11 +11,12 @@
  * missing beforeEach and is really two modules with the same source and different
  * identities.
  */
-import { provide, resetInjector } from '@core/foundation/inject.js';
+import { provide } from '@core/foundation/inject.js';
 import { locale, setLocale } from '@core/localization/i18n.js';
+import { currentPath } from '@core/navigation/router.js';
 import { AUTH_SESSION, AuthSession } from '@auth/session.js';
 import { createRemoteHostProvider } from '@host/remote-host.js';
-import { assert } from '../harness.js';
+import { assert, freshScope } from '../harness.js';
 
 /** @import { Session, TokenStore } from '@auth/types.js' */
 /** @import { RemoteDescriptor } from '@core/remotes/types.js' */
@@ -95,7 +96,7 @@ describe('remote host contract', () => {
   let sent;
 
   beforeEach(() => {
-    resetInjector();
+    freshScope();
     auth = new AuthSession(fakeStore());
     provide(AUTH_SESSION, () => auth);
 
@@ -115,7 +116,7 @@ describe('remote host contract', () => {
 
   afterEach(() => {
     globalThis.fetch = nativeFetch;
-    resetInjector();
+    freshScope();
   });
 
   /* ── Identity ──────────────────────────────────────────────────────────── */
@@ -389,8 +390,14 @@ describe('remote host contract', () => {
   });
 
   it('exposes the shell current path', () => {
+    const before = currentPath.peek();
     const { context } = createRemoteHostProvider().connect(descriptor());
-    assert.equal(context.router.path(), location.pathname);
+    try {
+      currentPath.value = '/orders/7';
+      assert.equal(context.router.path(), '/orders/7');
+    } finally {
+      currentPath.value = before;
+    }
   });
 
   /* ── Mount guards ──────────────────────────────────────────────────────── */

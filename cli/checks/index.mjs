@@ -20,8 +20,9 @@
  */
 
 import { resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
+import { commandLine } from '../commands/index.mjs';
+import { COMMANDS } from '../commands/table.mjs';
 import { formatCatalog, formatCatalogJson } from '../diagnostics/catalog.mjs';
 import { error, hasErrors, info, outputFormat, report } from '../diagnostics/index.mjs';
 import { REPO, apps, selectedApp } from '../layout.mjs';
@@ -32,15 +33,16 @@ import { checkTemplates } from './template-check.mjs';
 import { checkTypes } from './type-check.mjs';
 
 /** @import { Diagnostic } from '../diagnostics/types.js' */
+/** @import { Line } from '../commands/types.js' */
 /** @import { ProjectModel } from '../project-model/types.js' */
 
 /** @typedef {{ name: string, dir: string }} Application */
-/** @typedef {'project' | 'types' | 'templates' | 'importmap' | 'messages'} Subject */
+/** @typedef {keyof typeof COMMANDS.check.arguments.subject.choices} Subject */
 /** @typedef {(app: Application) => Promise<ProjectModel>} ReadModel */
 
 /** Every subject, in the order a run reports them. */
 export const SUBJECTS = /** @type {readonly Subject[]} */ (
-  Object.freeze(['project', 'types', 'templates', 'importmap', 'messages'])
+  Object.freeze(Object.keys(COMMANDS.check.arguments.subject.choices))
 );
 
 /** How the summary line names each subject. */
@@ -173,25 +175,19 @@ export async function checkProject(options = {}) {
 /**
  * What the command line asks for, or the findings that say why it cannot be run.
  *
- * @param {readonly string[]} args the words after `srl check`
+ * @param {Line<typeof COMMANDS['check']>} line
  * @returns {Promise<{
  *   subjects: readonly Subject[],
  *   apps: Application[] | undefined,
- *   write: boolean,
  *   refusals: Diagnostic[],
  * }>}
  */
-async function commandLine(args) {
-  /** @type {string[]} */
-  const words = [];
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index] ?? '';
-    if (arg === '--app') index += 1;
-    else if (!arg.startsWith('-')) words.push(arg);
-  }
-
+async function selection({ subject: words, app, write, codes }) {
   /** @type {Diagnostic[]} */
   const refusals = [];
+  if (codes) {
+    refusals.push(error('check/usage', '`--codes` prints every code and checks nothing, so it takes no subject.'));
+  }
   const known = /** @type {readonly string[]} */ (SUBJECTS);
   for (const word of words.filter((candidate) => !known.includes(candidate))) {
     refusals.push(
@@ -204,7 +200,6 @@ async function commandLine(args) {
   }
   const subjects = words.length === 0 ? SUBJECTS : SUBJECTS.filter((subject) => words.includes(subject));
 
-  const write = args.includes('--write');
   if (write && (subjects.length !== 1 || subjects[0] !== 'messages')) {
     refusals.push(
       error(
@@ -217,9 +212,9 @@ async function commandLine(args) {
 
   /** @type {Application[] | undefined} */
   let selected;
-  if (args.includes('--app')) {
+  if (app !== undefined) {
     try {
-      selected = [await selectedApp()];
+      selected = [await selectedApp(app)];
     } catch (cause) {
       refusals.push(
         error('check/unknown-application', cause instanceof Error ? cause.message : String(cause)),
@@ -227,7 +222,7 @@ async function commandLine(args) {
     }
   }
 
-  return { subjects, apps: selected, write, refusals };
+  return { subjects, apps: selected, refusals };
 }
 
 /**
@@ -248,21 +243,18 @@ function summary(subjects) {
  * Guarded, so importing this module stays free of output and exit codes.
  */
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-) {
-  const args = process.argv.slice(2);
-  const format = outputFormat();
+const line = commandLine(import.meta, 'check');
+if (line !== null) {
+  const format = outputFormat(line);
 
   // `exitCode` rather than `exit()`, because a pipe on macOS takes writes asynchronously
   // and exiting at once can cut a long JSON document short.
-  if (args.includes('--codes')) {
+  if (line.codes && line.subject.length === 0) {
     process.stdout.write(format === 'json' ? formatCatalogJson() : formatCatalog());
   } else {
-    const { subjects, apps: selected, write, refusals } = await commandLine(args);
+    const { subjects, apps: selected, refusals } = await selection(line);
     const found =
-      refusals.length > 0 ? refusals : await checkProject({ subjects, apps: selected, write });
+      refusals.length > 0 ? refusals : await checkProject({ subjects, apps: selected, write: line.write });
     process.exitCode = report(found, { format, summary: summary(subjects) });
   }
 }

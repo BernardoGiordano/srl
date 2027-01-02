@@ -3,8 +3,8 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
+import { commandLine } from '../commands/index.mjs';
 import { listFiles, within } from './output-tree.mjs';
 
 /**
@@ -71,14 +71,10 @@ export async function verifyPublishedRelease(options) {
   };
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+const line = commandLine(import.meta, 'verify-release');
+if (line !== null) {
   try {
-    const releaseDir = process.argv[2];
-    const assetsDir = process.argv[3];
-    if (releaseDir === undefined || assetsDir === undefined) {
-      throw new Error('usage: node verify-release.mjs <release-directory> <asset-directory>');
-    }
-    const result = await verifyPublishedRelease({ releaseDir, assetsDir });
+    const result = await verifyPublishedRelease({ releaseDir: line['release-dir'], assetsDir: line['asset-dir'] });
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (cause) {
     console.error(cause instanceof Error ? cause.message : cause);

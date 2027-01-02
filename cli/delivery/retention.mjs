@@ -2,8 +2,8 @@
 
 import { readFile, readdir, readlink, rm, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
+import { commandLine } from '../commands/index.mjs';
 import { listFiles, within } from './output-tree.mjs';
 
 const DEFAULT_KEEP = 3;
@@ -148,12 +148,11 @@ export async function applyRetention(plan) {
   return { deleted: plan.deletions.length };
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+const line = commandLine(import.meta, 'retention');
+if (line !== null) {
   try {
-    const root = process.argv[2];
-    if (root === undefined) throw new Error('usage: node retention.mjs <release-root> [--apply]');
-    const plan = await planRetention({ root });
-    const applied = process.argv.includes('--apply') ? await applyRetention(plan) : null;
+    const plan = await planRetention({ root: line['release-root'] });
+    const applied = line.apply ? await applyRetention(plan) : null;
     process.stdout.write(`${JSON.stringify({ ...plan, applied }, null, 2)}\n`);
   } catch (cause) {
     console.error(cause instanceof Error ? cause.message : cause);

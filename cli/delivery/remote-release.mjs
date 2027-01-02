@@ -10,8 +10,8 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, readlink, symlink, unlink } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
+import { commandLine } from '../commands/index.mjs';
 import { activateReleasePointer } from './activate-release.mjs';
 import { REPORT, isRemoteReport, readReport } from './artifact-report.mjs';
 import { copyWithin, listFiles, within, writeWithin } from './output-tree.mjs';
@@ -409,54 +409,26 @@ function deepFreeze(value) {
   return value;
 }
 
-/** @param {string} name */
-function flag(name) {
-  const index = process.argv.indexOf(`--${name}`);
-  return index === -1 ? undefined : process.argv[index + 1];
-}
-
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+const line = commandLine(import.meta, 'remote-release');
+if (line !== null) {
   try {
-    const command = process.argv[2];
-    if (command === 'prepare') {
-      const artifactRoot = flag('artifact');
-      const outDir = flag('out');
-      if (artifactRoot === undefined || outDir === undefined) {
-        throw new Error(
-          'usage: node remote-release.mjs prepare --artifact <directory> --out <directory> [--experimental]',
-        );
-      }
+    if (line.command === 'prepare') {
       const result = await prepareRemoteRelease({
-        artifactRoot,
-        outDir,
-        allowExperimental: process.argv.includes('--experimental'),
+        artifactRoot: line.artifact,
+        outDir: line.out,
+        allowExperimental: line.experimental,
       });
       process.stdout.write(`${JSON.stringify(result)}\n`);
-    } else if (command === 'activate') {
-      const root = process.argv[3];
-      const publicRoot = process.argv[4];
-      const id = process.argv[5];
-      if (root === undefined || publicRoot === undefined || id === undefined) {
-        throw new Error(
-          'usage: node remote-release.mjs activate <release-root> <public-root> <release-id>',
-        );
-      }
+    } else if (line.command === 'activate') {
+      const { 'release-root': root, 'public-root': publicRoot, 'release-id': id } = line;
       process.stdout.write(
         `${JSON.stringify(await activateRemoteRelease({ root, publicRoot, id }))}\n`,
       );
-    } else if (command === 'retention') {
-      const root = process.argv[3];
-      const publicRoot = process.argv[4];
-      if (root === undefined || publicRoot === undefined) {
-        throw new Error(
-          'usage: node remote-release.mjs retention <release-root> <public-root> [--apply]',
-        );
-      }
-      const plan = await planRemoteRetention({ root, publicRoot });
-      const applied = process.argv.includes('--apply') ? await applyRemoteRetention(plan) : null;
-      process.stdout.write(`${JSON.stringify({ ...plan, applied }, null, 2)}\n`);
     } else {
-      throw new Error('usage: node remote-release.mjs prepare|activate|retention ...');
+      const { 'release-root': root, 'public-root': publicRoot } = line;
+      const plan = await planRemoteRetention({ root, publicRoot });
+      const applied = line.apply ? await applyRemoteRetention(plan) : null;
+      process.stdout.write(`${JSON.stringify({ ...plan, applied }, null, 2)}\n`);
     }
   } catch (cause) {
     console.error(cause instanceof Error ? cause.message : cause);

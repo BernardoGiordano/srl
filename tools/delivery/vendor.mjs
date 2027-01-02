@@ -44,6 +44,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { commandLine } from '../../cli/commands/index.mjs';
 import { REPO, apps, readText } from '../../cli/layout.mjs';
 import {
   IMPORT_MAP_FILE,
@@ -52,9 +53,20 @@ import {
   vendorReferences,
 } from '../../cli/package/interface.mjs';
 
-const shouldFetch = process.argv.includes('--fetch');
-const acceptNew = process.argv.includes('--accept-new');
-const writeLicenses = process.argv.includes('--write-licenses');
+const line = commandLine(import.meta, {
+  summary: 'Compare the vendored files and their notices with the recorded hashes.',
+  flags: {
+    fetch: { type: 'switch', help: 'Download each file again, and write the ones whose hash matches.' },
+    'accept-new': {
+      type: 'switch',
+      needs: ['fetch'],
+      help: 'Write a download whose hash is new, and record the hash.',
+    },
+    'write-licenses': { type: 'switch', help: 'Write `LICENSES.md` from the packages npm installed.' },
+  },
+});
+if (line === null) process.exit();
+const { fetch: shouldFetch, 'accept-new': acceptNew, 'write-licenses': writeLicenses } = line;
 
 /** @type {string[]} */
 const problems = [];

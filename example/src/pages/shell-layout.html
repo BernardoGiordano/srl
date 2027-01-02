@@ -389,6 +389,16 @@
       </ui-topbar>
 
       <!--
+        A failed navigation leaves the previous screen in place. ADR-0003.
+      -->
+      <app-notice
+        *if="navigationFailed"
+        class="mx-4 mt-4 block sm:mx-6"
+        variant="error"
+        message="{{ t('common.loadFailed') }}"
+      ></app-notice>
+
+      <!--
         Give the child outlet a box that can grow with the page.
       -->
       <x-route-outlet class="block min-w-0 flex-1"></x-route-outlet>

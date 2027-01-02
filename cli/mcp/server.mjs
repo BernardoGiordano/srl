@@ -25,9 +25,9 @@
 import { readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { join, normalize, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { SUBJECTS, checkProject } from '../checks/index.mjs';
+import { commandLine } from '../commands/index.mjs';
 import { catalogEntries } from '../diagnostics/catalog.mjs';
 import { counts, hasErrors } from '../diagnostics/index.mjs';
 import { REPO, apps, exists } from '../layout.mjs';
@@ -252,6 +252,4 @@ export async function serveStdio() {
   }
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await serveStdio();
-}
+if (commandLine(import.meta, 'mcp') !== null) await serveStdio();

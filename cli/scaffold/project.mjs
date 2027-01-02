@@ -16,9 +16,10 @@
  */
 
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 
+import { commandLine } from '../commands/index.mjs';
+import { COMMANDS } from '../commands/table.mjs';
 import { error, outputFormat, report } from '../diagnostics/index.mjs';
 import { MANIFEST } from '../package/interface.mjs';
 import { applicationFacts, applicationFiles } from './application.mjs';
@@ -38,7 +39,7 @@ import { NAME, applicationNameProblem, occupied, writeFiles } from './files.mjs'
  */
 
 /** The application a new project starts with, unless `--app` names another. */
-export const DEFAULT_APP = 'web';
+export const DEFAULT_APP = COMMANDS.new.flags.app.default;
 
 /**
  * The project, as paths relative to its root and the bytes at each.
@@ -65,6 +66,7 @@ export function projectFiles(facts) {
       dev: `srl serve --app ${app}`,
       check: 'srl check',
       build: `srl build --app ${app}`,
+      preview: `srl preview --artifact dist/${app}`,
       test: 'web-test-runner',
     },
     dependencies: { '@srljs/core': facts.core },
@@ -93,6 +95,8 @@ Run \`npx --no-install srl check --json\` after each edit, and fix every finding
 | \`npm run dev\` | Serve \`${app}/\` with live updates. |
 | \`npm run check\` | Check types, templates, the import map, messages and the project model. |
 | \`npm run build\` | Build the production artifact into \`dist/${app}/\`. Needs a Git commit. |
+| \`npm run build -- --prerender /\` | Build it with the home page already rendered. Repeat the flag for other routes. |
+| \`npm run preview\` | Serve that artifact on this machine, as a production host serves it. |
 | \`npm test\` | Run the component tests under \`${app}/test/\` in Chrome. |
 | \`npx --no-install srl generate component <tag>\` | Add a component and its template under \`${app}/src/components/\`. |
 | \`npx --no-install srl generate app <name>\` | Add another application. |
@@ -116,6 +120,8 @@ The installed packages carry the documentation for their version.
 
 - \`node_modules/@srljs/core/llms.txt\` indexes the guides, references and decision
   records.
+- \`node_modules/@srljs/core/docs/guide/rendering.md\` says when to prerender a page,
+  when to render it on a server and when to do neither.
 - \`node_modules/@srljs/core/docs/reference/template-dialect.md\` describes the template
   syntax.
 - \`node_modules/@srljs/cli/docs/reference/diagnostic-codes.md\` explains every check code.
@@ -247,20 +253,13 @@ export async function emitProject(parent, options = {}) {
  * Guarded, so importing this module stays free of output and exit codes.
  */
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-) {
-  const args = process.argv.slice(2);
-  const flag = args.indexOf('--app');
-  const app = flag === -1 ? undefined : (args[flag + 1] ?? '');
-  const name = args.find(
-    (argument, index) => !argument.startsWith('-') && (flag === -1 || index !== flag + 1),
-  );
+const line = commandLine(import.meta, 'new');
+if (line !== null) {
+  const { project: name, app } = line;
   const project = name ?? '<project>';
   process.exit(
     report(await emitProject(process.cwd(), { name, app }), {
-      format: outputFormat(),
+      format: outputFormat(line),
       summary: [
         `A project in ${project}/. Next:`,
         '',

@@ -76,8 +76,19 @@ export function reportUnknownNames(reporter) {
  * @returns {Evaluator}
  */
 export function compileExpression(source, where, options) {
-  const ast = parseExpression(source, where, options);
-  return compile(ast, where, true);
+  return compileParsed(parseExpression(source, where, options), where);
+}
+
+/**
+ * The evaluator for an expression `parseExpression` has already parsed. The template
+ * compiler parses once and links later. ADR-0146.
+ *
+ * @param {ExprNode} node
+ * @param {string} where
+ * @returns {Evaluator}
+ */
+export function compileParsed(node, where) {
+  return compile(node, where, true);
 }
 
 /**

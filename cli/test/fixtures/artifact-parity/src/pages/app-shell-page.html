@@ -1,0 +1,13 @@
+<section data-case="drawer closed">
+  <ui-app-shell class="flex" backdrop-class="fixed inset-0">
+    <ui-sidebar slot="sidebar" class="group/sidebar">Menu <ui-sidebar-toggle label="Collapse" button-class="p-1">«</ui-sidebar-toggle></ui-sidebar>
+    <div><ui-sidebar-toggle for="drawer" label="Open the menu">☰</ui-sidebar-toggle>Page</div>
+  </ui-app-shell>
+</section>
+<section data-case="drawer open">
+  <ui-app-shell data-drawer-open class="flex" backdrop-class="fixed inset-0">
+    <ui-sidebar slot="sidebar" data-collapsed>Menu <ui-sidebar-toggle label="Collapse">«</ui-sidebar-toggle></ui-sidebar>
+    <div><ui-sidebar-toggle for="drawer">☰</ui-sidebar-toggle>Page</div>
+  </ui-app-shell>
+</section>
+<section data-case="nothing projected"><ui-app-shell [.drawer-open]="open"></ui-app-shell></section>

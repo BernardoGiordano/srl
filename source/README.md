@@ -14,6 +14,10 @@ A separate production build is available through [`@srljs/cli`](https://www.npmj
 npm install @srljs/core
 ```
 
+For a project on an earlier release, the
+[upgrade guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/upgrading.md)
+lists what the application and its host change.
+
 ### Direct browser loading
 
 Serve these package directories from the same origin as your application.
@@ -103,6 +107,11 @@ checker. The CLI scaffold writes this file too.
 `npx @srljs/cli new my-app` writes a project that depends on this package. The
 CLI also serves source with live updates, checks templates, and builds a
 production artifact.
+
+Pages render in the browser unless you ask for more. The CLI can prerender a route at
+build time or render it on a server, and the
+[rendering guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/rendering.md)
+helps you choose.
 
 This package ships the documentation for its version. `llms.txt` at the package
 root lists every guide, reference page, and decision record under `docs/`. A

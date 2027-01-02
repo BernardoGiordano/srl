@@ -252,6 +252,7 @@ void test('a project is its manifest, ignore file, agent notes and tests around 
       dev: 'srl serve --app web',
       check: 'srl check',
       build: 'srl build --app web',
+      preview: 'srl preview --artifact dist/web',
       test: 'web-test-runner',
     },
     dependencies: { '@srljs/core': '1.2.3' },
@@ -271,7 +272,9 @@ void test('a project is its manifest, ignore file, agent notes and tests around 
   for (const fact of [
     'npx --no-install srl check --json',
     'npx --no-install srl check --codes',
+    '`npm run build -- --prerender /`',
     'node_modules/@srljs/core/llms.txt',
+    'node_modules/@srljs/core/docs/guide/rendering.md',
     'node_modules/@srljs/cli/docs/reference/diagnostic-codes.md',
     '`web/index.html`',
     '`npm test`',

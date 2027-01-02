@@ -1,7 +1,7 @@
-import { inject, provide, resetInjector } from '@core/foundation/inject.js';
-import { REMOTE_HOST, remoteRoutes, useManifest } from '@core/remotes/mfe.js';
+import { inject, provide } from '@core/foundation/inject.js';
+import { REMOTE_HOST, remoteRoutes } from '@core/remotes/mfe.js';
 import { startHostedApplication } from '@host/runtime.js';
-import { assert, present } from '../harness.js';
+import { assert, freshScope, present } from '../harness.js';
 
 /** @import { AppManifest, RemoteDescriptor, RemoteHostProvider } from '@core/remotes/types.js' */
 
@@ -44,12 +44,7 @@ function manifestWith(overrides) {
 
 describe('hosted application startup', () => {
   beforeEach(() => {
-    resetInjector();
-  });
-
-  afterEach(() => {
-    useManifest(undefined);
-    resetInjector();
+    freshScope();
   });
 
   it('installs the remote host adapter for an application that declares no providers', async () => {

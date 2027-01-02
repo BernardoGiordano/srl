@@ -21,6 +21,7 @@ enforced; the enforcement is named.
 | An Element's stylesheet reaches only the markup its own template rendered | `core/elements/style-scope.js` is the one rewrite, shared by the runtime, the build and the project model; ADR-0119 |
 | Dependency direction: application → components → host → {core, auth} → vendor | `npm run verify`, failure modes 1–14 |
 | Tests exercise real browser source, with no transform and no mock loader | `@web/test-runner` serves the same mounts the application does |
+| A command does nothing when it is passed an argument it doesn't know | `cli/commands/` reads every command line, and `npm run lint` refuses `process.argv` anywhere else in `cli/` and `tools/`; ADR-0168 |
 | Production optimisation stays optional and behaviour-preserving | The CSS step, `npm run templates`, a comment strip |
 
 The twelve original constraints, and where each is met:

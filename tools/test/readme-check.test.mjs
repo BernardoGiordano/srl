@@ -116,6 +116,16 @@ void test('the template dialect page drifts when a generated row is edited', asy
   assert.deepEqual(drifted, ['dialect-expressions']);
 });
 
+void test('the CLI README drifts when it names another version than the manifest pins', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'readme-check-'));
+  const file = join(dir, 'README.md');
+  const text = await readFile(join(REPO, 'cli/README.md'), 'utf8');
+  const { dependencies } = JSON.parse(await readFile(join(REPO, 'cli/package.json'), 'utf8'));
+  await writeFile(file, text.replace(`Vite ${String(dependencies.vite)}`, 'Vite 8.0.0'), 'utf8');
+
+  assert.deepEqual((await checkReadme({ file })).drifted, ['dependencies']);
+});
+
 void test('a page no generator owns is refused by name', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'readme-check-'));
   const file = join(dir, 'unknown.md');

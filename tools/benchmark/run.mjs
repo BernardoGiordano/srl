@@ -1,9 +1,7 @@
 /**
  * The benchmark runner.
  *
- *   node tools/benchmark/run.mjs [--ci] [--app example] [--suite router,table]
- *                               [--only keyed] [--out path.json] [--update-baseline]
- *                               [--baseline path.json]
+ *   node tools/benchmark/run.mjs --suite router,table --only keyed
  *
  * `npm run benchmark` is the local, detailed profile, with more samples and every
  * workload.
@@ -36,6 +34,8 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 
+import { commandLine } from '../../cli/commands/index.mjs';
+import { COMMANDS } from '../../cli/commands/table.mjs';
 import { REPO, selectedApp } from '../../cli/layout.mjs';
 import { REPORT, isRemoteReport, readReport } from '../../cli/delivery/artifact-report.mjs';
 import {
@@ -56,6 +56,7 @@ import { renderReport, writeResults } from './report.mjs';
 import { startOrigin } from './origin.mjs';
 import { PENDING, selectWorkloads } from './workloads.mjs';
 
+/** @import { Command, Line } from '../../cli/commands/types.js' */
 /** @import { BaselineFile, BenchmarkPage, BenchmarkSample, BudgetFile, Mode, ReferenceReading, WorkloadRecord, WorkloadSpec } from './types.js' */
 
 const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
@@ -76,22 +77,28 @@ const BUDGETS = join(HERE, 'budgets.json');
  */
 const ENVIRONMENT_INDEPENDENT = ['delivery/artifact-size'];
 
-/**
- * @param {string} name
- * @returns {string | undefined}
- */
-function flag(name) {
-  const index = process.argv.indexOf(`--${name}`);
-  return index === -1 ? undefined : process.argv[index + 1];
-}
+const DECLARED = /** @satisfies {Command} */ (/** @type {const} */ ({
+  summary: 'Run the benchmark, and compare it with the recorded baseline.',
+  flags: {
+    ci: { type: 'switch', help: 'Take fewer samples, and fail on a regression.' },
+    app: COMMANDS.build.flags.app,
+    suite: { type: 'text', value: '<name,name>', help: 'Run only these suites.' },
+    only: { type: 'text', value: '<id,id>', help: 'Run only the workloads whose id holds one of these.' },
+    origin: {
+      type: 'choice',
+      choices: { source: 'serves the source files', dist: 'serves the built artifact in `dist/`' },
+      default: 'source',
+      help: 'What the browser loads.',
+    },
+    out: { type: 'text', value: '<path>', help: 'Write the results to this file.' },
+    baseline: { type: 'text', value: '<path>', help: 'The baseline to compare with, and to update.' },
+    'update-baseline': { type: 'switch', help: 'Record this run as the baseline.' },
+  },
+}));
 
-/**
- * @param {string} name
- * @returns {string[] | undefined}
- */
-function listFlag(name) {
-  const value = flag(name);
-  return value === undefined ? undefined : value.split(',').map((part) => part.trim());
+/** @param {string | undefined} value */
+function parts(value) {
+  return value?.split(',').map((part) => part.trim());
 }
 
 /**
@@ -100,20 +107,17 @@ function listFlag(name) {
  * Serially, always. Two workloads sharing a CPU produce two wrong numbers, and the
  * harness is not slow enough for the parallelism to be worth the loss.
  *
+ * @param {Line<typeof DECLARED>} line
  * @returns {Promise<number>} process exit code
  */
-async function main() {
+async function main(line) {
   /** @type {Mode} */
-  const mode = process.argv.includes('--ci') ? 'ci' : 'local';
-  const app = await selectedApp();
-  const originAdapter = flag('origin') ?? 'source';
-  if (originAdapter !== 'source' && originAdapter !== 'dist') {
-    console.error(`Unknown benchmark origin "${originAdapter}"; use source or dist.`);
-    return 1;
-  }
+  const mode = line.ci ? 'ci' : 'local';
+  const app = await selectedApp(line.app);
+  const originAdapter = line.origin;
   const workloads = selectWorkloads(mode, {
-    suites: listFlag('suite'),
-    only: listFlag('only'),
+    suites: parts(line.suite),
+    only: parts(line.only),
     app: app.name,
     origin: originAdapter,
   });
@@ -125,8 +129,7 @@ async function main() {
 
   /** @type {BudgetFile} */
   const budgets = JSON.parse(await readFile(BUDGETS, 'utf8'));
-  const baselineFlag = flag('baseline');
-  const baselinePath = baselineFlag ?? (originAdapter === 'dist' ? ARTIFACT_BASELINE : BASELINE);
+  const baselinePath = line.baseline ?? (originAdapter === 'dist' ? ARTIFACT_BASELINE : BASELINE);
   const baseline = await readBaseline(baselinePath);
 
   const artifact = originAdapter === 'dist' ? await readArtifactOrigin(app) : undefined;
@@ -318,8 +321,7 @@ async function main() {
         }
       : file;
 
-  const out = flag('out');
-  if (out !== undefined) await writeResults(resolve(out), file);
+  if (line.out !== undefined) await writeResults(resolve(line.out), file);
 
   // A baseline is what every later run is measured against, so it may not be recorded
   // on a machine that was moving while it was measured. The spike lands in one suite's
@@ -327,7 +329,7 @@ async function main() {
   // writes, because a result file is a record of what happened.
   const unstable = unstableReference(calibration, budgets.maxRunSpread);
   let refused = false;
-  if (process.argv.includes('--update-baseline')) {
+  if (line['update-baseline']) {
     if (unstable === null) {
       await writeResults(baselinePath, baselineFile);
       console.log(`  baseline written to ${baselinePath.slice(REPO.length + 1)}\n`);
@@ -384,14 +386,9 @@ async function readArtifactOrigin(app) {
   return {
     report,
     publicDir: join(root, report.public),
-    csp: report.security.csp,
     assets: report.files
       .filter((file) => file.cache === 'immutable' && file.path.startsWith(`${report.public}/`))
       .map((file) => `/${file.path.slice(report.public.length + 1)}`),
-    cache: {
-      immutable: report.cache.immutable,
-      revalidate: report.cache.revalidate,
-    },
   };
 }
 
@@ -644,4 +641,5 @@ async function runInPage(page, module, exportName, args, options) {
   return collected;
 }
 
-process.exitCode = await main();
+const line = commandLine(import.meta, DECLARED);
+if (line !== null) process.exitCode = await main(line);

@@ -9,13 +9,19 @@
  * The library owns the order, and the application supplies hooks for the decisions only
  * it can make. Hooks receive the admitted manifest.
  *
+ * Every step reads the page through one environment, the browser's unless the spec
+ * names another. ADR-0147.
+ *
  * A failure inside a step is rethrown as `ApplicationStartupError` naming the step, with
  * the original error as `cause`, so a blank page points at the step that failed.
  */
 
+import { pageEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { configureI18n } from '@core/localization/i18n.js';
 import { loadManifest, useManifest } from '@core/remotes/mfe.js';
+import { runInScope, scoped, useScopeCarrier } from '@core/foundation/scope.js';
 import { defineTag } from '@core/elements/mount.js';
+import { prepareTakeover } from '@core/elements/takeover.js';
 import { readJson } from '@core/foundation/json.js';
 import { pinned } from '@core/foundation/pins.js';
 import {
@@ -24,7 +30,7 @@ import {
   seedTemplates,
 } from '@core/template/template.js';
 
-/** @import { ApplicationRoot, ApplicationSpec, StartedApplication, StartupStep, StartupStepRun } from '@core/application/types.js' */
+/** @import { ApplicationRoot, ApplicationServer, ApplicationSpec, StartedApplication, StartupStep, StartupStepRun } from '@core/application/types.js' */
 /** @import { AppManifest } from '@core/remotes/types.js' */
 
 /**
@@ -62,7 +68,26 @@ export class ApplicationStartupError extends Error {
 }
 
 /**
+ * Where a renderer outside a browser waits for the application. `cli/server/worker.mjs`
+ * repeats it, because it runs the application's own copy of this module. ADR-0162.
+ */
+const SERVER = Symbol.for('srl.server');
+
+/**
+ * The startup this tab ran last, and whether it is waiting for the application's own
+ * code. One per application scope.
+ */
+const startup = scoped(
+  /** @returns {{ run: Promise<StartedApplication> | null, inHook: boolean }} */
+  () => ({ run: null, inHook: false }),
+);
+
+/**
  * Boot an application.
+ *
+ * `spec.environment` is installed before the first step, so every step and everything
+ * that runs after them reads the page through it. Without one, the installed
+ * environment stays, which is the browser's unless a test installed another.
  *
  * Steps run in this order, and each is skipped when the application doesn't use it.
  *
@@ -84,19 +109,81 @@ export class ApplicationStartupError extends Error {
  * The root module is imported dynamically, because a static import would evaluate
  * before any step runs.
  *
+ * On a server the call hands `spec` to the renderer, which runs these steps once per
+ * request, each in an application scope of its own. The call then never returns there,
+ * because what follows it belongs to a tab. ADR-0162.
+ *
+ * A prerendered page has no handlers until its hosts take over. Its document already holds
+ * what a visitor clicks and types in the meantime, and startup begins to do so for a page
+ * that came without the rules. ADR-0161, ADR-0169.
+ *
  * Every step that runs reports its duration on `steps` and as a `srl:startup:<step>`
  * User Timing measure.
  *
  * @param {ApplicationSpec} spec
  * @returns {Promise<StartedApplication>}
  */
-export async function startApplication(spec) {
+export function startApplication(spec) {
+  const server = /** @type {Partial<Record<symbol, ApplicationServer>>} */ (globalThis)[SERVER];
+  if (server === undefined) {
+    const run = start(spec);
+    startup().run = run;
+
+    // The caller gets a promise of its own. Waiting for `run` elsewhere then never marks
+    // the caller's as handled, and a failed startup still reaches the page's reporters.
+    return run.then((started) => started);
+  }
+
+  server.serve({
+    carry: useScopeCarrier,
+    start: (environment) => runInScope(() => start({ ...spec, environment })),
+  });
+  return new Promise(() => {});
+}
+
+/**
+ * Settles as the tab's `startApplication` call does, or resolves at once when nothing
+ * has called it.
+ *
+ * @returns {Promise<unknown>}
+ * @internal
+ */
+export function startupSettled() {
+  return startup().run ?? Promise.resolve();
+}
+
+/**
+ * Whether startup is waiting for a hook or for the root module.
+ *
+ * A browser can't tell which code makes a call after an `await`, so this answers for
+ * everything that runs in the meantime.
+ *
+ * @returns {boolean}
+ * @internal
+ */
+export function startupInHook() {
+  return startup().inHook;
+}
+
+/**
+ * Run the startup steps in the current scope.
+ *
+ * @param {ApplicationSpec} spec
+ * @returns {Promise<StartedApplication>}
+ */
+async function start(spec) {
   /** @type {StartupStepRun[]} */
   const steps = [];
 
   const { configure, providers, ready, root } = spec;
 
-  if (configure !== undefined) await step('configure', steps, configure);
+  if (spec.environment !== undefined) useEnvironment(spec.environment);
+
+  // `configure` runs inside the caller's own call, so nothing waits without a reason.
+  const loading = pageEnvironment().documentElement === null ? undefined : prepareTakeover();
+  if (loading !== undefined) await loading;
+
+  if (configure !== undefined) await step('configure', steps, () => hook(configure));
 
   const manifest = await step('manifest', steps, async () => {
     const value = spec.manifest ?? (await loadManifest(spec.manifestUrl));
@@ -119,8 +206,10 @@ export async function startApplication(spec) {
 
   await step('locale', steps, () => configureI18n(manifest.i18n));
 
-  if (providers !== undefined) await step('providers', steps, () => providers(manifest));
-  if (ready !== undefined) await step('ready', steps, () => ready(manifest));
+  if (providers !== undefined) {
+    await step('providers', steps, () => hook(() => providers(manifest)));
+  }
+  if (ready !== undefined) await step('ready', steps, () => hook(() => ready(manifest)));
   if (root !== undefined) await step('root', steps, () => defineRoot(root));
 
   return { manifest, steps };
@@ -163,6 +252,36 @@ async function step(name, steps, body) {
 }
 
 /**
+ * Run the application's own code, and record that startup waits for it.
+ *
+ * A body that returns no promise has ended when this call returns. What follows an
+ * unawaited `startApplication` is then never taken for part of `configure`.
+ *
+ * @template T
+ * @param {() => T | Promise<T>} body
+ * @returns {Promise<T>}
+ */
+async function hook(body) {
+  const state = startup();
+  state.inHook = true;
+  try {
+    const result = body();
+    return isPromise(result) ? await result : result;
+  } finally {
+    state.inHook = false;
+  }
+}
+
+/**
+ * @template T
+ * @param {T | Promise<T>} value
+ * @returns {value is Promise<T>}
+ */
+function isPromise(value) {
+  return typeof (/** @type {{ then?: unknown } | null | undefined} */ (value)?.then) === 'function';
+}
+
+/**
  * Fetch the template bundle under its pin and seed the cache.
  *
  * A missing bundle isn't a startup failure. The page still works with one request per
@@ -195,7 +314,11 @@ async function seedTemplateBundle(url) {
  * @returns {Promise<void>}
  */
 async function defineRoot(root) {
-  const tag = await defineTag({ where: 'the application root', tag: root.tag, load: root.load });
+  const tag = await defineTag({
+    where: 'the application root',
+    tag: root.tag,
+    load: () => hook(root.load),
+  });
   if (tag === undefined) {
     throw new Error(
       'The root module named no component. Resolve `load` to the root class, with ' +

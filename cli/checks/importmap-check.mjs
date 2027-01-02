@@ -39,9 +39,10 @@
 
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { join, relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join, relative, sep } from 'node:path';
 
+import { commandLine } from '../commands/index.mjs';
+import { COMMANDS } from '../commands/table.mjs';
 import { error, info, outputFormat, report, warning } from '../diagnostics/index.mjs';
 import { REPO, apps, exists, readText, selectedApp } from '../layout.mjs';
 import {
@@ -92,14 +93,15 @@ function isVendored(url) {
 /**
  * The applications to check, which is the one named or every one in the repository.
  *
- * `--app` is optional here and required nowhere else, because this check is cheap and
- * reads nothing it could damage. A repository with two applications wants both
- * checked by default, where a build wants to be told which one.
+ * The name is optional, because this check is cheap and reads nothing it could damage. A
+ * repository with two applications wants both checked by default, where a build wants to be
+ * told which one.
  *
+ * @param {string | undefined} requested
  * @returns {Promise<{ selected: Array<{ name: string, dir: string }>, diagnostics: Diagnostic[] }>}
  */
-async function selection() {
-  if (process.argv.includes('--app')) return { selected: [await selectedApp()], diagnostics: [] };
+async function selection(requested) {
+  if (requested !== undefined) return { selected: [await selectedApp(requested)], diagnostics: [] };
   const all = await apps();
   if (all.length === 0) {
     return {
@@ -312,9 +314,9 @@ async function checkApplication(app, fragment) {
 /**
  * Check the given applications against the installed library.
  *
- * `apps` defaults to the applications the command line selects.
+ * `apps` defaults to the one `app` names, and to every application without it.
  *
- * @param {{ apps?: Array<{ name: string, dir: string }> }} [options]
+ * @param {{ app?: string | undefined, apps?: Array<{ name: string, dir: string }> }} [options]
  * @returns {Promise<Diagnostic[]>}
  */
 export async function checkImportMaps(options = {}) {
@@ -331,7 +333,7 @@ export async function checkImportMaps(options = {}) {
   }
 
   const { selected, diagnostics } =
-    options.apps === undefined ? await selection() : { selected: options.apps, diagnostics: [] };
+    options.apps === undefined ? await selection(options.app) : { selected: options.apps, diagnostics: [] };
   /** @type {Diagnostic[]} */
   const found = [...diagnostics];
   for (const app of selected) found.push(...(await checkApplication(app, fragment)));
@@ -343,13 +345,14 @@ export async function checkImportMaps(options = {}) {
  * Guarded, so importing this module stays free of output and exit codes.
  */
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-) {
+const line = commandLine(import.meta, {
+  summary: 'Compare each import map with the installed library.',
+  flags: { app: COMMANDS.check.flags.app, json: COMMANDS.check.flags.json },
+});
+if (line !== null) {
   process.exit(
-    report(await checkImportMaps(), {
-      format: outputFormat(),
+    report(await checkImportMaps({ app: line.app }), {
+      format: outputFormat(line),
       summary: 'Every import map matches the installed library.',
     }),
   );

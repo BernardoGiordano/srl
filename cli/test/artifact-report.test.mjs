@@ -7,136 +7,18 @@ import test from 'node:test';
 import {
   PUBLIC,
   REPORT,
+  documentPath,
   entryChain,
+  fallbackDocument,
   isRemoteReport,
   parseReport,
+  publicUrl,
   readReport,
   writeReport,
 } from '../delivery/artifact-report.mjs';
+import { IMPORT_MAP_HASH, prerenderedReport, remoteReport, shellReport } from './support/artifact-report-fixture.mjs';
 
 /** @import { RemoteArtifactReport, ShellArtifactReport } from '../delivery/artifact-report.mjs' */
-
-/**
- * The contract, stated rather than built. Every assertion below is about the shape of
- * one document, which is what the module's interface buys. Without it the artifact
- * report is checkable only by running Vite over a real application and reading what
- * came out.
- */
-const IMPORT_MAP_HASH = 'sha256-3q2+7w==';
-
-/** @returns {ShellArtifactReport} */
-function shellReport() {
-  return /** @type {ShellArtifactReport} */ ({
-    version: 1,
-    experimental: true,
-    root: '.',
-    public: PUBLIC,
-    app: 'example',
-    release: { commit: 'a'.repeat(40), sourceDateEpoch: 0 },
-    target: 'es2022',
-    cache: {
-      immutable: 'public, max-age=31536000, immutable',
-      revalidate: 'private, no-cache',
-      metadata: null,
-    },
-    entry: 'assets/entry-abcd1234.js',
-    chunks: [
-      {
-        path: 'assets/entry-abcd1234.js',
-        entry: true,
-        dynamicEntry: false,
-        facade: 'example/src/main.js',
-        imports: ['assets/shared/core-abcd1234.js'],
-        dynamicImports: [],
-        modules: ['example/src/main.js'],
-      },
-      {
-        path: 'assets/shared/core-abcd1234.js',
-        entry: false,
-        dynamicEntry: false,
-        facade: null,
-        imports: [],
-        dynamicImports: [],
-        modules: ['source/lib/core/index.js'],
-      },
-    ],
-    chain: {
-      depth: 2,
-      path: ['assets/entry-abcd1234.js', 'assets/shared/core-abcd1234.js'],
-    },
-    shared: { '@core/': '/assets/shared/core-abcd1234.js' },
-    remotes: [],
-    security: {
-      importMap: { source: '{"imports":{}}', sha256: IMPORT_MAP_HASH },
-      pins: [{ path: 'assets/entry-abcd1234.js', integrity: `sha384-${'A'.repeat(64)}` }],
-      csp: `script-src 'self' '${IMPORT_MAP_HASH}'`,
-    },
-    templates: {
-      delivery: 'split',
-      bundle: null,
-      url: null,
-      count: 1,
-      bytes: 12,
-      files: ['assets/templates/app-root-0123456789abcdef.html'],
-    },
-    files: [
-      {
-        path: `${PUBLIC}/index.html`,
-        cache: 'revalidate',
-        bytes: 10,
-        gzip: 8,
-        brotli: 7,
-        sha256: 'b'.repeat(64),
-      },
-    ],
-    totals: { files: 1, bytes: 10, gzip: 8, brotli: 7 },
-  });
-}
-
-/** @returns {RemoteArtifactReport} */
-function remoteReport() {
-  const base = '/remotes/billing/0000000000000000000000000000000000000000/';
-  const url = `${base}assets/remote-entry-abcd1234.js`;
-  const shell = shellReport();
-  return /** @type {RemoteArtifactReport} */ ({
-    version: 1,
-    kind: 'remote',
-    experimental: true,
-    root: '.',
-    public: PUBLIC,
-    base,
-    app: 'example',
-    name: 'billing',
-    release: shell.release,
-    target: shell.target,
-    cache: shell.cache,
-    entry: 'assets/remote-entry-abcd1234.js',
-    chunks: [
-      {
-        path: 'assets/remote-entry-abcd1234.js',
-        entry: true,
-        dynamicEntry: false,
-        facade: 'example/remotes/billing/main.js',
-        imports: [],
-        dynamicImports: [],
-        modules: ['example/remotes/billing/main.js'],
-      },
-    ],
-    chain: { depth: 1, path: ['assets/remote-entry-abcd1234.js'] },
-    remote: {
-      name: 'billing',
-      url,
-      integrity: `sha384-${'A'.repeat(64)}`,
-      assets: [{ type: 'module', url, integrity: `sha384-${'A'.repeat(64)}` }],
-      shared: ['@core/'],
-      locales: [`${base}i18n/{locale}.json`],
-      templateFiles: [`${base}assets/templates/ui-card-abcd1234abcd1234.html`],
-    },
-    templates: shell.templates,
-    files: shell.files,
-    totals: shell.totals,
-  });
-}
 
 /** @param {ShellArtifactReport | RemoteArtifactReport} report */
 function serialize(report) {
@@ -167,7 +49,7 @@ void test('a shell and a Remote report are told apart by kind alone', () => {
 void test('a report the module cannot name is refused, and says which field', () => {
   /** @type {Array<[string, (report: Record<string, unknown>) => void, RegExp]>} */
   const cases = [
-    ['version', (report) => (report.version = 2), /unsupported report version/u],
+    ['version', (report) => delete report.version, /unsupported report version undefined/u],
     ['app', (report) => (report.app = 'Example'), /app must be a package-safe name/u],
     ['public', (report) => (report.public = 'www'), /browser root must be/u],
     [
@@ -251,6 +133,79 @@ void test('a report the module cannot name is refused, and says which field', ()
     corrupt(report);
     assert.throws(() => parseReport(JSON.stringify(report), 'shell'), expected, label);
   }
+});
+
+void test('a report of another version says which one it is and what to do', () => {
+  // What 1.2 wrote for a shell, which had no list of documents.
+  const { documents: _documents, ...shell } = shellReport();
+  const remote = remoteReport();
+  const older =
+    /report version 1 is too old\. srl 1\.3 and later need version 2, so build this (artifact|Remote) again with the @srljs\/cli you run now\.$/u;
+  const newer =
+    /report version 3 is newer than version 2, which this @srljs\/cli reads\. Upgrade @srljs\/cli, or build this (artifact|Remote) again\.$/u;
+
+  /** @type {Array<[object, string, RegExp, string]>} */
+  const cases = [
+    [{ ...shell, version: 1 }, 'dist/web/artifact.json', older, 'artifact'],
+    [{ ...remote, version: 1 }, 'dist/billing/artifact.json', older, 'Remote'],
+    [{ ...shellReport(), version: 3 }, 'dist/web/artifact.json', newer, 'artifact'],
+    [{ ...remote, version: 3 }, 'dist/billing/artifact.json', newer, 'Remote'],
+  ];
+  for (const [report, where, expected, subject] of cases) {
+    assert.throws(
+      () => parseReport(JSON.stringify(report), where),
+      (error) =>
+        error instanceof Error &&
+        error.message.startsWith(`artifact-report: ${where}: `) &&
+        expected.exec(error.message)?.[1] === subject,
+      `${subject} ${where}`,
+    );
+  }
+});
+
+void test("a release's report is told apart from an old artifact's", () => {
+  // release.json counts its own versions, and building again can't change its number.
+  const release = { version: 1, kind: 'remote', name: 'billing', public: { directory: PUBLIC }, files: [] };
+  assert.throws(
+    () => parseReport(JSON.stringify(release), 'release/release.json'),
+    /release\/release\.json: this is a release's report, not an artifact's\.$/u,
+  );
+});
+
+void test('a report names its documents, and a document sits where its route is served', () => {
+  const report = parseReport(serialize(prerenderedReport()), 'prerendered');
+  assert.ok(!isRemoteReport(report));
+  assert.equal(fallbackDocument(report).path, `${PUBLIC}/index.csr.html`);
+  assert.deepEqual(
+    report.documents.map((document) => publicUrl(document.path)),
+    ['/index.csr.html', '/index.html', '/login/index.html'],
+  );
+  assert.equal(documentPath('/login'), `${PUBLIC}/login/index.html`);
+});
+
+void test('a document list the hosts could not serve is refused', () => {
+  /** @type {Array<[string, (documents: Array<Record<string, unknown>>) => void, RegExp]>} */
+  const cases = [
+    ['no fallback', (documents) => documents.shift(), /exactly one document is the fallback; saw 0/u],
+    ['two fallbacks', (documents) => documents.push({ ...documents[0] }), /exactly one document is the fallback; saw 2/u],
+    ['a fallback that answers a route', (documents) => (documents[1] = { ...documents[1], fallback: true }), /the fallback must be public\/index\.csr\.html, with no route/u],
+    ['a home page nobody answers', (documents) => documents.splice(1, 1), /no document answers \/\./u],
+    ['a path its route does not name', (documents) => (documents[2] = { ...documents[2], route: '/signin' }), /the document for \/signin must be public\/signin\/index\.html/u],
+    ['a duplicate route', (documents) => documents.push({ ...documents[2] }), /two documents answer \/login/u],
+    ['a route with a trailing slash', (documents) => (documents[2] = { ...documents[2], route: '/login/' }), /is not a plain path/u],
+    ['a route that climbs', (documents) => (documents[2] = { ...documents[2], route: '/..' }), /is not a plain path/u],
+    ['a route under /assets/', (documents) => (documents[2] = { ...documents[2], route: '/assets' }), /outside \/assets\//u],
+    ['a document the inventory lacks', (documents) => (documents[2] = { path: `${PUBLIC}/about/index.html`, route: '/about', fallback: false }), /is not a revalidated file in the inventory/u],
+  ];
+  for (const [name, mutate, message] of cases) {
+    const report = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prerenderedReport()));
+    mutate(/** @type {Array<Record<string, unknown>>} */ (report.documents));
+    assert.throws(() => parseReport(JSON.stringify(report), name), message, name);
+  }
+
+  const missing = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (shellReport()));
+  delete missing.documents;
+  assert.throws(() => parseReport(JSON.stringify(missing), 'missing'), /documents must be an array/u);
 });
 
 void test('a CSP that does not admit its own import map is refused', () => {

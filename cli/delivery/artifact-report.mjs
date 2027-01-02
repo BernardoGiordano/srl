@@ -30,11 +30,31 @@ import { join } from 'node:path';
 export const REPORT = 'artifact.json';
 
 /**
+ * The version every report carries. It moves when the shape does, so a tool that meets
+ * another version can name it instead of failing on a field. ADR-0074.
+ */
+export const REPORT_VERSION = 2;
+
+/**
  * The one directory inside an artifact a web server is pointed at. Everything else
  * an artifact carries, such as the report and the licence file, stays behind the
  * origin.
  */
 export const PUBLIC = 'public';
+
+/**
+ * The fallback of every shell artifact. A host rewrites a navigation no file answers to
+ * `/index.csr.html`. ADR-0158.
+ *
+ * @type {FallbackDocument}
+ */
+export const FALLBACK = Object.freeze({ path: `${PUBLIC}/index.csr.html`, route: null, fallback: true });
+
+/**
+ * The `Cache-Control` of a page rendered for one request. It follows who asks, so no cache
+ * may keep it, and no file of the report holds it. ADR-0162.
+ */
+export const RENDERED_CACHE = 'private, no-store';
 
 /** How long a served file may be cached, by class. `metadata` is never served. */
 const CACHE_CLASSES = new Set(['immutable', 'revalidate', 'metadata']);
@@ -85,6 +105,21 @@ const INLINE_HASH = /^sha256-[A-Za-z0-9+/]+={0,2}$/u;
  * templates, locale files, the stylesheet and the probe alike. ADR-0129.
  * @typedef {{ importMap: { source: string, sha256: string }, pins: Array<{ path: string, integrity: string }>, csp: string }} ArtifactSecurity
  *
+ * A document that answers one URL. `path` is its inventory path and `route` the URL. A
+ * document sits where a plain static host's directory index finds it, so `/` is
+ * `public/index.html` and `/login` is `public/login/index.html`. `listedBy` is the pattern
+ * of the route that listed the page, and a document that is on no list has none.
+ * ADR-0167.
+ * @typedef {{ path: string, route: string, fallback: false, listedBy?: string }} RouteDocument
+ *
+ * The document that answers every navigation no file names, which is the history
+ * fallback. It has a file of its own and no route. ADR-0158.
+ * @typedef {{ path: string, route: null, fallback: true }} FallbackDocument
+ *
+ * One HTML document the artifact serves. Every document carries the import map
+ * `security` describes, so one CSP admits them all. ADR-0144.
+ * @typedef {RouteDocument | FallbackDocument} ArtifactDocument
+ *
  * What a Remote publishes about itself, which is the transport half of a manifest
  * entry and the same declaration the runtime admits rather than a second copy of it.
  * Access policy stays in the shell's manifest and is never read from a Remote's own
@@ -97,7 +132,7 @@ const INLINE_HASH = /^sha256-[A-Za-z0-9+/]+={0,2}$/u;
  * The facts both artifact reports carry.
  *
  * @typedef {{
- *   version: 1,
+ *   version: typeof REPORT_VERSION,
  *   experimental?: boolean,
  *   root: string,
  *   public: string,
@@ -120,6 +155,7 @@ const INLINE_HASH = /^sha256-[A-Za-z0-9+/]+={0,2}$/u;
  *
  * @typedef {ArtifactReportBase & {
  *   kind?: undefined,
+ *   documents: ArtifactDocument[],
  *   shared: Record<string, string>,
  *   remotes: AppManifest['remotes'],
  *   security: ArtifactSecurity,
@@ -210,6 +246,69 @@ export function isRemoteReport(report) {
 }
 
 /**
+ * The document that answers a navigation no file names.
+ *
+ * @param {{ documents: ReadonlyArray<ArtifactDocument> }} report
+ * @returns {FallbackDocument}
+ */
+export function fallbackDocument(report) {
+  const document = report.documents.find((entry) => entry.fallback === true);
+  if (document === undefined) throw new Error('artifact-report: the report names no fallback document.');
+  return document;
+}
+
+/**
+ * Where the report's documents sit under a served directory, for an origin that
+ * serves `public/` from `publicDir`.
+ *
+ * @param {string} publicDir
+ * @param {{ documents: ReadonlyArray<ArtifactDocument> }} report
+ * @returns {{ files: string[], fallback: string }} absolute paths, the fallback among them
+ */
+export function documentFiles(publicDir, report) {
+  return {
+    files: report.documents.map((document) => join(publicDir, publicUrl(document.path))),
+    fallback: join(publicDir, publicUrl(fallbackDocument(report).path)),
+  };
+}
+
+/**
+ * The URL path a browser fetches an artifact file at, for a file under `public/`.
+ *
+ * @param {string} path an inventory path such as `public/index.html`
+ * @returns {string} such as `/index.html`
+ */
+export function publicUrl(path) {
+  if (!path.startsWith(`${PUBLIC}/`)) throw new Error(`artifact-report: ${path} is not served.`);
+  return path.slice(PUBLIC.length);
+}
+
+/**
+ * Whether a document may answer `route`. A route is `/` or a plain path whose
+ * segments follow the name rule, outside `/assets/`. ADR-0144.
+ *
+ * @param {string} route
+ * @returns {boolean}
+ */
+export function isDocumentRoute(route) {
+  if (route === '/') return true;
+  const segments = route.split('/').slice(1);
+  return (
+    route.startsWith('/') && segments.every((segment) => NAME.test(segment)) && segments[0] !== 'assets'
+  );
+}
+
+/**
+ * The inventory path of the document that answers `route`.
+ *
+ * @param {string} route
+ * @returns {string}
+ */
+export function documentPath(route) {
+  return route === '/' ? `${PUBLIC}/index.html` : `${PUBLIC}${route}/index.html`;
+}
+
+/**
  * The report as a value nothing downstream can edit in place. A release, a
  * composition and a benchmark all hold the same object; one of them mutating it
  * would be a bug none of the three could see.
@@ -236,9 +335,7 @@ export function freezeReport(value) {
  */
 function admitReport(value, where) {
   const report = record(value, where, 'report');
-  if (report.version !== 1) {
-    refuse(where, `unsupported report version ${JSON.stringify(report.version)}.`);
-  }
+  admitVersion(report, where);
   if (report.experimental !== undefined && typeof report.experimental !== 'boolean') {
     refuse(where, 'experimental must be a boolean when present.');
   }
@@ -269,6 +366,36 @@ function admitReport(value, where) {
   return /** @type {ArtifactReport} */ (/** @type {unknown} */ (report));
 }
 
+/**
+ * A `release.json` counts its own versions, so it is refused before its number is read.
+ * Its `public` is an object, where an artifact's is a path.
+ *
+ * @param {Record<string, unknown>} report
+ * @param {string} where
+ */
+function admitVersion({ version, kind, public: root }, where) {
+  if (version === REPORT_VERSION) return;
+  if (typeof root === 'object' && root !== null) {
+    refuse(where, "this is a release's report, not an artifact's.");
+  }
+  if (!Number.isSafeInteger(version)) {
+    refuse(where, `unsupported report version ${JSON.stringify(version)}.`);
+  }
+  const subject = kind === 'remote' ? 'Remote' : 'artifact';
+  if (Number(version) < REPORT_VERSION) {
+    refuse(
+      where,
+      `report version ${String(version)} is too old. srl 1.3 and later need version ` +
+        `${String(REPORT_VERSION)}, so build this ${subject} again with the @srljs/cli you run now.`,
+    );
+  }
+  refuse(
+    where,
+    `report version ${String(version)} is newer than version ${String(REPORT_VERSION)}, which this ` +
+      `@srljs/cli reads. Upgrade @srljs/cli, or build this ${subject} again.`,
+  );
+}
+
 /** @param {Record<string, unknown>} report @param {string} where */
 function admitShell(report, where) {
   const shared = record(report.shared, where, 'shared');
@@ -285,7 +412,51 @@ function admitShell(report, where) {
     text(entry.mount, where, `remote ${String(entry.name)} mount`);
     admitAssets(entry.assets, where, String(entry.name));
   }
+  admitDocuments(report.documents, report.files, where);
   admitSecurity(report.security, where);
+}
+
+/**
+ * Each route's document sits where its route says, so a static host serves it with no
+ * configuration beyond its directory index. `/` always has one, because a host answers
+ * it from `index.html` whatever its rewrite rule names. Exactly one document is the
+ * fallback, and it has no route.
+ *
+ * @param {unknown} value @param {unknown} files @param {string} where
+ */
+function admitDocuments(value, files, where) {
+  const inventory = new Map(
+    /** @type {ArtifactFile[]} */ (files).map((file) => [file.path, file.cache]),
+  );
+  const routes = new Set();
+  let fallbacks = 0;
+  for (const document of list(value, where, 'documents')) {
+    const entry = record(document, where, 'document');
+    const path = text(entry.path, where, 'document path');
+    if (typeof entry.fallback !== 'boolean') refuse(where, `document ${path} must say whether it is the fallback.`);
+    if (inventory.get(path) !== 'revalidate') {
+      refuse(where, `document ${path} is not a revalidated file in the inventory.`);
+    }
+    if (entry.fallback) {
+      if (path !== FALLBACK.path || entry.route !== null) {
+        refuse(where, `the fallback must be ${FALLBACK.path}, with no route.`);
+      }
+      fallbacks += 1;
+      continue;
+    }
+    const route = text(entry.route, where, 'document route');
+    if (entry.listedBy !== undefined) text(entry.listedBy, where, `list of ${route}`);
+    if (!isDocumentRoute(route)) {
+      refuse(where, `document route ${route} is not a plain path outside /assets/.`);
+    }
+    if (routes.has(route)) refuse(where, `two documents answer ${route}.`);
+    routes.add(route);
+    if (path !== documentPath(route)) {
+      refuse(where, `the document for ${route} must be ${documentPath(route)}.`);
+    }
+  }
+  if (fallbacks !== 1) refuse(where, `exactly one document is the fallback; saw ${String(fallbacks)}.`);
+  if (!routes.has('/')) refuse(where, 'no document answers /.');
 }
 
 /** @param {Record<string, unknown>} report @param {string} where */
@@ -457,6 +628,20 @@ export function entryChain(entry, chunks) {
   return { depth: path.length, path };
 }
 
+/** What a rendered page needs beyond the library, which its document runs ahead of the entry. */
+const CARRIED_MODULE = '/lib/core/elements/carried.js';
+
+/**
+ * The chunk that holds those rules, or undefined when the library the build used has none.
+ * Only a rendered document names it, because no other page has a use for it. ADR-0169.
+ *
+ * @param {ReadonlyArray<Pick<ArtifactChunk, 'path' | 'facade'>>} chunks
+ * @returns {string | undefined}
+ */
+export function carriedChunk(chunks) {
+  return chunks.find(({ facade }) => facade?.endsWith(CARRIED_MODULE))?.path;
+}
+
 /**
  * Every chunk the entry document has already started transferring by the time the
  * application's first module runs.
@@ -465,7 +650,8 @@ export function entryChain(entry, chunks) {
  * which is the root module `startApplication`'s last step always reaches, and their
  * static closures. Route chunks are dynamic imports of the root rather than of the
  * entry, so they stay outside it, because which route a visitor lands on is not a
- * build fact.
+ * build fact. The rules for a rendered page stay outside it too, wherever the bundler
+ * put the library that asks for them.
  *
  * Three consumers state this rule the same way, which is why it is here and not in
  * any one of them. `entryHints` names these chunks in the document, `groupTemplates`
@@ -474,7 +660,7 @@ export function entryChain(entry, chunks) {
  * fourth chance for the three to disagree about it.
  *
  * @param {string} entry
- * @param {ReadonlyArray<Pick<ArtifactChunk, 'path' | 'imports' | 'dynamicImports'>>} chunks
+ * @param {ReadonlyArray<Pick<ArtifactChunk, 'path' | 'facade' | 'imports' | 'dynamicImports'>>} chunks
  * @returns {string[]} sorted, and including `entry` itself when the graph names it
  */
 export function entryClosure(entry, chunks) {
@@ -483,7 +669,8 @@ export function entryClosure(entry, chunks) {
   if (root === undefined) return [];
 
   const reached = new Set([entry]);
-  const queue = [...root.imports, ...root.dynamicImports];
+  const carried = carriedChunk(chunks);
+  const queue = [...root.imports, ...root.dynamicImports.filter((path) => path !== carried)];
   while (queue.length > 0) {
     const path = /** @type {string} */ (queue.shift());
     if (reached.has(path)) continue;

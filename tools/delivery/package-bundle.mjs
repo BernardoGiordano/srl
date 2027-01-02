@@ -24,6 +24,10 @@
  * `defineComponent` for a tag would throw against a registry the first one filled. One
  * copy is a correctness requirement rather than a size optimisation.
  *
+ * A module the manifest lists under `deferred` is the exception to one file. The core
+ * loads it with `import()`, so it is emitted beside the bundle, minified and not, and only
+ * a page that needs it fetches it. ADR-0169.
+ *
  * The members are walked rather than listed, so a layer added once reaches this
  * consumer too, which is ADR-0033's guarantee and nothing here weakens it. What each
  * member contributes is the member's own answer, and an export marked `@internal`
@@ -61,6 +65,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { build as viteBuild } from 'vite';
 import ts from 'typescript';
 
+import { commandLine } from '../../cli/commands/index.mjs';
 import { minifyTemplate } from '../../cli/delivery/template-html.mjs';
 import { REPO, exists, walk } from '../../cli/layout.mjs';
 import { barrelSource, declarationBarrelSource } from '../../cli/package/door.mjs';
@@ -325,6 +330,7 @@ async function emit(bundle, entrySource, minify, into) {
   const fileName = `${bundle.name}${suffix}.js`;
   const inherited = bundle.extends === undefined ? '' : `./${bundle.extends}${suffix}.js`;
   const templates = inlineTemplates(bundle.name, bundle.roots);
+  const deferred = bundle.deferred.map((file) => deferredFile(bundle, file, suffix));
 
   await viteBuild({
     appType: 'custom',
@@ -354,20 +360,37 @@ async function emit(bundle, entrySource, minify, into) {
         input: entry,
         external: EXTERNAL,
         preserveEntrySignatures: 'strict',
-        output: { format: 'es', entryFileNames: fileName },
+        output: {
+          format: 'es',
+          entryFileNames: fileName,
+          chunkFileNames: (chunk) => deferredFile(bundle, chunk.facadeModuleId ?? chunk.name, suffix),
+        },
       },
     },
   });
 
   const written = join(into, fileName);
   const text = await readFile(written, 'utf8');
-  assertSelfContained(fileName, text, inherited);
+  assertSelfContained(fileName, text, [inherited, ...deferred.map((name) => `./${name}`)]);
+  for (const name of deferred) assertSelfContained(name, await readFile(join(into, name), 'utf8'), []);
   if (inherited !== '') {
     await assertInheritedNames(fileName, text, inherited, into);
   }
   return `  ok   ${fileName.padEnd(24)} ${String(text.length).padStart(8)} bytes${
     templates.count() === 0 ? '' : `, ${String(templates.count())} template(s) inlined`
   }`;
+}
+
+/**
+ * The name of the file that holds one deferred module.
+ *
+ * @param {import('../../cli/package/interface.mjs').PackageBundle} bundle
+ * @param {string} module
+ * @param {string} suffix
+ * @returns {string}
+ */
+function deferredFile(bundle, module, suffix) {
+  return `${bundle.name}-${basename(module, '.js')}${suffix}.js`;
 }
 
 /**
@@ -380,10 +403,10 @@ async function emit(bundle, entrySource, minify, into) {
  *
  * @param {string} fileName
  * @param {string} text
- * @param {string} inherited The one sibling import this bundle is allowed, if any.
+ * @param {readonly string[]} siblings The files beside it that this one may import.
  */
-function assertSelfContained(fileName, text, inherited) {
-  const allowed = new Set([...EXTERNAL, ...(inherited === '' ? [] : [inherited])]);
+function assertSelfContained(fileName, text, siblings) {
+  const allowed = new Set([...EXTERNAL, ...siblings]);
   /** @type {Set<string>} */
   const leaked = new Set();
 
@@ -901,17 +924,24 @@ export async function buildPackageBundles({ into = DIST } = {}) {
 /** Every emitted module, relative to the package: the pair `exports` names, minified and not. */
 export const BUNDLE_FILES = BUNDLES.flatMap((bundle) => [bundle.file, bundle.minified]);
 
+/** The modules a bundle loads on demand, each as the same pair. */
+export const DEFERRED_FILES = BUNDLES.flatMap((bundle) =>
+  bundle.deferred.flatMap((file) => ['', '.min'].map((suffix) => `dist/${deferredFile(bundle, file, suffix)}`)),
+);
+
 /** The declaration beside each of them, which is what a `types` condition resolves to. */
 export const BUNDLE_DECLARATIONS = BUNDLES.flatMap((bundle) => [
   bundle.declaration,
   bundle.minifiedDeclaration,
 ]);
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const check = process.argv.includes('--check');
-
-  if (check) {
-    const published = [...BUNDLE_FILES, ...BUNDLE_DECLARATIONS];
+const line = commandLine(import.meta, {
+  summary: 'Write the bundles both packages publish, and their declarations.',
+  flags: { check: { type: 'switch', help: 'Write nothing, and fail when one is missing.' } },
+});
+if (line !== null) {
+  if (line.check) {
+    const published = [...BUNDLE_FILES, ...DEFERRED_FILES, ...BUNDLE_DECLARATIONS];
     const missing = [];
     for (const file of published) if (!(await exists(join(PACKAGE, file)))) missing.push(file);
     if (missing.length > 0) {

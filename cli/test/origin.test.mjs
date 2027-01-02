@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -140,11 +141,95 @@ void test('a mount serves its file, typed by extension', async () => {
   });
 });
 
-void test('a traversal is 403 and a malformed escape is not a 500', async () => {
-  await withFixture(async ({ mounts }) => {
+void test('a traversal is 403, and a name no file can have is 400 or the fallback', async () => {
+  await withFixture(async ({ mounts, appDir }) => {
+    await withOrigin({ mounts, fallback: join(appDir, 'index.html') }, async (url) => {
+      assert.equal((await fetch(`${url}/lib/..%2f..%2fsecret.txt`, NAVIGATION)).status, 403);
+      for (const path of ['/lib/%zz', '/posts/%E0%A4%A', '/posts/a%00b']) {
+        assert.equal((await fetch(`${url}${path}`)).status, 400, path);
+
+        // A browser opens such a URL, so the application says what it is.
+        const opened = await fetch(`${url}${path}`, NAVIGATION);
+        assert.equal(opened.status, 200, path);
+        assert.match(await opened.text(), /application/u, path);
+      }
+    });
+  });
+});
+
+/**
+ * What the origin answers to a request written byte by byte, for a target `fetch` would
+ * change on the way.
+ *
+ * @param {string} url
+ * @param {string} target
+ * @param {string} [headers] more header lines, each ending in CRLF
+ * @returns {Promise<{ status: number, body: string }>}
+ */
+function ask(url, target, headers = '') {
+  return new Promise((done, failed) => {
+    const { hostname, port } = new URL(url);
+    const socket = connect(Number(port), hostname, () => {
+      socket.write(`GET ${target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n${headers}\r\n`);
+    });
+    let answer = '';
+    socket.on('data', (chunk) => { answer += String(chunk); });
+    socket.on('error', failed);
+    socket.on('close', () => {
+      const [head = '', body = ''] = answer.split('\r\n\r\n');
+      done({ status: Number(head.split(' ')[1]), body });
+    });
+  });
+}
+
+void test('a target is a path whatever it starts with, and a whole URL gives its path', async () => {
+  await withFixture(async ({ mounts, appDir }) => {
+    /** @type {string[]} */
+    const routed = [];
+    const route = (/** @type {unknown} */ _request, /** @type {unknown} */ _response, /** @type {URL} */ url) => {
+      routed.push(url.pathname);
+      return false;
+    };
+    await withOrigin({ mounts, route, fallback: join(appDir, 'index.html') }, async (url) => {
+      // A URL parser reads `host` as a host here, and would answer with /main.js.
+      assert.equal((await ask(url, '//host/main.js')).status, 404);
+      assert.equal((await ask(url, '//[')).body, '<!doctype html><body>application</body>\n');
+      assert.deepEqual(routed, ['//host/main.js', '//[']);
+
+      assert.deepEqual(await ask(url, 'http://other.example/main.js?v=1'), {
+        status: 200,
+        body: 'export const main = 1;\n',
+      });
+      for (const target of ['*', 'mailto:main.js', 'http://']) {
+        assert.equal((await ask(url, target)).status, 400, target);
+      }
+    });
+  });
+});
+
+void test('a browser that hangs up mid-file closes the file', async () => {
+  const downloads = 20;
+  const openFiles = async () => (await readdir('/dev/fd')).length;
+  await withFixture(async ({ mounts, appDir }) => {
+    await writeFile(join(appDir, 'large.bin'), Buffer.alloc(4_000_000));
     await withOrigin({ mounts }, async (url) => {
-      assert.equal((await fetch(`${url}/lib/..%2f..%2fsecret.txt`)).status, 403);
-      assert.equal((await fetch(`${url}/lib/%zz`)).status, 403);
+      const { hostname, port } = new URL(url);
+      const before = await openFiles();
+      for (let count = 0; count < downloads; count += 1) {
+        await new Promise((done, failed) => {
+          const socket = connect(Number(port), hostname, () => {
+            socket.write('GET /large.bin HTTP/1.1\r\nHost: localhost\r\n\r\n');
+          });
+          socket.once('data', () => { socket.destroy(); });
+          socket.on('error', failed).on('close', done);
+        });
+      }
+      let open = await openFiles();
+      for (let waited = 0; open >= before + downloads && waited < 2000; waited += 20) {
+        await new Promise((done) => { setTimeout(done, 20); });
+        open = await openFiles();
+      }
+      assert.ok(open < before + downloads, `${String(open - before)} files are still open`);
     });
   });
 });
@@ -173,7 +258,66 @@ void test('the history fallback answers navigations and nothing else', async () 
 
       // And a fetch of a missing endpoint must not be handed a page either.
       assert.equal((await fetch(`${url}/orders/42`)).status, 404);
+
+      // A dot names no file type by itself, and a type is one this origin serves.
+      assert.equal((await fetch(`${url}/releases/1.3`, NAVIGATION)).status, 200);
+      assert.equal((await fetch(`${url}/gone.HTML`, NAVIGATION)).status, 404);
+
+      // A link preview asks for anything and marks nothing. A program after a well-known
+      // URI needs to hear that it isn't there.
+      assert.match((await ask(url, '/orders/42')).body, /application/u);
+      assert.match((await ask(url, '/orders/42', 'Accept: */*\r\n')).body, /application/u);
+      assert.equal((await ask(url, '/orders/42', 'Accept: application/json\r\n')).status, 404);
+      assert.equal((await ask(url, '/.well-known/change-password')).status, 404);
     });
+  });
+});
+
+void test('a fallback can answer the navigation itself, and sees no other request', async () => {
+  await withFixture(async ({ mounts }) => {
+    /** @type {string[]} */
+    const answered = [];
+    /** @type {import('../origin/types.js').OriginOptions['fallback']} */
+    const fallback = (_request, response, url) => {
+      answered.push(`${url.pathname}${url.search}`);
+      response.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' }).end('a page of its own');
+    };
+    await withOrigin({ mounts, fallback }, async (url) => {
+      const page = await fetch(`${url}/orders/42?tab=2`, NAVIGATION);
+      assert.deepEqual([page.status, await page.text()], [404, 'a page of its own']);
+      assert.match(await (await fetch(`${url}/`, NAVIGATION)).text(), /application/u);
+      assert.equal(await (await fetch(`${url}/src/gone.js`, NAVIGATION)).text(), 'Not found');
+      assert.deepEqual(answered, ['/orders/42?tab=2']);
+    });
+  });
+});
+
+void test('a closing origin lets the answers under way end, for as long as it says', async () => {
+  await withFixture(async ({ mounts }) => {
+    /** @param {number} grace */
+    const closeDuring = async (grace) => {
+      const origin = await serveOrigin(
+        {
+          mounts,
+          route: (_request, response, url) => {
+            if (url.pathname !== '/slow') return false;
+            response.writeHead(200, { 'Content-Type': 'text/plain' }).write('first ');
+            setTimeout(() => response.end('last'), 150);
+            return true;
+          },
+        },
+        { grace },
+      );
+      const answer = await fetch(`${origin.url}/slow`);
+      const body = answer.text().then((text) => text, () => 'cut');
+      const started = Date.now();
+      await origin.close();
+      return { body: await body, took: Date.now() - started };
+    };
+    const patient = await closeDuring(5_000);
+    assert.equal(patient.body, 'first last');
+    assert.ok(patient.took < 2_000, 'it closes once the answer ends');
+    assert.equal((await closeDuring(0)).body, 'cut');
   });
 });
 

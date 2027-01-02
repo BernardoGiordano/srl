@@ -75,8 +75,8 @@ omits it is a blank page whose only symptom is a module-resolution error.
 
 **One bin**, `srl`, dispatching to modules that each still run by path. It rewrites
 `process.argv` and imports the target rather than spawning: one process, and an error keeps
-the stack of the tool that threw. Every tool already parses its own arguments and owns its
-own exit code, so the bin adds a name and not a layer.
+the stack of the tool that threw. Each tool owns its exit code. What it takes is declared in
+one table, which the bin reads before it loads the tool (ADR-0168).
 
 **And the installed shape is checked by installing it.** `npm run pack:check` packs both
 workspaces, extracts them into `node_modules/@srljs/` as real directories, symlinks the

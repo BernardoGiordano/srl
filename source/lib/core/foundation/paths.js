@@ -134,6 +134,22 @@ export function within(prefix, path) {
 }
 
 /**
+ * The path and query of `url`, as text that leads back to them from any URL on its
+ * origin. A header or a request that names no origin carries this text.
+ *
+ * `/.//host/x` has the pathname `//host/x`, which read as text names another origin. A
+ * leading `/.` keeps it a path, and the URL parser drops the `/.` again.
+ *
+ * @param {URL} url
+ * @returns {string}
+ * @internal
+ */
+export function rootRelative(url) {
+  const path = url.pathname + url.search;
+  return path.startsWith('//') ? `/.${path}` : path;
+}
+
+/**
  * A `route` stays on the page's origin and an `external` destination leaves it.
  *
  * @typedef {{ kind: 'route' | 'external', url: URL }} Destination
@@ -145,7 +161,7 @@ export function within(prefix, path) {
  * Any scheme but http and https is refused, because `javascript:` runs in the page
  * and `data:` or `blob:` load bytes nothing pinned. The URL travels whole, so no
  * caller rebuilds it from its pathname, where `//host/x` would parse as another
- * origin.
+ * origin. `rootRelative` writes it as text.
  *
  * @param {string} href
  * @param {string} origin

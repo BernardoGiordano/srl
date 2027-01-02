@@ -12,7 +12,7 @@
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { access, readFile, rm } from 'node:fs/promises';
+import { access, readFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
@@ -25,22 +25,29 @@ import { scopeStylesheet } from '@srljs/core/lib/core/elements/style-scope.js';
 import { PROBE_CONTROL_PIN, PROBE_CONTROL_URL, PROBE_EMPTY_URL, PROBE_PIN, PROBE_SPECIFIER, PROBE_URL } from '@srljs/core/lib/core/foundation/pins.js';
 import { admitManifest } from '@srljs/core/lib/core/remotes/manifest-policy.js';
 import { checkProject } from '../checks/index.mjs';
+import { commandLine } from '../commands/index.mjs';
 import { errors, formatText } from '../diagnostics/index.mjs';
 import { REPO, readText, selectedApp, walk } from '../layout.mjs';
 import { ENTRY_SPECIFIERS, extractImportMap, PACKAGE, PROBE_CSP, urlToFile } from '../package/interface.mjs';
 import { readProject } from '../project-model/index.mjs';
 import {
+  FALLBACK,
   PUBLIC,
   REPORT,
+  REPORT_VERSION,
+  documentPath,
   entryChain,
   entryClosure,
+  fallbackDocument,
   freezeReport,
   isRemoteReport,
   parseReport,
   readReport,
   writeReport,
 } from './artifact-report.mjs';
-import { withEntryHints } from './entry-hints.mjs';
+import { styleText, withEntryHints } from './document-head.mjs';
+import { developmentMarkers, elementsOf } from './document-reader.mjs';
+import { prerenderStage } from './prerender.mjs';
 import {
   admitOutput,
   copyWithin,
@@ -52,6 +59,7 @@ import {
   writeWithin,
 } from './output-tree.mjs';
 import { WORKER, retiringWorkerSource, serviceWorkerSource } from './service-worker.mjs';
+import { startupGroup } from './startup-group.mjs';
 import { minifyTemplate } from './template-html.mjs';
 import { verifyPublishedRelease } from './verify-release.mjs';
 
@@ -64,6 +72,38 @@ const CACHE = {
   metadata: null,
 };
 const HASHED_JAVASCRIPT = /-[A-Za-z0-9_-]{8}\.js$/u;
+
+/** Where Vite writes the entry document. The build moves it to the fallback's file. */
+const ENTRY_HTML = documentPath('/');
+
+/**
+ * The shell build's documents come from one stage. It runs once the fallback is
+ * servable, which is after the import map and the entry hints are written, because
+ * the page can't start without them. The stage may write more documents into the
+ * artifact, and returns every document it ships with the fallback first. The build adds
+ * a copy of the fallback for `/` when the stage wrote none. The checks, the worker, the
+ * inventory and the report all read that list. ADR-0148, ADR-0158.
+ *
+ * `entry`, `chunks` and `security` are the report's, for a stage that writes a head of
+ * its own. ADR-0153.
+ *
+ * @typedef {{ root: string, fallback: FallbackDocument } & HeadFacts} ServableArtifact
+ * @typedef {(artifact: ServableArtifact) => Promise<readonly ArtifactDocument[]>} DocumentStage
+ */
+
+/**
+ * The stage that ships the fallback alone.
+ *
+ * @type {DocumentStage}
+ */
+export const fallbackStage = ({ fallback }) => Promise.resolve([fallback]);
+
+/**
+ * An artifact directory and the documents its report names. Every step that reads,
+ * rewrites or checks the documents takes them together.
+ *
+ * @typedef {{ root: string, documents: readonly ArtifactDocument[] }} ArtifactSite
+ */
 
 /**
  * How a built application's templates reach the browser. All three emit one
@@ -89,7 +129,8 @@ const HASHED_JAVASCRIPT = /-[A-Za-z0-9_-]{8}\.js$/u;
 const TEMPLATE_DELIVERY = new Set(['split', 'split-lazy', 'bundle']);
 
 /** @import { AppManifest } from '@srljs/core/lib/core/remotes/types.js' */
-/** @import { ArtifactChunk, ArtifactFile, ArtifactTemplates, CacheClass, RemoteArtifactReport, RemoteTransport, ShellArtifactReport } from './artifact-report.mjs' */
+/** @import { ArtifactChunk, ArtifactDocument, ArtifactFile, ArtifactTemplates, CacheClass, FallbackDocument, RemoteArtifactReport, RemoteTransport, ShellArtifactReport } from './artifact-report.mjs' */
+/** @import { HeadFacts } from './document-head.mjs' */
 /** @import { RemoteReleaseReport } from './remote-release.mjs' */
 
 /**
@@ -115,7 +156,9 @@ const TEMPLATE_DELIVERY = new Set(['split', 'split-lazy', 'bundle']);
  *
  * `force` replaces an output directory no build wrote. It never replaces one that holds
  * the project or the home directory. ADR-0132.
- * @typedef {{ app: BuildApplication, outDir?: string, force?: boolean, release?: ReleaseInput, remotes?: ReadonlyArray<RemoteInput>, templates?: TemplateDelivery, worker?: WorkerMode }} BuildOptions
+ *
+ * `documents` is the document stage, `fallbackStage` unless given. ADR-0148.
+ * @typedef {{ app: BuildApplication, outDir?: string, force?: boolean, release?: ReleaseInput, remotes?: ReadonlyArray<RemoteInput>, templates?: TemplateDelivery, worker?: WorkerMode, documents?: DocumentStage }} BuildOptions
  * @typedef {{ tag: string, module: string, template: string, url: string, path: string, source: string }} TemplateAsset
  */
 
@@ -133,6 +176,7 @@ export async function buildArtifact({
   remotes = [],
   templates: delivery = 'split',
   worker = 'cache',
+  documents: documentStage = fallbackStage,
 }) {
   validateApp(app);
   validateDelivery(app, delivery);
@@ -189,8 +233,13 @@ export async function buildArtifact({
         target: TARGET,
         rolldownOptions: {
           input: buildInputs(app, sharedEntries),
-          preserveEntrySignatures: 'strict',
+          // The bundler refuses `strict` beside a group that leaves its dependencies out.
+          // An entry shared with remotes still exports everything it did. ADR-0156.
+          preserveEntrySignatures: 'allow-extension',
           output: {
+            codeSplitting: {
+              groups: [startupGroup({ entry: model.entry, owns: (id) => isOwnModule(app, id) })],
+            },
             // Minifying drops legal comments unless asked. THIRD_PARTY_LICENSES.md covers
             // installed packages only, so a notice in vendored source would ship nowhere.
             comments: { legal: true },
@@ -248,30 +297,32 @@ export async function buildArtifact({
       },
     );
     await emitReleaseIdentity(publicDir, normalizedRelease, app);
+    await rename(within(stage, ENTRY_HTML), within(stage, FALLBACK.path));
+    const servable = { root: stage, documents: [FALLBACK] };
     const { security, integrity } = await emitSecurity(
       app,
-      publicDir,
+      servable,
       chunks,
       shared,
       pins,
       composition.assets,
     );
-    // The graph exists now, so the document can name it. Last write to index.html
-    // before it is inventoried, and after the import map, which a modulepreload has
-    // to be preceded by. ADR-0080.
-    const htmlPath = join(publicDir, 'index.html');
-    await writeWithin(
-      publicDir,
-      'index.html',
-      withEntryHints(await readFile(htmlPath, 'utf8'), { entry, chunks, security }),
-    );
-    await verifyImportMap(app, publicDir, security.importMap.source);
-    const stylesheet = await verifyBrowserRoot(
-      app,
-      publicDir,
-      templates.stylesheets(),
-      css.collection,
-    );
+    // The graph exists now, so the fallback can name it. This is the build's last
+    // write to the fallback. It follows the import map, because a modulepreload must
+    // come after the map. ADR-0080.
+    for (const { path, html } of await readDocuments(servable)) {
+      await writeWithin(stage, path, withEntryHints(html, { entry, chunks, security }));
+    }
+    const documents = await runDocumentStage(app, documentStage, {
+      root: stage,
+      fallback: FALLBACK,
+      entry,
+      chunks,
+      security,
+    });
+    const site = { root: stage, documents };
+    await verifyImportMap(app, site, security.importMap.source);
+    const stylesheet = await verifyBrowserRoot(app, site, templates.stylesheets(), css.collection);
     // Last write into the artifact, and before the inventory. The worker names the
     // document's stylesheet, which the check above proves the document loads, and
     // the worker is itself one more file the build hashes, cache-classes and
@@ -286,15 +337,23 @@ export async function buildArtifact({
             app: app.name,
             entry,
             chunks,
+            documents,
             templateGroups,
             stylesheet,
             pins: integrity,
           }),
     );
-    const files = verifyPayload(app, await inventory(stage), templateOutput, chunks, localeFiles);
+    const files = verifyPayload(
+      app,
+      await inventory(site),
+      templateOutput,
+      chunks,
+      localeFiles,
+      documents,
+    );
 
     const report = /** @type {ShellArtifactReport} */ ({
-      version: 1,
+      version: REPORT_VERSION,
       experimental: true,
       root: '.',
       public: PUBLIC,
@@ -305,6 +364,7 @@ export async function buildArtifact({
       entry,
       chunks,
       chain: entryChain(entry, chunks),
+      documents: [...documents],
       shared,
       remotes: composition.remotes,
       security,
@@ -358,13 +418,15 @@ export async function composeArtifact({ app, artifactRoot, outDir, force = false
       await copyWithin(stage, file.path, within(sourceRoot, file.path));
     }
     const publicDir = join(stage, PUBLIC);
-    const htmlPath = join(publicDir, 'index.html');
+    const { documents } = report;
+    const site = { root: stage, documents };
+    const fallback = fallbackDocument(report);
     const manifestPath = join(publicDir, 'app.manifest.json');
     const [html, manifestSource] = await Promise.all([
-      readFile(htmlPath, 'utf8'),
+      readFile(within(stage, fallback.path), 'utf8'),
       readFile(manifestPath, 'utf8'),
     ]);
-    const currentMap = extractImportMap(html, `${app.name} artifact index.html`);
+    const currentMap = extractImportMap(html, `${app.name} artifact ${fallback.path}`);
     const currentManifest = admitManifest(JSON.parse(manifestSource), {
       url: `${app.name}/app.manifest.json`,
       base: 'https://artifact.invalid/',
@@ -403,24 +465,32 @@ export async function composeArtifact({ app, artifactRoot, outDir, force = false
     });
     const importMap = embedJson({ imports: currentMap.imports, integrity });
     const inlineHash = importMapHash(importMap);
-    await writeWithin(publicDir, 'index.html', replaceImportMap(app, html, importMap));
-    await verifyImportMap(app, publicDir, importMap);
+    // Every document carries the map, so every document gets the new one. A document
+    // left with the old map would fail the CSP the report now states. ADR-0144.
+    /** @type {string[]} */
+    const styleOrigins = [];
+    for (const { path, html } of await readDocuments(site)) {
+      styleOrigins.push(...externalStyleOrigins(html));
+      await writeWithin(stage, path, replaceImportMap(app, html, importMap));
+    }
+    await verifyImportMap(app, site, importMap);
     await writeWithin(publicDir, 'app.manifest.json', `${JSON.stringify(nextManifest, null, 2)}\n`);
 
     const security = {
       importMap: { source: importMap, sha256: inlineHash },
       pins: Object.entries(integrity).map(([path, value]) => ({ path, integrity: value })),
-      csp: cspForImportMap(inlineHash, externalStyleOrigins(html)),
+      csp: cspForImportMap(inlineHash, styleOrigins),
     };
     // The stylesheet is the bytes the build already proved carry every Element's scoped
     // rules; recomposing Remotes rewrites the import map and the manifest, not the CSS.
-    await verifyBrowserRoot(app, publicDir, [], (await shellFacts(app)).collection);
+    await verifyBrowserRoot(app, site, [], (await shellFacts(app)).collection);
     const files = verifyPayload(
       app,
-      await inventory(stage),
+      await inventory(site),
       report.templates,
       report.chunks,
       nextAdmitted.i18n.bundleFiles ?? {},
+      documents,
     );
     const composed = {
       ...report,
@@ -548,7 +618,7 @@ export async function buildRemoteArtifact({
       )}\n`,
     );
 
-    const payload = await inventory(stage);
+    const payload = await inventory({ root: stage, documents: [] });
     const remoteCss = await Promise.all(
       payload
         .filter((file) => file.path.endsWith('.css'))
@@ -596,7 +666,7 @@ export async function buildRemoteArtifact({
     const files = verifyRemotePayload(app, name, payload, chunks, remoteEntry, templateOutput);
 
     const report = /** @type {RemoteArtifactReport} */ ({
-      version: 1,
+      version: REPORT_VERSION,
       kind: 'remote',
       experimental: true,
       root: '.',
@@ -719,7 +789,9 @@ function composeRemotes(app, source, reports) {
  * @param {ShellArtifactReport} report
  */
 async function verifyStoredArtifact(app, root, report) {
-  const actual = (await inventory(root)).filter((file) => file.path !== REPORT);
+  const actual = (await inventory({ root, documents: report.documents })).filter(
+    (file) => file.path !== REPORT,
+  );
   const expected = report.files;
   if (actual.length !== expected.length) {
     throw artifactError(app, 'compose', 'source artifact inventory differs from disk.');
@@ -861,6 +933,19 @@ async function resolveSharedEntries(app, imports, shared) {
     entries.push({ specifier, file, name: `shared-${String(index)}` });
   }
   return entries;
+}
+
+/**
+ * Whether a module belongs to the application, as opposed to the library or another
+ * package. An Element's bundled rules count, because they go where its module goes.
+ *
+ * @param {BuildApplication} app
+ * @param {string} id
+ */
+function isOwnModule(app, id) {
+  if (id.startsWith(ELEMENT_STYLESHEET)) return true;
+  if (!id.startsWith(`${app.dir}${sep}`)) return false;
+  return !id.slice(app.dir.length).includes(`${sep}node_modules${sep}`);
 }
 
 /** @param {BuildApplication} app @param {Array<{ name: string, file: string }>} entries */
@@ -1358,9 +1443,7 @@ async function productionCss(app, stage, entry) {
  * @returns {Promise<{ utilities: string[], collection: boolean }>}
  */
 async function shellFacts(app) {
-  const document = /** @type {HtmlNode} */ (
-    /** @type {unknown} */ (parse(await readText(join(app.dir, 'index.html'))))
-  );
+  const document = parseHtml(await readText(join(app.dir, 'index.html')));
   /** @type {Set<string>} */
   const names = new Set();
   let collection = false;
@@ -1608,7 +1691,7 @@ async function emitLicenses(stage, publicDir) {
  *
  * Subtractive, and only subtractive. `order: 'pre'` runs this before a chunk has been
  * emitted, so nothing here can name one; what the document says about the module graph
- * is written later, from the graph itself, by `entry-hints.mjs`. ADR-0080.
+ * is written later, from the graph itself, by `document-head.mjs`. ADR-0080.
  *
  * Exported for tests.
  *
@@ -1622,7 +1705,7 @@ export function productionHtml(app) {
     transformIndexHtml: {
       order: 'pre',
       handler(source) {
-        const document = /** @type {HtmlNode} */ (/** @type {unknown} */ (parse(source)));
+        const document = parseHtml(source);
         const removed = {
           theme: 0,
           themePalette: 0,
@@ -1827,14 +1910,18 @@ async function emitReleaseIdentity(publicDir, release, app) {
  * Remote pins come last. Composition removes and appends them, so a recomposed shell
  * keeps the order of the one it came from, and a rollback restores the same bytes.
  *
+ * Every document gets the same map, because the CSP admits it by one hash.
+ * ADR-0144.
+ *
  * @param {BuildApplication} app
- * @param {string} publicDir
+ * @param {ArtifactSite} site
  * @param {ReturnType<typeof chunkRelationships>} chunks
  * @param {Record<string, string>} shared the shared facade entries
  * @param {Readonly<Record<string, string>>} pins from `payloadPins`
  * @param {ReadonlyArray<{ url: string, integrity: string }>} remoteAssets
  */
-async function emitSecurity(app, publicDir, chunks, shared, pins, remoteAssets) {
+async function emitSecurity(app, site, chunks, shared, pins, remoteAssets) {
+  const publicDir = join(site.root, PUBLIC);
   /** @type {Record<string, string>} */
   const integrity = {};
   for (const chunk of chunks) {
@@ -1855,17 +1942,19 @@ async function emitSecurity(app, publicDir, chunks, shared, pins, remoteAssets) 
   integrity[PROBE_URL] = PROBE_PIN;
   const imports = { ...shared, [PROBE_SPECIFIER]: PROBE_URL };
 
-  const htmlPath = join(publicDir, 'index.html');
-  const document = /** @type {HtmlNode} */ (
-    /** @type {unknown} */ (parse(await readFile(htmlPath, 'utf8')))
-  );
+  const trees = (await readDocuments(site)).map(({ path, html }) => ({
+    path,
+    tree: parseHtml(html),
+  }));
   /** @type {HtmlNode[]} */
   const stylesheets = [];
-  visitHtml(document, (node) => {
-    if (node.tagName === 'link' && htmlAttribute(node, 'rel') === 'stylesheet') {
-      stylesheets.push(node);
-    }
-  });
+  for (const { tree } of trees) {
+    visitHtml(tree, (node) => {
+      if (node.tagName === 'link' && htmlAttribute(node, 'rel') === 'stylesheet') {
+        stylesheets.push(node);
+      }
+    });
+  }
   /** @type {string[]} */
   const styleOrigins = [];
   for (const link of stylesheets) {
@@ -1901,31 +1990,11 @@ async function emitSecurity(app, publicDir, chunks, shared, pins, remoteAssets) 
 
   const importMap = embedJson({ imports, integrity });
   const inlineHash = importMapHash(importMap);
-  /** @type {HtmlNode[]} */
-  const heads = [];
-  visitHtml(document, (node) => {
-    if (node.tagName === 'head') heads.push(node);
-  });
-  const head = heads[0];
-  if (heads.length !== 1 || head?.childNodes === undefined) {
-    throw artifactError(app, 'security', `production HTML has ${String(heads.length)} head elements.`);
+  for (const { path, tree } of trees) {
+    insertImportMap(app, path, tree, importMap);
+    await writeWithin(site.root, path, serialize(/** @type {never} */ (tree)));
   }
-  const entryIndex = head.childNodes.findIndex(
-    (node) => node.tagName === 'script' && htmlAttribute(node, 'type') === 'module',
-  );
-  if (entryIndex === -1) {
-    throw artifactError(app, 'security', 'production HTML has no module entry for integrity map.');
-  }
-  const fragment = /** @type {HtmlNode} */ (
-    /** @type {unknown} */ (parseFragment(`<script type="importmap">${importMap}</script>`))
-  );
-  const script = fragment.childNodes?.[0];
-  if (script === undefined) {
-    throw artifactError(app, 'security', 'could not construct integrity import map.');
-  }
-  head.childNodes.splice(entryIndex, 0, script);
-  await writeWithin(publicDir, 'index.html', serialize(/** @type {never} */ (document)));
-  await verifyImportMap(app, publicDir, importMap);
+  await verifyImportMap(app, site, importMap);
 
   return {
     security: {
@@ -1935,6 +2004,40 @@ async function emitSecurity(app, publicDir, chunks, shared, pins, remoteAssets) 
     },
     integrity,
   };
+}
+
+/**
+ * Put the import map in one document's head, before its module entry.
+ *
+ * @param {BuildApplication} app
+ * @param {string} path the document's inventory path, for a refusal
+ * @param {HtmlNode} tree
+ * @param {string} importMap
+ */
+function insertImportMap(app, path, tree, importMap) {
+  /** @type {HtmlNode[]} */
+  const heads = [];
+  visitHtml(tree, (node) => {
+    if (node.tagName === 'head') heads.push(node);
+  });
+  const head = heads[0];
+  if (heads.length !== 1 || head?.childNodes === undefined) {
+    throw artifactError(app, 'security', `${path} has ${String(heads.length)} head elements.`);
+  }
+  const entryIndex = head.childNodes.findIndex(
+    (node) => node.tagName === 'script' && htmlAttribute(node, 'type') === 'module',
+  );
+  if (entryIndex === -1) {
+    throw artifactError(app, 'security', `${path} has no module entry for integrity map.`);
+  }
+  const fragment = /** @type {HtmlNode} */ (
+    /** @type {unknown} */ (parseFragment(`<script type="importmap">${importMap}</script>`))
+  );
+  const script = fragment.childNodes?.[0];
+  if (script === undefined) {
+    throw artifactError(app, 'security', 'could not construct integrity import map.');
+  }
+  head.childNodes.splice(entryIndex, 0, script);
 }
 
 /**
@@ -1964,7 +2067,7 @@ function externalStylesheet(link) {
  * @returns {string[]}
  */
 function externalStyleOrigins(html) {
-  const document = /** @type {HtmlNode} */ (/** @type {unknown} */ (parse(html)));
+  const document = parseHtml(html);
   /** @type {string[]} */
   const origins = [];
   visitHtml(document, (node) => {
@@ -1998,7 +2101,7 @@ function cspForImportMap(inlineHash, styleOrigins = []) {
 
 /** @param {BuildApplication} app @param {string} source @param {string} importMap */
 function replaceImportMap(app, source, importMap) {
-  const document = /** @type {HtmlNode} */ (/** @type {unknown} */ (parse(source)));
+  const document = parseHtml(source);
   /** @type {HtmlNode[]} */
   const scripts = [];
   visitHtml(document, (node) => {
@@ -2025,28 +2128,28 @@ function replaceImportMap(app, source, importMap) {
 }
 
 /**
- * Re-read the written document and prove its import map is `source`, whole.
+ * Re-read every written document and prove its import map is `source`, whole.
  *
  * A value that ended the script element early would leave the parsed text shorter
  * than `source` and turn the rest into markup. `embedJson` makes that impossible, and
  * this proves it on the bytes that ship. ADR-0132.
  *
  * @param {BuildApplication} app
- * @param {string} publicDir
+ * @param {ArtifactSite} site
  * @param {string} source
  */
-async function verifyImportMap(app, publicDir, source) {
-  const document = /** @type {HtmlNode} */ (
-    /** @type {unknown} */ (parse(await readFile(within(publicDir, 'index.html'), 'utf8')))
-  );
-  /** @type {HtmlNode[]} */
-  const maps = [];
-  visitHtml(document, (node) => {
-    if (node.tagName === 'script' && htmlAttribute(node, 'type') === 'importmap') maps.push(node);
-  });
-  const text = maps[0]?.childNodes?.[0];
-  if (maps.length !== 1 || maps[0]?.childNodes?.length !== 1 || text?.value !== source) {
-    throw artifactError(app, 'security', 'index.html does not carry the import map it was written with.');
+async function verifyImportMap(app, site, source) {
+  for (const { path, html } of await readDocuments(site)) {
+    const document = parseHtml(html);
+    /** @type {HtmlNode[]} */
+    const maps = [];
+    visitHtml(document, (node) => {
+      if (node.tagName === 'script' && htmlAttribute(node, 'type') === 'importmap') maps.push(node);
+    });
+    const text = maps[0]?.childNodes?.[0];
+    if (maps.length !== 1 || maps[0]?.childNodes?.length !== 1 || text?.value !== source) {
+      throw artifactError(app, 'security', `${path} does not carry the import map it was written with.`);
+    }
   }
 }
 
@@ -2059,32 +2162,42 @@ async function verifyImportMap(app, publicDir, source) {
  * there is exactly one, that it is hash-named and that the document loads it, which
  * is everything a precache entry needs to be true. ADR-0088.
  *
+ * Every document passes the same checks. Only the fallback must hold an empty root,
+ * because a prerendered document holds its route's render there. A document loads the
+ * stylesheet by linking it or by holding its text. ADR-0153.
+ *
+ * The checks read elements, so a page may write anything in its text. ADR-0159.
+ *
  * @param {BuildApplication} app
- * @param {string} publicDir
+ * @param {ArtifactSite} site
  * @param {readonly string[]} styled the Elements whose scoped rules the graph imported
  * @param {boolean} collection the application links the collection's stylesheet, so
  *   its tokens must be in the compiled one. ADR-0138.
  * @returns {Promise<string | null>} the stylesheet's URL, or null for a document with none
  */
-async function verifyBrowserRoot(app, publicDir, styled, collection) {
-  const html = await readFile(join(publicDir, 'index.html'), 'utf8');
-  const forbidden = [
-    'tailwind-browser',
-    'text/tailwindcss',
-    'data-artifact=',
-    '/src/',
-    '/lib/',
-    '/components/style.css',
-    '/components/theme-default.css',
-  ].filter((marker) => html.includes(marker));
-  if (forbidden.length > 0) {
-    throw artifactError(app, 'verify', `production HTML retains ${forbidden.join(', ')}.`);
-  }
-  if (!html.includes('<app-root></app-root>') || !html.includes('<noscript')) {
-    throw artifactError(app, 'verify', 'production HTML lost root or noscript markup.');
-  }
-  if ((html.match(/type="importmap"/gu) ?? []).length !== 1) {
-    throw artifactError(app, 'verify', 'production HTML must contain one integrity import map.');
+async function verifyBrowserRoot(app, site, styled, collection) {
+  const publicDir = join(site.root, PUBLIC);
+  const sources = (await readDocuments(site)).map(({ path, fallback, html }) => ({
+    path,
+    fallback,
+    elements: elementsOf(html),
+  }));
+  for (const { path, fallback, elements } of sources) {
+    const retained = developmentMarkers(elements);
+    if (retained.length > 0) {
+      throw artifactError(app, 'verify', `${path} retains ${retained.join(', ')}.`);
+    }
+    const root = elements.find(({ tagName }) => tagName === 'app-root');
+    const rooted = root !== undefined && (!fallback || (root.empty && root.attributes.size === 0));
+    if (!rooted || !elements.some(({ tagName }) => tagName === 'noscript')) {
+      throw artifactError(app, 'verify', `${path} lost root or noscript markup.`);
+    }
+    const maps = elements.filter(
+      ({ tagName, attributes }) => tagName === 'script' && attributes.get('type') === 'importmap',
+    );
+    if (maps.length !== 1) {
+      throw artifactError(app, 'verify', `${path} must contain one integrity import map.`);
+    }
   }
 
   const cssPaths = (await walk(publicDir, /\.css$/u)).sort();
@@ -2097,10 +2210,21 @@ async function verifyBrowserRoot(app, publicDir, styled, collection) {
   if (!/^assets\/[a-z0-9_-]+-[A-Za-z0-9_-]{8}\.css$/u.test(relativeCss)) {
     throw artifactError(app, 'verify', `production stylesheet is not hash-named: ${relativeCss}`);
   }
-  if (!html.includes(`/${relativeCss}`) && !html.includes(`./${relativeCss}`)) {
-    throw artifactError(app, 'verify', `production HTML does not load ${relativeCss}.`);
-  }
   const css = await readFile(cssPath, 'utf8');
+  // The parser reads every line ending as a line feed.
+  const inlined = styleText(css).replace(/\r\n?/gu, '\n');
+  for (const { path, elements } of sources) {
+    const styled = elements.some(
+      ({ tagName, attributes, text }) =>
+        (tagName === 'style' && text === inlined) ||
+        (tagName === 'link' &&
+          attributes.get('rel') === 'stylesheet' &&
+          attributes.get('href') === `/${relativeCss}`),
+    );
+    if (!styled) {
+      throw artifactError(app, 'verify', `${path} does not load ${relativeCss}.`);
+    }
+  }
   if ((collection && !css.includes('--ui-color-canvas')) || css.includes('@source') || css.includes('@import')) {
     throw artifactError(app, 'verify', 'production stylesheet lost tokens or retains build directives.');
   }
@@ -2659,15 +2783,77 @@ function portableModule(app, module) {
 }
 
 /**
- * @param {string} directory
+ * Run the document stage and admit what it returns, with a document for `/`. ADR-0148.
+ *
+ * A host answers `/` from `index.html` through its directory index, before any rewrite
+ * rule runs. A stage that rendered no home page therefore leaves `/` to a copy of the
+ * fallback. ADR-0158.
+ *
+ * @param {BuildApplication} app
+ * @param {DocumentStage} stage
+ * @param {ServableArtifact} artifact
+ * @returns {Promise<readonly ArtifactDocument[]>}
  */
-async function inventory(directory) {
+async function runDocumentStage(app, stage, artifact) {
+  /** @type {readonly ArtifactDocument[]} */
+  let documents;
+  try {
+    documents = await stage(artifact);
+  } catch (cause) {
+    throw artifactError(app, 'documents', cause instanceof Error ? cause.message : String(cause), {
+      cause,
+    });
+  }
+  const [first, ...rest] = documents;
+  if (
+    first?.path !== artifact.fallback.path ||
+    !first.fallback ||
+    rest.some((document) => document.fallback)
+  ) {
+    throw artifactError(app, 'documents', 'the document stage must return the fallback first, and only once.');
+  }
+  if (rest.some((document) => document.route === '/')) return documents;
+  const home = { path: documentPath('/'), route: '/', fallback: /** @type {const} */ (false) };
+  await copyWithin(artifact.root, home.path, within(artifact.root, artifact.fallback.path));
+  return [first, home, ...rest];
+}
+
+/**
+ * Read every document of `site`, in report order.
+ *
+ * @param {ArtifactSite} site
+ * @returns {Promise<Array<ArtifactDocument & { html: string }>>}
+ */
+async function readDocuments(site) {
   return Promise.all(
-    (await listFiles(directory)).map(async (path) => {
-      const bytes = await readFile(within(directory, path));
+    site.documents.map(async (document) => ({
+      ...document,
+      html: await readFile(within(site.root, document.path), 'utf8'),
+    })),
+  );
+}
+
+/**
+ * Parse a whole HTML document into the tree shape this build walks.
+ *
+ * @param {string} source
+ * @returns {HtmlNode}
+ */
+function parseHtml(source) {
+  return /** @type {HtmlNode} */ (/** @type {unknown} */ (parse(source)));
+}
+
+/**
+ * @param {ArtifactSite} site
+ */
+async function inventory(site) {
+  const documentPaths = new Set(site.documents.map((document) => document.path));
+  return Promise.all(
+    (await listFiles(site.root)).map(async (path) => {
+      const bytes = await readFile(within(site.root, path));
       return {
         path,
-        cache: cacheClass(path),
+        cache: cacheClass(path, documentPaths),
         bytes: bytes.byteLength,
         gzip: gzipSync(bytes, { level: 9 }).byteLength,
         brotli: brotliCompressSync(bytes).byteLength,
@@ -2680,9 +2866,10 @@ async function inventory(directory) {
 /**
  * How long one emitted file may be cached, decided by where it sits and how it is
  * named. Two rules and an allowlist cover it. Anything hash-named under `assets/` is
- * immutable because its URL changes with its bytes. The document, the two small JSON
- * files startup reads and the service worker are revalidated because their URLs
- * never change. Everything else is `unknown`, which `verifyPayload` refuses.
+ * immutable because its URL changes with its bytes. The report's documents, the two
+ * small JSON files startup reads and the service worker are revalidated because
+ * their URLs never change. Everything else is `unknown`, which `verifyPayload`
+ * refuses.
  *
  * `sw.js` is in the second group for the reason it cannot be in the first. A
  * registration names one URL for the lifetime of an origin, so the worker is the one
@@ -2694,15 +2881,16 @@ async function inventory(directory) {
  * artifact keeps the URL its descriptor declares.
  *
  * @param {string} path
+ * @param {ReadonlySet<string>} documentPaths the inventory paths of the report's documents
  * @returns {CacheClass | 'unknown'}
  */
-function cacheClass(path) {
+function cacheClass(path, documentPaths) {
   if (path === 'THIRD_PARTY_LICENSES.md') return 'metadata';
   if (/^public\/assets\/(?:[^/]+\/)*[^/]+-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$/u.test(path)) {
     return 'immutable';
   }
   if (
-    path === 'public/index.html' ||
+    documentPaths.has(path) ||
     path === 'public/app.manifest.json' ||
     path === 'public/build.json' ||
     path === `public/${WORKER}` ||
@@ -2719,9 +2907,10 @@ function cacheClass(path) {
  * @param {ArtifactTemplates} templates
  * @param {ArtifactChunk[]} chunks
  * @param {Record<string, string>} localeFiles what the manifest says answers each bundle URL
+ * @param {readonly ArtifactDocument[]} documents
  * @returns {ArtifactFile[]} the same inventory, every cache class now admitted
  */
-function verifyPayload(app, files, templates, chunks, localeFiles) {
+function verifyPayload(app, files, templates, chunks, localeFiles, documents) {
   // Every `.js` in the artifact is a chunk the engine emitted and the report
   // describes, with one exception this build writes itself. The service worker is a
   // classic script at a fixed URL, in no import map and in no module graph, so the
@@ -2820,7 +3009,7 @@ function verifyPayload(app, files, templates, chunks, localeFiles) {
   }
   const required = [
     'THIRD_PARTY_LICENSES.md',
-    `${PUBLIC}/index.html`,
+    ...documents.map((document) => document.path),
     `${PUBLIC}/app.manifest.json`,
     `${PUBLIC}/build.json`,
     `${PUBLIC}/${WORKER}`,
@@ -2974,57 +3163,21 @@ async function releaseFromEnvironment(app) {
 }
 
 /* Guarded CLI adapter. Shell and Remote builds cross separate interfaces. */
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
+const line = commandLine(import.meta, 'build');
+if (line !== null) {
   try {
-    const app = await selectedApp();
+    const { out: output, force, templates, worker, remote: remoteName, base, 'compose-from': composeFrom } = line;
+    const { prerender, pages, proxy: upstreams, renderer, concurrency } = line;
+    const app = await selectedApp(line.app);
     const release = await releaseFromEnvironment(app);
-    const outputIndex = process.argv.indexOf('--out');
-    const output = outputIndex === -1 ? undefined : process.argv[outputIndex + 1];
-    if (outputIndex !== -1 && output === undefined) {
-      throw new Error('usage: npm run build -- --app <app> [--remote <name>] [--out <directory>]');
-    }
-    const remoteIndex = process.argv.indexOf('--remote');
-    const remoteName = remoteIndex === -1 ? undefined : process.argv[remoteIndex + 1];
-    if (remoteIndex !== -1 && remoteName === undefined) {
-      throw new Error('usage: npm run build -- --app <app> --remote <name> [--out <directory>]');
-    }
-    const deliveryIndex = process.argv.indexOf('--templates');
-    const delivery = deliveryIndex === -1 ? undefined : process.argv[deliveryIndex + 1];
-    if (deliveryIndex !== -1 && delivery === undefined) {
-      throw new Error('usage: --templates split|split-lazy|bundle');
-    }
-    const workerIndex = process.argv.indexOf('--worker');
-    const worker = workerIndex === -1 ? undefined : process.argv[workerIndex + 1];
-    if (workerIndex !== -1 && worker === undefined) {
-      throw new Error('usage: --worker cache|retire');
-    }
-    const baseIndex = process.argv.indexOf('--base');
-    const base = baseIndex === -1 ? undefined : process.argv[baseIndex + 1];
-    if (baseIndex !== -1 && base === undefined) {
-      throw new Error('usage: --base /remotes/<name>/<version>/');
-    }
-    const force = process.argv.includes('--force');
     const remoteReports = [];
-    for (const [index, argument] of process.argv.entries()) {
-      if (argument !== '--remote-report') continue;
-      const path = process.argv[index + 1];
-      if (path === undefined) throw new Error(`usage: --remote-report <${REPORT}>`);
+    for (const path of line['remote-report']) {
       const source = resolve(path);
       const report = parseReport(await readFile(source), source);
       if (!isRemoteReport(report)) {
         throw new Error(`--remote-report expects a Remote's report, not a shell's: ${source}`);
       }
       remoteReports.push({ ...report, root: dirname(source) });
-    }
-    const composeIndex = process.argv.indexOf('--compose-from');
-    const composeFrom = composeIndex === -1 ? undefined : process.argv[composeIndex + 1];
-    if (composeIndex !== -1 && (composeFrom === undefined || output === undefined)) {
-      throw new Error(
-        'usage: npm run build -- --app <app> --compose-from <shell-artifact> --out <directory> --remote-report <release.json> ...',
-      );
-    }
-    if (composeFrom !== undefined && remoteName !== undefined) {
-      throw new Error('--compose-from cannot be combined with --remote.');
     }
     const report =
       composeFrom !== undefined
@@ -3042,8 +3195,17 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
             force,
             release,
             remotes: remoteReports,
-            templates: /** @type {TemplateDelivery | undefined} */ (delivery),
-            worker: /** @type {WorkerMode | undefined} */ (worker),
+            templates,
+            worker,
+            documents:
+              prerender.length > 0 || pages
+                ? prerenderStage(prerender, {
+                    pages,
+                    upstreams,
+                    renderer,
+                    ...(concurrency === undefined ? {} : { concurrency }),
+                  })
+                : fallbackStage,
           })
         : await buildRemoteArtifact({
             app,
@@ -3052,7 +3214,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
             force,
             base,
             release,
-            templates: /** @type {TemplateDelivery | undefined} */ (delivery),
+            templates,
           });
     const totals = report.totals;
     console.log(

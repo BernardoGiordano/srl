@@ -83,8 +83,10 @@ runs one file, and `--watch` reruns on save.
   `AppRouter` is internal.
 - Import the library through the import map. A second URL for the same module
   creates a second module instance, including a second injector.
+- Call the harness's `freshScope()` in `beforeEach` to start each test from empty
+  module state, such as providers, the manifest, the locale and the theme.
 - Give each test a `createMemoryStorage()` adapter so preference state cannot
-  leak between cases.
+  leak between cases. A fresh scope still reads the browser's `localStorage`.
 - Install the collection text resolver before mounting elements. Restore it after
   they are removed, since mounted elements can still read it during teardown.
 

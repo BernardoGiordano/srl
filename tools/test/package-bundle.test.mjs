@@ -22,6 +22,7 @@ import { BUNDLES, MANIFEST, PACKAGE, SPECIFIER_DIRS } from '../../cli/package/in
 import {
   BUNDLE_DECLARATIONS,
   BUNDLE_FILES,
+  DEFERRED_FILES,
   DIST,
   buildPackageBundles,
 } from '../delivery/package-bundle.mjs';
@@ -40,7 +41,7 @@ await buildPackageBundles({ into: OUT });
 
 /** @type {Map<string, string>} */
 const emitted = new Map();
-for (const file of [...BUNDLE_FILES, ...BUNDLE_DECLARATIONS]) {
+for (const file of [...BUNDLE_FILES, ...DEFERRED_FILES, ...BUNDLE_DECLARATIONS]) {
   emitted.set(file, await readFile(join(OUT, basename(file)), 'utf8'));
 }
 
@@ -243,6 +244,16 @@ void test('every bundle the manifest declares is emitted, readable and minified'
   for (const file of BUNDLE_FILES) {
     assert.ok(join(PACKAGE, file).startsWith(DIST), `${file} escapes the generated directory`);
     assert.ok(textOf(file).length > 1000, `${file} is empty or tiny`);
+  }
+});
+
+void test('the rules for a rendered page are a pair of their own, which the core asks for', () => {
+  assert.deepEqual(DEFERRED_FILES, ['dist/srl-core-carried.js', 'dist/srl-core-carried.min.js']);
+  for (const file of DEFERRED_FILES) {
+    const core = file.replace('-carried', '');
+    assert.deepEqual(specifiersOf(file, textOf(file)), [], `${file} runs before the library`);
+    assert.ok(specifiersOf(core, textOf(core)).includes(`./${basename(file)}`));
+    assert.doesNotMatch(textOf(core), /was not repeated/u, 'the core holds no copy');
   }
 });
 

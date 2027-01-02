@@ -1,16 +1,18 @@
 /**
- * The generated tables in docs/reference/, checked against what they are generated from.
+ * The generated blocks of the documentation, checked against what they are generated from.
  *
  *   node tools/checks/readme-check.mjs            fail if a generated section drifted
  *   node tools/checks/readme-check.mjs --write    rewrite the generated sections
  *   node tools/checks/readme-check.mjs --file X   operate on X, a copy of one page
  *
- * Four pages carry generated blocks.
+ * Six pages carry generated blocks. Five are in docs/reference/.
  *
  *   project-index.md     tags, modules, templates and `uses`, from the project model
  *   components.md        each published element's inputs, events and projection names
  *   template-dialect.md  the template dialect, from source/lib/core/template/
  *   diagnostic-codes.md  every `srl check` code, from cli/diagnostics/catalog.mjs
+ *   commands.md          every command of `srl` and its flags, from cli/commands/table.mjs
+ *   cli/README.md        what the CLI depends on, from cli/package.json
  *
  * One file is generated whole. `app.manifest.schema.json` comes from the manifest
  * admission policy, through `manifest-schema.mjs`.
@@ -37,11 +39,14 @@
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
+import { commandLine } from '../../cli/commands/index.mjs';
+import { COMMANDS } from '../../cli/commands/table.mjs';
 import { catalogEntries } from '../../cli/diagnostics/catalog.mjs';
 import { error, info, outputFormat, report } from '../../cli/diagnostics/index.mjs';
 import { apps, readText, repoPath, REPO } from '../../cli/layout.mjs';
 import { readProject } from '../../cli/project-model/index.mjs';
 import { MANIFEST_SCHEMA_FILE } from '../../cli/package/interface.mjs';
+import { commandSections } from './command-reference.mjs';
 import { dialectSections } from './dialect-reference.mjs';
 import { rewriteGenerated, table } from './generated.mjs';
 import { manifestSchemaText } from './manifest-schema.mjs';
@@ -208,6 +213,23 @@ function codeSections() {
   return new Map([['codes', table(['Code', 'Meaning'], rows)]]);
 }
 
+/** A dependency's own name, where its package name differs. @type {Readonly<Record<string, string>>} */
+const SPELLED = { typescript: 'TypeScript', vite: 'Vite' };
+
+/**
+ * What the CLI depends on, at the versions its manifest pins.
+ *
+ * @returns {Promise<Map<string, string>>}
+ */
+async function dependencySections() {
+  const { dependencies } = /** @type {{ dependencies: Record<string, string> }} */ (
+    JSON.parse(await readText(join(REPO, 'cli', 'package.json')))
+  );
+  const pins = Object.entries(dependencies).map(([name, version]) => `${SPELLED[name] ?? name} ${version}`);
+  const listed = new Intl.ListFormat('en', { type: 'conjunction' }).format(pins);
+  return new Map([['dependencies', `The CLI depends on ${listed}.`]]);
+}
+
 /**
  * Every page with generated blocks, and what generates them.
  *
@@ -218,6 +240,8 @@ const PAGES = [
   { page: 'docs/reference/components.md', sections: componentSections },
   { page: 'docs/reference/template-dialect.md', sections: dialectSections },
   { page: 'docs/reference/diagnostic-codes.md', sections: codeSections },
+  { page: 'docs/reference/commands.md', sections: commandSections },
+  { page: 'cli/README.md', sections: dependencySections },
 ];
 
 /**
@@ -321,14 +345,19 @@ export async function checkReadme(options = {}) {
   return { diagnostics, drifted, text: null };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const write = process.argv.includes('--write');
-  const index = process.argv.indexOf('--file');
-  const file = index === -1 ? undefined : process.argv[index + 1];
-
+const line = commandLine(import.meta, {
+  summary: 'Compare the generated reference pages with what generates them.',
+  flags: {
+    write: { type: 'switch', help: 'Rewrite the generated sections that drifted.' },
+    file: { type: 'text', value: '<path>', help: 'Check this copy of one page, which its file name picks.' },
+    json: COMMANDS.check.flags.json,
+  },
+});
+if (line !== null) {
+  const { file, write } = line;
   const { diagnostics } = await checkReadme({ file, write });
   process.exitCode = report(diagnostics, {
-    format: outputFormat(),
-    summary: `The generated sections of ${file ?? 'docs/reference/'} match what generates them.`,
+    format: outputFormat(line),
+    summary: `The generated sections of ${file ?? 'the documentation'} match what generates them.`,
   });
 }

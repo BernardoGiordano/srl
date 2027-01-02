@@ -19,7 +19,6 @@
 
 import { readFile } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import {
   camelCase,
@@ -38,12 +37,14 @@ import {
   REFUSED_ELEMENTS,
   securityContextFor,
   strictOperator,
-  VOID_ELEMENTS,
 } from '@srljs/core/lib/core/template/dialect.js';
 import { ExpressionError, parseExpression } from '@srljs/core/lib/core/template/expression-parser.js';
+import { commandLine } from '../commands/index.mjs';
+import { COMMANDS } from '../commands/table.mjs';
 import { error, info, outputFormat, report, warning } from '../diagnostics/index.mjs';
 import { apps, REPO } from '../layout.mjs';
 import { readProject } from '../project-model/index.mjs';
+import { readTemplateTree } from './template-tree.mjs';
 import { readTsconfig } from './tsconfig.mjs';
 
 /** @import { Diagnostic, Where } from '../diagnostics/types.js' */
@@ -149,149 +150,45 @@ class GeneratedFile {
   }
 }
 
-/** Parse enough HTML to retain element scope and exact binding offsets.
- * @param {string} source @param {string} where @returns {TemplateNode[]}
+/**
+ * Read a template the way the runtime does, through the shared reader and parse5, and
+ * keep the authored bytes of every value with its offset. ADR-0146.
+ *
+ * Tags and attribute names are lowercased, because the element tables here are. Values
+ * are written bytes rather than decoded ones, so an offset into a value is an offset
+ * into the file.
+ *
+ * @param {string} source
+ * @param {string} where
+ * @returns {TemplateNode[]}
  */
 export function parseTemplate(source, where) {
-  /** @type {TemplateNode[]} */
-  const roots = [];
-  /** @type {{ tag: string, children: TemplateNode[] }[]} */
-  const stack = [{ tag: '', children: roots }];
-  let index = 0;
-
-  while (index < source.length) {
-    if (source.startsWith('<!--', index)) {
-      const end = source.indexOf('-->', index + 4);
-      index = end === -1 ? source.length : end + 3;
-      continue;
-    }
-
-    if (source[index] !== '<') {
-      const stop = textEnd(source, index);
-      stack.at(-1)?.children.push({ kind: 'text', value: source.slice(index, stop), at: index });
-      index = stop;
-      continue;
-    }
-
-    if (source.startsWith('</', index)) {
-      const close = /^<\/\s*([A-Za-z][\w:-]*)[^>]*>/u.exec(source.slice(index));
-      if (close === null) {
-        index += 1;
-        continue;
-      }
-      const tag = (close[1] ?? '').toLowerCase();
-      while (stack.length > 1) {
-        const open = stack.pop();
-        if (open?.tag === tag) break;
-      }
-      index += close[0].length;
-      continue;
-    }
-
-    if (source.startsWith('<!', index) || source.startsWith('<?', index)) {
-      const end = source.indexOf('>', index + 2);
-      index = end === -1 ? source.length : end + 1;
-      continue;
-    }
-
-    const end = tagEnd(source, index + 1);
-    if (end === -1) throw new Error(`${where}: unterminated start tag`);
-    const inside = source.slice(index + 1, end);
-    const head = /^\s*([A-Za-z][\w:-]*)/u.exec(inside);
-    if (head === null) {
-      index += 1;
-      continue;
-    }
-
-    const tag = (head[1] ?? '').toLowerCase();
-    const node = {
-      kind: /** @type {const} */ ('element'),
-      tag,
-      attributes: parseAttributes(inside, index + 1, head[0].length),
-      children: [],
-      at: index,
-    };
-    stack.at(-1)?.children.push(node);
-
-    const selfClosing = /\/\s*$/u.test(inside);
-    if (!selfClosing && !VOID_ELEMENTS.has(tag)) stack.push({ tag, children: node.children });
-    index = end + 1;
-  }
-
-  return roots;
+  return checkedNodes(readTemplateTree(source, { positions: true, where }).nodes, 0);
 }
 
-/** Skip interpolation bodies so a comparison such as `a < b` is not an HTML tag.
- * @param {string} source @param {number} from @returns {number}
+/**
+ * @param {readonly import('@srljs/core/lib/core/template/types.js').TemplateNode[]} nodes
+ * @param {number} parentAt
+ * @returns {TemplateNode[]}
  */
-function textEnd(source, from) {
-  let index = from;
-  while (index < source.length) {
-    if (source.startsWith('{{', index)) {
-      const close = source.indexOf('}}', index + 2);
-      index = close === -1 ? source.length : close + 2;
-    } else if (source[index] === '<') return index;
-    else index += 1;
-  }
-  return source.length;
-}
-
-/** @param {string} source @param {number} from */
-function tagEnd(source, from) {
-  /** @type {string | undefined} */
-  let quote;
-  for (let index = from; index < source.length; index += 1) {
-    const char = source[index];
-    if (quote !== undefined) {
-      if (char === quote) quote = undefined;
-      continue;
+function checkedNodes(nodes, parentAt) {
+  return nodes.map((node) => {
+    if (node.kind === 'text') {
+      return { kind: 'text', value: node.source?.text ?? node.value, at: node.source?.at ?? parentAt };
     }
-    if (char === '"' || char === "'") quote = char;
-    else if (char === '>') return index;
-  }
-  return -1;
-}
-
-/** @param {string} source @param {number} absolute @param {number} from */
-function parseAttributes(source, absolute, from) {
-  /** @type {Attribute[]} */
-  const attributes = [];
-  let index = from;
-  while (index < source.length) {
-    while (/\s/u.test(source[index] ?? '')) index += 1;
-    if (source[index] === '/' || index >= source.length) break;
-    const nameMatch = /^[^\s=/>]+/u.exec(source.slice(index));
-    if (nameMatch === null) {
-      index += 1;
-      continue;
-    }
-    const name = nameMatch[0].toLowerCase();
-    const nameAt = absolute + index;
-    index += name.length;
-    while (/\s/u.test(source[index] ?? '')) index += 1;
-    if (source[index] !== '=') {
-      attributes.push({ name, value: '', at: nameAt });
-      continue;
-    }
-    index += 1;
-    while (/\s/u.test(source[index] ?? '')) index += 1;
-    const quote = source[index];
-    if (quote === '"' || quote === "'") {
-      index += 1;
-      const valueAt = absolute + index;
-      const end = source.indexOf(quote, index);
-      const stop = end === -1 ? source.length : end;
-      attributes.push({ name, value: source.slice(index, stop), at: valueAt });
-      index = end === -1 ? source.length : end + 1;
-    } else {
-      const valueAt = absolute + index;
-      const valueMatch = /^[^\s>]+/u.exec(source.slice(index));
-      const value = valueMatch?.[0] ?? '';
-      attributes.push({ name, value, at: valueAt });
-      index += value.length;
-    }
-  }
-  return attributes;
+    const at = node.at ?? parentAt;
+    return {
+      kind: 'element',
+      tag: node.tag.toLowerCase(),
+      attributes: node.attributes.map((attribute) => ({
+        name: attribute.name.toLowerCase(),
+        value: attribute.source?.text ?? attribute.value,
+        at: attribute.source?.at ?? at,
+      })),
+      children: checkedNodes(node.children, at),
+      at,
+    };
+  });
 }
 
 /**
@@ -1742,14 +1639,13 @@ async function checkApplication(app, readModel) {
 }
 
 /**
- * The applications `--app` names, or every one.
+ * The application that is asked for, or every one.
  *
+ * @param {string | undefined} requested
  * @returns {Promise<{ selected: Application[], diagnostics: Diagnostic[] }>}
  */
-async function selection() {
+async function selection(requested) {
   const all = await apps();
-  const appIndex = process.argv.indexOf('--app');
-  const requested = appIndex === -1 ? undefined : process.argv[appIndex + 1];
   const selected = requested === undefined ? all : all.filter((app) => app.name === requested);
   if (selected.length > 0) return { selected, diagnostics: [] };
   return {
@@ -1766,16 +1662,16 @@ async function selection() {
 /**
  * Every template in the given applications, as findings.
  *
- * `apps` defaults to the applications the command line selects. `readModel` defaults to
- * reading each project model afresh, and `srl check` passes one that reads each
+ * `apps` defaults to the one `app` names, and to every application without it. `readModel`
+ * defaults to reading each project model afresh, and `srl check` passes one that reads each
  * application once for every check.
  *
- * @param {{ apps?: Application[], readModel?: ReadModel }} [options]
+ * @param {{ app?: string | undefined, apps?: Application[], readModel?: ReadModel }} [options]
  * @returns {Promise<Diagnostic[]>}
  */
 export async function checkTemplates(options = {}) {
   const { selected, diagnostics } =
-    options.apps === undefined ? await selection() : { selected: options.apps, diagnostics: [] };
+    options.apps === undefined ? await selection(options.app) : { selected: options.apps, diagnostics: [] };
   if (diagnostics.length > 0) return diagnostics;
   const readModel = options.readModel ?? readProject;
 
@@ -1796,9 +1692,13 @@ export async function checkTemplates(options = {}) {
   return found;
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = report(await checkTemplates(), {
-    format: outputFormat(),
+const line = commandLine(import.meta, {
+  summary: 'Typecheck every template.',
+  flags: { app: COMMANDS.check.flags.app, json: COMMANDS.check.flags.json },
+});
+if (line !== null) {
+  process.exitCode = report(await checkTemplates({ app: line.app }), {
+    format: outputFormat(line),
     title: 'Template typecheck',
     summary: 'All templates passed static type checking.',
   });

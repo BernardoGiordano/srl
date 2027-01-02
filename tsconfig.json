@@ -84,6 +84,9 @@
     // one file is out of scope in the next, so type-checking the output would report
     // hundreds of errors about code that type-checks perfectly as input.
     "source/dist",
+    // cli/dist holds the declarations `npm run package` emits from cli/, which is the
+    // same case again.
+    "cli/dist",
     "**/app.css",
     // cli/test/fixtures holds fixture projects for the project model's own tests:
     // a computed tag, a `uses` naming a class nothing defines, a definition whose

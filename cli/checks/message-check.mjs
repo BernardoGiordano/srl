@@ -28,9 +28,10 @@
  * ADR-0117.
  */
 
-import { relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { relative, sep } from 'node:path';
 
+import { commandLine } from '../commands/index.mjs';
+import { COMMANDS } from '../commands/table.mjs';
 import { error, info, outputFormat, report } from '../diagnostics/index.mjs';
 import { REPO, apps, selectedApp } from '../layout.mjs';
 import {
@@ -50,13 +51,13 @@ function show(path) {
 }
 
 /**
- * One application, or all of them. `--app` is the same flag every other tool takes and
- * cli/layout.mjs is what reads it.
+ * The application that is asked for, or all of them.
  *
+ * @param {string | undefined} requested
  * @returns {Promise<{ selected: Array<{ name: string, dir: string }>, diagnostics: Diagnostic[] }>}
  */
-async function selection() {
-  if (process.argv.includes('--app')) return { selected: [await selectedApp()], diagnostics: [] };
+async function selection(requested) {
+  if (requested !== undefined) return { selected: [await selectedApp(requested)], diagnostics: [] };
   const all = await apps();
   if (all.length > 0) return { selected: all, diagnostics: [] };
   return {
@@ -77,17 +78,18 @@ async function selection() {
  *
  * @param {{
  *   write?: boolean,
+ *   app?: string | undefined,
  *   apps?: Array<{ name: string, dir: string }>,
  *   readModel?: (app: { name: string, dir: string }) => Promise<ProjectModel>,
  * }} [options]
  *   `write` adds unanswered keys to the bundle that should hold them before reporting, so
- *   the run says what it wrote rather than what it would have written. `apps` defaults
- *   to the applications the command line selects, and `readModel` to a fresh read.
+ *   the run says what it wrote rather than what it would have written. `apps` defaults to
+ *   the one `app` names, and to every application without it, and `readModel` to a fresh read.
  * @returns {Promise<Diagnostic[]>}
  */
 export async function checkMessages(options = {}) {
   const { selected, diagnostics } =
-    options.apps === undefined ? await selection() : { selected: options.apps, diagnostics: [] };
+    options.apps === undefined ? await selection(options.app) : { selected: options.apps, diagnostics: [] };
   const readModel = options.readModel ?? readProject;
   /** @type {Diagnostic[]} */
   const found = [...diagnostics];
@@ -137,13 +139,18 @@ export async function checkMessages(options = {}) {
  * Guarded, so importing this module stays free of output and exit codes.
  */
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-) {
+const line = commandLine(import.meta, {
+  summary: 'Look up every message the source names.',
+  flags: {
+    app: COMMANDS.check.flags.app,
+    write: { type: 'switch', help: 'Add each missing key to the bundle that should hold it, with the key as its message.' },
+    json: COMMANDS.check.flags.json,
+  },
+});
+if (line !== null) {
   process.exit(
-    report(await checkMessages({ write: process.argv.includes('--write') }), {
-      format: outputFormat(),
+    report(await checkMessages({ app: line.app, write: line.write }), {
+      format: outputFormat(line),
       summary: 'Every message reference resolves to a key a bundle declares.',
     }),
   );

@@ -15,6 +15,7 @@
  */
 
 import { resolveTag } from '@core/elements/component.js';
+import { placeView } from '@core/elements/takeover.js';
 import { assignProperty } from '@core/template/security.js';
 
 /** @import { MountRequest } from '@core/elements/types.js' */
@@ -103,12 +104,23 @@ export async function createElement(request) {
     create === undefined ? await fromTag(request) : await fromFactory(request, create);
   if (element === null) return null;
 
-  // Props are assigned as properties, because attributes would stringify objects. Each
-  // one passes the sink a property binding to the same element would use.
+  assignProps(element, request);
+  return element;
+}
+
+/**
+ * Give an element the request's props.
+ *
+ * Props are assigned as properties, because attributes would stringify objects. Each
+ * one passes the sink a property binding to the same element would use.
+ *
+ * @param {HTMLElement} element
+ * @param {MountRequest} request
+ */
+export function assignProps(element, request) {
   for (const [name, value] of Object.entries(request.props ?? {})) {
     assignProperty(element, name, value, request.where);
   }
-  return element;
 }
 
 /**
@@ -260,7 +272,9 @@ export class MountAttempt {
    * Replace `container`'s children with `element` if this attempt is still current.
    * Otherwise release the element and return false.
    *
-   * A null element places nothing, and the staleness check still applies.
+   * A null element places nothing, and the staleness check still applies. An element
+   * that is already the container's only child stays where it is. A view a snapshot
+   * carried may then take over. ADR-0150.
    *
    * @param {HTMLElement} container
    * @param {HTMLElement | null} element
@@ -269,7 +283,9 @@ export class MountAttempt {
    */
   async place(container, element, request) {
     if (!(await this.keep(element, request))) return false;
-    if (element !== null) container.replaceChildren(element);
+    if (element === null) return true;
+
+    placeView(container, element);
     return true;
   }
 }

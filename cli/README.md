@@ -13,7 +13,7 @@ package to every project it writes.
 You need Node.js 22 or later, npm, and Git.
 
 ```bash
-npx @srljs/cli@1.2.4 new my-app
+npx @srljs/cli@1.3.0-ssr.6 new my-app
 cd my-app
 npm install
 npm run dev
@@ -22,7 +22,7 @@ npm run dev
 `srl new` writes the project into `my-app/`. It pins `@srljs/core` and
 `@srljs/cli` to the same exact version, because the CLI checks templates and
 manifests against that version of the runtime. It also pins the Tailwind CLI
-and Node types the build uses, and adds `dev`, `check` and `build` scripts, a
+and Node types the build uses, and adds `dev`, `check`, `build` and `preview` scripts, a
 `.gitignore`, and an `AGENTS.md` for coding agents. The application in
 `my-app/web/` boots through `startApplication` with one route. Pass `--app` to
 name it differently. The command installs nothing and refuses a directory that
@@ -48,6 +48,11 @@ The CLI accepts Angular's short forms. `srl g c user-card` is
 `npx --no-install` uses the installed binary and will not download another
 version.
 
+For a project on an earlier release, the
+[upgrade guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/upgrading.md)
+lists what the application and its host change. Upgrade both packages together and
+build every artifact again.
+
 ## Commands
 
 Run commands from the project root. Pass `--app <directory>` when the
@@ -64,6 +69,9 @@ can discover it.
 | `srl check templates importmap` | Run only the named checks: `project`, `types`, `templates`, `importmap`, or `messages`. |
 | `srl check messages --write` | Add missing message keys to the default-locale bundle. |
 | `srl build --app web` | Produce minified, hash-named assets, checked templates, CSS, and an artifact report. |
+| `srl preview --artifact dist/web` | Serve a built artifact on this machine, with the headers a production host sends. `--render` renders a page per request. |
+| `srl prerender --artifact dist/web --out /srv/site --route /blog` | Render routes of a finished build again, so a prerendered page follows an edit without a deploy. `--record <file>` renders only the routes whose reads changed. `--pages` takes the routes from the application's own list, and removes the page that left it. |
+| `srl pages --artifact dist/web` | Print the pages an application lists with `pages` on its routes. |
 | `srl model --app web --json` | List discovered elements, globals, and applications. |
 | `srl language-server` | Start the language server over stdio for an editor client. |
 | `srl mcp` | Start a Model Context Protocol server over stdio, so an agent can run checks, read elements and read the shipped docs. |
@@ -71,9 +79,13 @@ can discover it.
 
 `srl check --json` prints every finding with a stable code and a file
 position, and exits non-zero when any finding is an error.
-`srl check --codes` explains each code. `srl --help` lists the remaining
-commands and options. The
-[editor guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/editor-support.md)
+`srl check --codes` explains each code.
+
+`srl --help` lists every command, and `srl <command> --help` prints what one
+of them takes, as `docs/reference/commands.md` in this package does. A command
+refuses a flag it doesn't know, and does nothing.
+
+The [editor guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/editor-support.md)
 covers VS Code, WebStorm, and generic LSP clients.
 
 The development server can proxy backend paths on the same origin as the
@@ -89,6 +101,8 @@ The prefix stays in the forwarded request path. Status and headers pass
 through. This setup lets a cookie session use the same origin in development
 and deployment. A WebSocket under a proxied prefix is forwarded as well, so
 the page opens it on its own origin, as it does behind a reverse proxy.
+`srl build --prerender` takes the same `--proxy` and forwards only GET and
+HEAD, so a prerendered page reads the API without writing to it.
 
 The development server binds 127.0.0.1. `--host 0.0.0.0` makes it reachable
 from other machines on the network, such as a phone. It answers requests
@@ -152,10 +166,42 @@ browser runtime, while this package pins Vite, TypeScript, and parse5 for
 the build and checks. The [delivery guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/delivery.md)
 describes template modes and artifact verification.
 
+The build renders no page unless you ask. `srl build --prerender /about` writes that
+route as HTML, `--pages` writes every page the application's routes list, `srl prerender` writes it again after an edit, and `serveArtifact()` with
+`render: true` renders one for each request. The last is experimental in 1.3. The
+[rendering guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/rendering.md)
+says when each fits and when none does.
+
+## Serve a built artifact
+
+`srl preview --artifact dist/web` serves the artifact on your machine. In production,
+`serveArtifact()` is the same host in a Node server of your own. Each file goes out with the
+cache policy and the content security policy its `artifact.json` names.
+
+```js
+import { serveArtifact } from '@srljs/cli/server/host.mjs';
+
+const site = await serveArtifact({
+  artifactRoot: 'dist/web',
+  origin: 'https://example.com',
+  upstreams: ['/api/=http://127.0.0.1:8001'],
+  port: 8080,
+});
+
+process.once('SIGTERM', () => void site.close());
+```
+
+`srl new` lists this package under `devDependencies`. Move it to `dependencies` for a server
+of your own, because `npm ci --omit=dev` leaves it out otherwise.
+
+The [delivery guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/delivery.md#serving-the-artifact)
+lists its options and has the nginx rule for a host of files.
+
 ## Module APIs
 
 The `srl` command dispatches to modules that also run by path. A script can
-call the build and read its report directly.
+call the build and read its report directly. Each module this page and the guides
+import carries its type declarations.
 
 ```js
 import { buildArtifact } from '@srljs/cli/delivery/build.mjs';
@@ -215,5 +261,10 @@ releases.
 npx --no-install srl release --artifact dist/web --out staged --remote-root /srv/www/example.com
 ```
 
-The CLI depends on Vite 8.2.1, TypeScript 6.0.3, and parse5 6.0.1. It is
-MIT licensed. See [LICENSE](LICENSE).
+<!-- generated:dependencies -->
+
+The CLI depends on parse5 6.0.1, TypeScript 6.0.3, and Vite 8.3.5.
+
+<!-- /generated:dependencies -->
+
+It is MIT licensed. See [LICENSE](LICENSE).

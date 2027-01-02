@@ -116,7 +116,9 @@ A failed response throws `ApiError`. It carries `status`, `path`, the parsed
 `body` and a `code`, read from `{ "error": "code" }` by default. `forbidden` is
 true for a 403. `fields` holds the per-field codes of a 422, such as
 `{ email: 'taken' }`, so a form can show the message under that input. An API
-with another error shape passes `errorCode(status, body)` as an option.
+with another error shape passes `errorCode(status, body)` as an option. In a route's
+resolver, an `ApiError` with a 404 or a 410 shows
+[the not-found page](routing.md#a-url-that-names-nothing).
 
 ```js
 try {

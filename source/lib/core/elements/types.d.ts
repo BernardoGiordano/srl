@@ -99,3 +99,26 @@ export interface MountRequest {
   /** Releases an element from `create` that was discarded before placement. */
   readonly release?: (element: HTMLElement) => void | Promise<void>;
 }
+
+/** The routed views a rendered page arrived with, as `CarriedChain` holds them for the router. */
+export interface RoutedChain {
+  leave(href: string): void;
+  claim(tags: readonly (string | null | undefined)[], href: string): (HTMLElement | undefined)[];
+  drop(placed: readonly (Element | null)[]): void;
+}
+
+/**
+ * What `@core/elements/takeover.js` and `@core/elements/carried.js` offer each other. A
+ * member is missing until its module has run. ADR-0169.
+ */
+export interface TakeoverShare {
+  /** From `takeover.js`, which every page runs. */
+  isCarried?: (element: Element) => boolean;
+  settled?: (element: Element) => Promise<void>;
+  /** From `carried.js`, which only a rendered page runs. */
+  holdInput?: () => void;
+  repeatInput?: (host: Element) => void;
+  loseInput?: (view: Element) => void;
+  loseView?: (host: Element, tag: string, view: Element) => void;
+  chain?: (outlet: Element, nested: string, href: string) => RoutedChain;
+}

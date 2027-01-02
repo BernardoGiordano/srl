@@ -1,0 +1,7 @@
+<section data-case="closed">
+  <ui-menu class="relative" trigger-class="flex" panel-class="absolute end-0" label="Account"><span slot="trigger">Ada</span><a href="/account">Account</a></ui-menu>
+</section>
+<section data-case="open">
+  <ui-menu data-open class="relative" trigger-class="flex" panel-class="absolute end-0" panel-role="menu" label="Account"><span slot="trigger">Ada</span><a href="/account">Account</a></ui-menu>
+</section>
+<section data-case="opened by a binding, without a label"><ui-menu [.open]="open"><b slot="trigger">More</b><p *for="name of names; key: name">{{ name }}</p></ui-menu></section>

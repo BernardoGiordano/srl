@@ -25,6 +25,8 @@ authentication policy.
 | `template/` | The shared template grammar, expression parser, compiler, and security rules. |
 | `elements/` | Component definitions, rendering, projection, mounting, and stylesheet scope. |
 | `navigation/router.js` | Route matching, guards, nested layouts, and lazy loading. |
+| `navigation/attachment.js` | Which router is attached, for modules that don't import the router. |
+| `navigation/head.js` | The title and `<meta>` tags a route writes, and the announcement of a new title. |
 | `application/runtime.js` | Ordered application startup. |
 | `remotes/mfe.js` | Remote contract, validation, and mount lifecycle. |
 | `remotes/manifest-policy.js` | Manifest admission, and the generated `app.manifest.schema.json` beside it. |
@@ -74,11 +76,14 @@ application's source directory.
 `cli/project-model/` parses application source once for the template checker,
 message catalog, language server, and build. `cli/checks/` holds the static
 checks, and `cli/checks/index.mjs` runs them together as `srl check`.
-`cli/diagnostics/catalog.mjs` explains every code they report. `cli/origin/` resolves URLs against the same mounts for the dev server,
+`cli/diagnostics/catalog.mjs` explains every code they report. `cli/commands/`
+declares what each command of `srl` takes, and reads its command line.
+`cli/origin/` resolves URLs against the same mounts for the dev server,
 benchmark origin, and tests.
 
 `cli/dev/` serves source and delivers edits to open pages. `cli/delivery/`
-builds, verifies, stages, and activates artifacts. `cli/language-server/`
+builds, verifies, stages, and activates artifacts. `cli/server/` renders an
+artifact's pages without a browser. `cli/language-server/`
 answers editor requests through the project model. `cli/scaffold/` writes a
 new project, application, or component.
 
