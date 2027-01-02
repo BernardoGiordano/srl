@@ -367,6 +367,35 @@ void test('a redirect keeps the visitor on the origin they asked, with its query
   }
 });
 
+void test('a page that leaves for another site hands its visitor the application', async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  const renderer = await createRenderer({ artifactRoot: join(temporary, 'artifact'), upstreams: [upstream] });
+  try {
+    const response = await renderer.respond(new Request('https://shop.example/signin?state=secret'));
+    const html = await response.text();
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('location'), null, 'the browser leaves by itself, with what the page saves first');
+    assert.match(html, /<app-root><\/app-root>/u);
+    assert.ok(!html.includes('idp.example'));
+    assert.deepEqual(
+      log.mock.calls.map(({ arguments: [line] }) => String(line)),
+      ['render: /signin: it left for https://idp.example, and the browser takes it there.'],
+    );
+
+    const forged = await (await renderer.respond(new Request('https://shop.example/forged'))).text();
+    assert.equal(shown(forged).name, 'SecurityError at /forged');
+  } finally {
+    await renderer.close();
+  }
+
+  const artifact = { ...report, root: join(temporary, 'artifact'), fallback: fallbackDocument(report) };
+  for (const renderer of /** @type {const} */ (['chrome', 'node'])) {
+    const [left, stayed] = await renderDocuments(['/signin', '/forged'], artifact, { renderer, upstreams: [upstream] });
+    assert.equal(left?.error, 'it left for https://idp.example/authorize, so it has no document of its own.', renderer);
+    assert.equal(shown(String(stayed?.html)).name, 'SecurityError at /forged', renderer);
+  }
+});
+
 void test('a read of a path that starts like a host stays on its origin, and so does its hint', async () => {
   const root = join(temporary, 'artifact');
   const fallback = fallbackDocument(report);

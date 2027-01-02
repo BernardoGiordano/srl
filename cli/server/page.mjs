@@ -158,6 +158,9 @@ export class Page {
   /** @type {unknown} */
   activeElement = null;
 
+  /** What `history.state` holds. @type {unknown} */
+  state = null;
+
   /** What the page asked for, for its document's head. @type {RouteRead[]} */
   reads = [];
 
@@ -717,35 +720,66 @@ class PageDocument extends ServerDocumentNode {
 
 /** `location`, over the running page's address. */
 const pageLocation = {
-  assign: leavePage,
-  replace: leavePage,
-  reload: () => {},
+  assign: go,
+  replace: go,
+  reload: () => {
+    const page = currentPage();
+    page.fail(new PageLeftError(page.url.href));
+  },
   toString: () => currentPage().url.href,
 };
-for (const name of /** @type {const} */ (['hash', 'host', 'hostname', 'origin', 'pathname', 'port', 'protocol', 'search'])) {
-  Object.defineProperty(pageLocation, name, { get: () => currentPage().url[name], enumerable: true });
+for (const name of /** @type {const} */ (['hash', 'host', 'hostname', 'pathname', 'port', 'protocol', 'search'])) {
+  Object.defineProperty(pageLocation, name, {
+    get: () => currentPage().url[name],
+    set: (value) => {
+      const to = new URL(currentPage().url);
+      to[name] = String(value);
+      go(to);
+    },
+    enumerable: true,
+  });
 }
-Object.defineProperty(pageLocation, 'href', {
-  get: () => currentPage().url.href,
-  set: leavePage,
-  enumerable: true,
-});
+Object.defineProperty(pageLocation, 'origin', { get: () => currentPage().url.origin, enumerable: true });
+Object.defineProperty(pageLocation, 'href', { get: () => currentPage().url.href, set: go, enumerable: true });
 
-/** A page can't load another one here, so the render ends. @param {string | URL} href */
-function leavePage(href) {
+/**
+ * A page that moves only its hash stays. Any other URL is another document, which isn't
+ * loaded here, so the render ends.
+ *
+ * @param {string | URL} href
+ */
+function go(href) {
   const page = currentPage();
-  page.fail(new PageLeftError(new URL(href, page.url).href));
+  const to = new URL(href, page.url);
+  const stays = to.hash !== '' && to.href.split('#', 1)[0] === page.url.href.split('#', 1)[0];
+  if (stays) page.url = to;
+  else page.fail(new PageLeftError(to.href));
 }
 
-/** @param {unknown} _state @param {string} _title @param {string | URL | null} [href] */
-function move(_state, _title, href) {
+/**
+ * A page can take only an address of its own origin, as in a browser.
+ *
+ * @param {unknown} state
+ * @param {string} _title
+ * @param {string | URL | null} [href]
+ */
+function move(state, _title, href) {
   const page = currentPage();
-  if (href !== undefined && href !== null) page.url = new URL(href, page.url);
+  if (href !== undefined && href !== null) {
+    const to = URL.canParse(href, page.url.href) ? new URL(href, page.url) : null;
+    if (to === null || to.origin !== page.url.origin || to.username !== page.url.username || to.password !== page.url.password) {
+      throw new DOMException(`A history entry can't have the URL ${String(href)} on ${page.url.origin}.`, 'SecurityError');
+    }
+    page.url = to;
+  }
+  page.state = structuredClone(state);
 }
 
 /** `history`, which only moves the address. */
 const pageHistory = {
-  state: null,
+  get state() {
+    return currentPage().state;
+  },
   length: 1,
   scrollRestoration: 'auto',
   pushState: move,

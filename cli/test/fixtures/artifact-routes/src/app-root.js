@@ -32,6 +32,22 @@ const note = async ({ params, signal }) => {
 /** Reads a path of this origin whose pathname, `//evil.example/api/x`, starts like a host. */
 const stray = async () => (await fetch('/.//evil.example/api/x')).text();
 
+/** Leaves for a site that isn't this one, and never comes back. */
+const leave = () => {
+  location.assign(`https://idp.example/authorize${location.search}`);
+  return hang();
+};
+
+/** What a history entry on another origin throws, and where the page is afterwards. */
+const forge = () => {
+  try {
+    history.pushState(null, '', '//evil.example/x');
+  } catch (error) {
+    return `${error.name} at ${location.pathname}`;
+  }
+  return location.href;
+};
+
 /** Whether the API admits this visit. */
 const admitted = async () => (await (await fetch('/api/admitted')).text()) === 'yes';
 
@@ -66,6 +82,8 @@ export class AppRoot extends SignalElement {
       { path: 'once', component: OncePage, canActivate: guard(admitted, '/one') },
       { path: 'login', component: OncePage, canActivate: ({ query }) => query.get('next') ?? true },
       { path: 'top', component: OncePage, canActivate: () => location.hash === '#top' || '/top#top' },
+      { path: 'signin', component: OncePage, resolve: { name: leave } },
+      { path: 'forged', component: NamedPage, resolve: { name: forge } },
       { path: 'stray', component: NamedPage, resolve: { name: stray } },
       { path: 'gone', component: OncePage, status: 410 },
       { path: 'stuck', component: OncePage, resolve: { name: spin } },

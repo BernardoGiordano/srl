@@ -22,6 +22,7 @@ import { within } from '../delivery/output-tree.mjs';
 import {
   PAGE_TIMEOUT_MS,
   PageError,
+  PageLeftError,
   answered,
   composeDocument,
   emittedStylesheets,
@@ -98,6 +99,9 @@ export async function createRenderer({
      * is a redirect. A page that fails is the fallback with a 500, which the browser can
      * still start. So is a page no thread had room for, with a 503 and a `Retry-After`. The
      * reason goes to the log and never into the response. ADR-0163.
+     *
+     * A page that leaves for another document is the fallback with a 200. The browser starts
+     * the application, which leaves from there with whatever it saves on the way. ADR-0166.
      *
      * Each `Set-Cookie` an upstream answered the page's reads with is on the response.
      *
@@ -182,6 +186,11 @@ async function respond(request, { report, shell, stylesheets, renderer }) {
   } catch (error) {
     request.signal.throwIfAborted();
     const cookies = error instanceof PageError ? error.cookies : [];
+    if (error instanceof PageLeftError) {
+      // The rest of the URL can hold what belongs to the visitor.
+      console.error(`render: ${asked.pathname}: it left for ${new URL(error.href).origin}, and the browser takes it there.`);
+      return answer(shell, 200, { cookies });
+    }
     console.error(`render: ${asked.pathname}: ${error instanceof Error ? error.message : String(error)}`);
     if (error instanceof PoolBusyError) return answer(shell, 503, { more: { 'Retry-After': String(RETRY_AFTER_S) } });
     return answer(shell, 500, { cookies });
