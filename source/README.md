@@ -46,6 +46,11 @@ as `@core/elements/component.js` loads the same module, so mixing the two
 keeps one element registry. Import each component by path, because loading a
 component's module registers its tag.
 
+An application can map other npm packages too. The CLI's development server serves the
+ones the import map names under `/npm/`, and the
+[delivery guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/delivery.md#browser-packages-from-npm)
+shows the entry to add.
+
 ### Node.js or a bundler
 
 Use the package exports when an import map is unavailable.

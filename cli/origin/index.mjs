@@ -405,8 +405,8 @@ export function createOrigin(options) {
   const fallbackRoot = typeof fallback === 'string' ? owningRoot(fallback, mounts) : null;
 
   /**
-   * Each mount's directory with its symlinks resolved, kept once found, because a
-   * mount table does not change while it is served.
+   * Each mount's directory with its symlinks resolved, kept once found. A caller that
+   * changes its table while serving states real paths, because a link could move.
    *
    * @type {Map<string, string>}
    */

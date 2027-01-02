@@ -10,7 +10,8 @@
  * Tests run in Chrome against the source files the browser loads, with no transform.
  * The runner serves the repository root, where the library sits under
  * `node_modules/@srljs/core/` and the application under `web/`. A deployed page sees
- * the library at `/lib/` and the application at `/`. The middleware rewrites the
+ * the library at `/lib/` and the application at `/`, and `srl serve` adds the installed
+ * packages the import map names, at `/npm/`. The middleware rewrites the
  * first shape into the second with `resolveMount` from `cli/origin/`, the rule every
  * srl origin resolves with, so a root-absolute URL in application code resolves in a
  * test as it does in production. ADR-0075, ADR-0126.
@@ -36,7 +37,7 @@ import { join } from 'node:path';
 
 import { LIB_MOUNT_ROUTES, REPO, repoPath } from '../layout.mjs';
 import { hidden, resolveMount } from '../origin/index.mjs';
-import { MANIFEST, PACKAGE, extractImportMap, fileToUrl } from '../package/interface.mjs';
+import { MANIFEST, PACKAGE, extractImportMap, fileToUrl, packageMounts } from '../package/interface.mjs';
 import { htmlAttribute, runnerAdmission, scriptJson } from './runner-admission.mjs';
 import { admitsRunnerRequest, runnerSockets } from './runner-sockets.mjs';
 
@@ -76,6 +77,18 @@ function applicationRoutes(app) {
         ? /** @type {[string, string]} */ ([`/${entry.name}/`, `${base}/${entry.name}/`])
         : /** @type {[string, string]} */ ([`/${entry.name}`, `${base}/${entry.name}`]),
     );
+}
+
+/**
+ * The installed packages the application's import map names, as URL rewrites. ADR-0172.
+ *
+ * @param {string} app
+ * @returns {Array<[string, string]>}
+ */
+function packageRoutes(app) {
+  const dir = join(REPO, app);
+  const { imports } = extractImportMap(readFileSync(join(dir, 'index.html'), 'utf8'), `${app}/index.html`);
+  return packageMounts(dir, imports).map(([prefix, target]) => [prefix, `/${repoPath(target)}/`]);
 }
 
 /**
@@ -125,7 +138,7 @@ function hiddenPath(path) {
  */
 export function testRunnerConfig(options) {
   const { app } = options;
-  const routes = [...LIB_MOUNT_ROUTES, ...applicationRoutes(app)];
+  const routes = [...LIB_MOUNT_ROUTES, ...packageRoutes(app), ...applicationRoutes(app)];
   const admission = runnerAdmission([...LIBRARY_POLICIES, ...(options.policies ?? [])]);
   const { defaultReporter } = /** @type {typeof import('@web/test-runner')} */ (require('@web/test-runner'));
 

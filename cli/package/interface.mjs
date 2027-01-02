@@ -20,9 +20,9 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
-import { extname, join, resolve, sep } from 'node:path';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { commandLine } from '../commands/index.mjs';
@@ -222,8 +222,80 @@ export function mountedFile(url) {
 }
 
 /**
+ * Where the dev server and the test runner serve installed packages, one directory per
+ * package, such as `/npm/mediabunny/`. ADR-0172.
+ */
+export const PACKAGES_URL = '/npm/';
+
+/** The prefix, a package name with its scope, and a path in the package. */
+const PACKAGE_URL = /^\/npm\/((?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*)\/(.*)$/u;
+
+/**
+ * The package a URL under `/npm/` names and the path in it, or null for any other URL.
+ *
+ * @param {string} url
+ * @returns {{ name: string, path: string } | null}
+ */
+export function packageUrl(url) {
+  const [, name, path] = PACKAGE_URL.exec(url.split('?')[0] ?? url) ?? [];
+  return name === undefined || path === undefined ? null : { name, path };
+}
+
+/**
+ * The directory of a package the application can import, or null when it isn't installed.
+ * The nearest `node_modules` above the application wins, as it does for Node and the build.
+ *
+ * @param {string} appDir
+ * @param {string} name
+ * @returns {string | null}
+ */
+export function installedPackage(appDir, name) {
+  let above = resolve(appDir);
+  for (;;) {
+    const dir = join(above, 'node_modules', name);
+    if (existsSync(join(dir, 'package.json'))) return dir;
+    if (dirname(above) === above) return null;
+    above = dirname(above);
+  }
+}
+
+/**
+ * The package behind a URL, with its directory, which is null when it isn't installed.
+ * Null for a URL that names no package, and for an application that holds an
+ * `npm/<package>/` directory of its own, which keeps its URLs. ADR-0172.
+ *
+ * @param {string} appDir
+ * @param {string} url
+ * @returns {{ name: string, path: string, dir: string | null } | null}
+ */
+export function packageAt(appDir, url) {
+  const named = packageUrl(url);
+  if (named === null || existsSync(join(appDir, PACKAGES_URL, named.name))) return null;
+  return { ...named, dir: installedPackage(appDir, named.name) };
+}
+
+/**
+ * URL prefix -> directory, for each installed package an import map names. Nothing else
+ * in `node_modules` gets a URL. ADR-0172.
+ *
+ * @param {string} appDir
+ * @param {Record<string, string>} imports
+ * @returns {Array<[string, string]>}
+ */
+export function packageMounts(appDir, imports) {
+  /** @type {Map<string, string>} */
+  const mounts = new Map();
+  for (const url of Object.values(imports)) {
+    const found = packageAt(appDir, String(url));
+    if (found !== null && found.dir !== null) mounts.set(`${PACKAGES_URL}${found.name}/`, found.dir);
+  }
+  return [...mounts];
+}
+
+/**
  * Resolve a root-absolute browser URL to a file, the way the dev server and the
- * deployment do. The package's mounts come first, then the application.
+ * deployment do. The library's mounts come first, then the installed packages, then the
+ * application.
  *
  * @param {string} appDir
  * @param {string} url
@@ -232,6 +304,8 @@ export function mountedFile(url) {
 export function urlToFile(appDir, url) {
   const mounted = mountedFile(url);
   if (mounted !== null) return mounted;
+  const found = packageAt(appDir, url);
+  if (found !== null && found.dir !== null) return join(found.dir, found.path);
   const path = url.split('?')[0] ?? url;
   return join(appDir, path.replace(/^\//u, ''));
 }

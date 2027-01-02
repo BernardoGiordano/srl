@@ -28,9 +28,10 @@
  * local controls also need their exact hashes, which this check reports.
  *
  * It deliberately does not check the application's own entries, meaning its remotes,
- * its `/src/` and the specifiers of its own vendored dependencies. Those are the
- * application's to declare. Every `integrity` entry is checked, whoever put it there,
- * because a hash nobody verifies is a hash that rots.
+ * its `/src/` and the specifiers of its own dependencies. Those are the application's to
+ * declare. Every `integrity` entry is checked, whoever put it there, because a hash
+ * nobody verifies is a hash that rots. A file under `/npm/` needs no hash, because the
+ * lockfile pins its package. ADR-0172.
  *
  * Every finding is a `Diagnostic` and nothing here prints. cli/diagnostics/index.mjs
  * owns the report, which is what `--json` is, and what lets a suite assert that a
@@ -57,6 +58,7 @@ import {
   SPECIFIER_DIRS,
   extractImportMap,
   importMapFragment,
+  packageAt,
   urlToFile,
 } from '../package/interface.mjs';
 
@@ -262,9 +264,15 @@ async function checkApplication(app, fragment) {
   const unhashed = [];
   for (const url of new Set(Object.values(imports))) {
     if (!url.startsWith('/')) continue; // A bare specifier is somebody else's resolver.
-    if (!(await exists(urlToFile(app.dir, url)))) {
+    const named = packageAt(app.dir, url);
+    if (named !== null && named.dir === null) {
+      refuse(
+        'importmap/target-missing',
+        `the import map points at ${url}, and the package ${named.name} isn't installed.`,
+      );
+    } else if (!(await exists(urlToFile(app.dir, url)))) {
       refuse('importmap/target-missing', `the import map points at ${url}, which does not exist.`);
-    } else if (integrity[url] === undefined && !url.endsWith('/') && !entries.has(url)) {
+    } else if (integrity[url] === undefined && !url.endsWith('/') && !entries.has(url) && named === null) {
       unhashed.push(url);
     }
   }

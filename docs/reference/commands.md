@@ -86,7 +86,7 @@ srl generate component <tag> [options]
 
 Serve the source of one application, and update open pages after an edit. The short form is `srl s`.
 
-The library, the components and the application share one origin, with history fallback. A failure in the page is printed with its code.
+The library, the components and the application share one origin, with history fallback. So do the npm packages the import map names under `/npm/`. A failure in the page is printed with its code.
 
 ```text
 srl serve [options]
