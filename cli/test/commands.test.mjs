@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, symlink } from 'node:fs/promises';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before } from 'node:test';
@@ -183,6 +183,24 @@ void test('each module of cli/ that runs by its path answers as its command does
     if (command !== null) assert.ok(help.stdout.startsWith(`usage: srl ${command}`), file);
   }));
   assert.deepEqual(await readdir(root), []);
+});
+
+void test('a module run through a link answers as it does by its own path', async () => {
+  const links = await mkdtemp(join(tmpdir(), 'srl-links-'));
+  try {
+    // A linked package is what pnpm installs, and a linked file what a project may make.
+    await symlink(CLI, join(links, 'cli'), 'junction');
+    await symlink(join(CLI, 'layout.mjs'), join(links, 'layout.mjs'));
+    for (const args of [['--help'], ['--nonesuch']]) {
+      const direct = await node([join(CLI, 'layout.mjs'), ...args]);
+      assert.notEqual(direct.stdout + direct.stderr, '');
+      for (const file of [join(links, 'cli', 'layout.mjs'), join(links, 'layout.mjs')]) {
+        assert.deepEqual(await node([file, ...args]), direct, `${file} ${args.join(' ')}`);
+      }
+    }
+  } finally {
+    await rm(links, { recursive: true, force: true });
+  }
 });
 
 void test('a value follows its flag after a space or an equals sign', () => {

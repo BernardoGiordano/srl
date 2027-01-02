@@ -12,6 +12,7 @@
  * and a rule between flags each end it before the command does anything.
  */
 
+import { realpathSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -39,7 +40,7 @@ import { COMMANDS } from './table.mjs';
  */
 export function commandLine(meta, command) {
   const [, program, ...args] = process.argv;
-  if (program === undefined || resolve(program) !== meta.filename) return null;
+  if (program === undefined || !names(program, meta.filename)) return null;
 
   /** @type {Command | CommandGroup} */
   const declared = typeof command === 'string' ? COMMANDS[/** @type {keyof Commands} */ (command)] : command;
@@ -54,6 +55,25 @@ export function commandLine(meta, command) {
     process.exitCode = 1;
   }
   return null;
+}
+
+/**
+ * Whether the path Node was given is this module's file. Node resolves the links in a
+ * module's own path and leaves `process.argv[1]` as it was written, and pnpm installs a
+ * package behind a link.
+ *
+ * @param {string} program
+ * @param {string} filename
+ */
+function names(program, filename) {
+  const path = resolve(program);
+  if (path === filename) return true;
+  try {
+    return realpathSync(path) === filename;
+  } catch {
+    // Node started without a file, such as from `node -`.
+    return false;
+  }
 }
 
 /**
