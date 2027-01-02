@@ -23,6 +23,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative, sep } from 'node:path';
 
+import { commandLine } from '../../cli/commands/index.mjs';
 import { errors } from '../../cli/diagnostics/index.mjs';
 import { REPO, exists, readText, walk } from '../../cli/layout.mjs';
 import { PACKAGE } from '../../cli/package/interface.mjs';
@@ -275,14 +276,16 @@ export async function staleDocs(root, files) {
  */
 export const PUBLISHED = [PACKAGE, join(REPO, 'cli')];
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const check = process.argv.includes('--check');
-
+const line = commandLine(import.meta, {
+  summary: 'Copy the documentation into both packages, with an index.',
+  flags: { check: { type: 'switch', help: 'Write nothing, and fail when a copy is missing or stale.' } },
+});
+if (line !== null) {
   for (const root of PUBLISHED) {
     const name = relative(REPO, root);
     const files = await packageDocs(root);
 
-    if (check) {
+    if (line.check) {
       const stale = await staleDocs(root, files);
       if (stale.length === 0) {
         console.log(`  ok   ${`${name}/${SHIPPED}/`.padEnd(24)} ${String(files.size).padStart(8)} file(s) current`);

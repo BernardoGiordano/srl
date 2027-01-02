@@ -44,6 +44,11 @@ vendored dependencies. The generated import map and the root TypeScript paths
 must agree with it. Update the declaration and run the verifier when adding a
 published module.
 
+`cli/commands/table.mjs` declares what each command of `srl` takes, and
+`commandLine()` beside it is the one reader of `process.argv`. Declare a flag
+there before you use it, then run `npm run docs:write`. A tool in `tools/` hands
+`commandLine()` its own declaration.
+
 Keep JSDoc types beside JavaScript. A source comment should explain a local
 rule or surprising choice. Put a longer decision and its tradeoffs in
 [an ADR](docs/adr/), then cite its number near the code. Start from the

@@ -61,6 +61,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { build as viteBuild } from 'vite';
 import ts from 'typescript';
 
+import { commandLine } from '../../cli/commands/index.mjs';
 import { minifyTemplate } from '../../cli/delivery/template-html.mjs';
 import { REPO, exists, walk } from '../../cli/layout.mjs';
 import { barrelSource, declarationBarrelSource } from '../../cli/package/door.mjs';
@@ -907,10 +908,12 @@ export const BUNDLE_DECLARATIONS = BUNDLES.flatMap((bundle) => [
   bundle.minifiedDeclaration,
 ]);
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const check = process.argv.includes('--check');
-
-  if (check) {
+const line = commandLine(import.meta, {
+  summary: 'Write the bundles both packages publish, and their declarations.',
+  flags: { check: { type: 'switch', help: 'Write nothing, and fail when one is missing.' } },
+});
+if (line !== null) {
+  if (line.check) {
     const published = [...BUNDLE_FILES, ...BUNDLE_DECLARATIONS];
     const missing = [];
     for (const file of published) if (!(await exists(join(PACKAGE, file)))) missing.push(file);
