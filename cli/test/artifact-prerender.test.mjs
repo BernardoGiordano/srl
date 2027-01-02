@@ -8,7 +8,7 @@ import test from 'node:test';
 import { fallbackDocument } from '../delivery/artifact-report.mjs';
 import { buildArtifact, buildRemoteArtifact, fallbackStage } from '../delivery/build.mjs';
 import { within, writeWithin } from '../delivery/output-tree.mjs';
-import { capturePage, launchChrome } from '../delivery/chrome-renderer.mjs';
+import { captureIn, launchChrome } from '../delivery/chrome-renderer.mjs';
 import { watchClock } from '../delivery/page-render.mjs';
 import { prerenderStage, renderDocuments } from '../delivery/prerender.mjs';
 import { refreshDocuments } from '../delivery/refresh-documents.mjs';
@@ -551,14 +551,7 @@ void test('the capture reads the newest navigation measure', async () => {
       performance.measure('srl:navigation', { start: 0, detail: { failed: true, status: 500, reason: 'no data' } });
       performance.measure('srl:navigation', { start: 0, detail: { failed: false, status: 404, reason: 'no post' } });
     });
-    const capture = await page.evaluate(capturePage, {
-      measure: 'srl:navigation',
-      leavingMark: 'test:leaving',
-      settledUrl: '/unused',
-      clockRead: 'test.clock',
-      headMark: 'data-srl-head',
-      takeoverMark: 'srl:takeover',
-    });
+    const capture = await captureIn(page);
     assert.ok(typeof capture !== 'string');
     assert.deepEqual(
       [capture.failed, capture.status, capture.reason],

@@ -40,6 +40,7 @@ import {
   withNotes,
 } from '../delivery/page-render.mjs';
 import { PAGES_HOOK, askPages, holdRoutes } from '../delivery/page-list.mjs';
+import { ELEMENTS, nodesWritten } from '../delivery/read-back.mjs';
 import { asker } from '../delivery/render-record.mjs';
 import { APPLICATION } from './chunk-copy.mjs';
 import { registry } from './dom.mjs';
@@ -345,6 +346,7 @@ async function render(page, application) {
     status,
     reason,
     root: root === null ? null : root.outerHTML,
+    nodes: root === null ? [] : nodesWritten(/** @type {Element} */ (/** @type {unknown} */ (root)), ELEMENTS),
     head: page.root.querySelectorAll(`head [${HEAD_MARK}]`).map(headTag),
     scripts: root?.querySelectorAll('script').length ?? 0,
   });

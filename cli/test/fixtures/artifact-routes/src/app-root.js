@@ -8,6 +8,7 @@ import { MissingPage } from './missing-page.js';
 import { NamedPage } from './named-page.js';
 import { OncePage } from './once-page.js';
 import { PostPage } from './post-page.js';
+import { WrittenPage } from './written-page.js';
 
 /**
  * What `/api<path>` says, as text. The error carries the answer's status.
@@ -112,6 +113,15 @@ export class AppRoot extends SignalElement {
         path: 'posts/:id',
         component: PostPage,
         resolve: { name: (context) => named(`/posts/${String(context.params.id)}`)(context) },
+      },
+      {
+        path: 'written/:node/:text',
+        component: WrittenPage,
+        resolve: {
+          node: ({ params }) => params.node,
+          text: (context) => named(`/texts/${String(context.params.text)}`)(context),
+        },
+        head: ({ data }) => ({ title: String(data.text), meta: [{ name: 'description', content: String(data.text) }] }),
       },
       {
         path: 'notes/:id',

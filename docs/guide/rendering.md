@@ -165,6 +165,17 @@ one build names every route that failed, with the error its resolver or its page
   route whose `status` is an error. To prerender an error page for your host, give it a route
   without a `status`.
 - The page throws nothing, settles within 30 seconds and renders no `<script>`.
+- No text turns into markup. HTML has no escape for a comment, or for the text of a `<style>`,
+  `<iframe>`, `<noscript>`, `<xmp>`, `<noembed>` or `<noframes>`. A comment your code made from
+  a visitor's `--><img src=x>` would be an image in the document, so the route fails and the
+  error names the node. Put such text in an ordinary element or an attribute, which HTML
+  escapes, as a template's `{{ }}` does. A `<plaintext>` and a `<template shadowrootmode>` fail
+  too, because a browser reads them as something else than the page had.
+  [ADR-0170](../adr/0170-a-render-ships-only-what-its-page-wrote.md) records the rule.
+
+The HTML parser also rearranges markup that only code can build. It ends a `<p>` at a `<div>`
+inside it, and drops a `<form>` inside a `<form>`. Such a route doesn't fail. Its document shows
+what the parser makes of it, and the live page shows what your code built.
 
 The page reads the fallback's `<html lang>` as the visitor's language, and prefers a light
 theme.
@@ -472,7 +483,8 @@ The server's log has a line for each load that failed and each thread that stopp
   the way, such as the state of a sign-in.
 - Markup given as text, such as `element.innerHTML = text`, throws, as it does in the browser
   under the policy every build carries. So does a name for an element or an attribute that
-  isn't one. Visitor data can't become markup that way.
+  isn't one. A page whose comment or `<style>` would turn into markup in the document
+  [fails](#what-a-route-needs). Visitor data can't become markup in any of these ways.
 - The server's log says why a page failed or named nothing, in a line that starts with
   `render:` and the path. The response never says it.
 - A redirect's `Location` is a path with its query and hash. It names no scheme or host, so

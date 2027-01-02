@@ -113,6 +113,8 @@ A server sends its markup to a visitor, so the DOM refuses what a browser refuse
 - A page whose policy says `require-trusted-types-for 'script'`, which every build's does,
   can't assign text to `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `srcdoc`.
   `trustedTypes` is there, and admits the policy names the CSP admits.
+- A text that a document would turn into markup, such as one that ends its comment, fails the
+  page in both renderers ([ADR-0170](0170-a-render-ships-only-what-its-page-wrote.md)).
 
 ### The suite
 

@@ -38,6 +38,7 @@ import {
   watchClock,
   withNotes,
 } from './page-render.mjs';
+import { ELEMENTS, nodesWritten } from './read-back.mjs';
 import { asker, isPageRead, recordedHeaders } from './render-record.mjs';
 
 /** @import { HeadTag, RouteRead } from './document-head.mjs' */
@@ -361,18 +362,30 @@ async function pageOrigin({ publicDir, shell, documents, fallbackFile, csp, rout
  * @returns {Promise<LiveCapture>}
  */
 async function visit(tab, origin, asked, heard, limits) {
-  const capture = await load(tab, origin, asked, heard, limits, (page) =>
-    page.evaluate(capturePage, {
-      measure: NAVIGATION_MEASURE,
-      leavingMark: LEAVING_MARK,
-      settledUrl: SETTLED_URL,
-      clockRead: CLOCK_READ,
-      headMark: HEAD_MARK,
-      takeoverMark: TAKEOVER_MARK,
-    }),
-  );
+  const capture = await load(tab, origin, asked, heard, limits, captureIn);
   if (typeof capture !== 'string') return capture;
   throw new PageLeftError(askedAs(capture, origin, asked));
+}
+
+/**
+ * Ask a page what it shows, once its navigation ended. The two functions cross as their
+ * source, because a page's policy lets it evaluate none.
+ *
+ * @param {Tab['page']} page
+ * @returns {Promise<LiveCapture | string>}
+ */
+export async function captureIn(page) {
+  const names = {
+    measure: NAVIGATION_MEASURE,
+    leavingMark: LEAVING_MARK,
+    settledUrl: SETTLED_URL,
+    clockRead: CLOCK_READ,
+    headMark: HEAD_MARK,
+    takeoverMark: TAKEOVER_MARK,
+    elements: ELEMENTS,
+  };
+  const captured = await page.evaluate(`(${String(capturePage)})(${JSON.stringify(names)}, ${String(nodesWritten)})`);
+  return /** @type {LiveCapture | string} */ (captured);
 }
 
 /** @typedef {{ timeout: number, signal?: AbortSignal | undefined }} Limits */
@@ -515,7 +528,7 @@ function watchLeaving(mark) {
  * What a page shows once its navigation ended. `losses` is what the document showed that the
  * live page didn't keep.
  *
- * @typedef {Ended & { href: string, root: string | null, head: HeadTag[], scripts: number, clock: boolean, losses: string[] }} LiveCapture
+ * @typedef {Ended & { href: string, root: string | null, nodes: string[], head: HeadTag[], scripts: number, clock: boolean, losses: string[] }} LiveCapture
  */
 
 /**
@@ -535,12 +548,13 @@ function lastOutcome(measure) {
  * wrote. A navigation that failed has no render to wait for. A page that left has no
  * answer, and only the URL it left for is returned.
  *
- * @param {{ measure: string, leavingMark: string, settledUrl: string, clockRead: string, headMark: string, takeoverMark: string }} names
+ * @param {{ measure: string, leavingMark: string, settledUrl: string, clockRead: string, headMark: string, takeoverMark: string, elements: typeof ELEMENTS }} names
  *   `clockRead` is the key `watchClock` flags under, and `headMark` the attribute the router
  *   marks a head element with.
+ * @param {typeof nodesWritten} listNodes
  * @returns {Promise<LiveCapture | string>}
  */
-export async function capturePage({ measure, leavingMark, settledUrl, clockRead, headMark, takeoverMark }) {
+async function capturePage({ measure, leavingMark, settledUrl, clockRead, headMark, takeoverMark, elements }, listNodes) {
   /** @returns {string | undefined} */
   const left = () =>
     /** @type {{ detail: { href: string } } | undefined} */ (
@@ -574,6 +588,7 @@ export async function capturePage({ measure, leavingMark, settledUrl, clockRead,
     reason,
     href: location.href,
     root: root?.outerHTML ?? null,
+    nodes: root === null ? [] : listNodes(root, elements),
     head: [...document.head.querySelectorAll(`[${headMark}]`)].map((element) => ({
       name: element.localName,
       attrs: [...element.attributes].map(({ name, value }) => ({ name, value })),

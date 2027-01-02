@@ -15,6 +15,7 @@
 
 import { parse, parseFragment } from 'parse5';
 
+import { RAW_ELEMENTS, VOID_ELEMENTS } from '../delivery/read-back.mjs';
 import { defineControls, pressed } from './controls.mjs';
 import { eventOf } from './events.mjs';
 import { dataAttribute, validAttribute, validQualified, validTokens } from './names.mjs';
@@ -1938,7 +1939,8 @@ function fill(parent, parsed) {
 }
 
 /**
- * HTML as the children of `context`. Its elements are inert until they enter a page.
+ * HTML as the children of `context`. Its elements are inert until they enter a page. A
+ * template belongs to a document without scripts, so a `<noscript>` in it holds elements.
  *
  * @param {string} html
  * @param {ServerElement} context
@@ -1948,7 +1950,7 @@ export function fragmentOf(html, context) {
   const fragment = new ServerFragment();
   const parsed =
     context.localName === 'template'
-      ? parseFragment(html)
+      ? parseFragment(html, { scriptingEnabled: false })
       : parseFragment(
           /** @type {never} */ ({
             nodeName: context.localName,
@@ -1984,10 +1986,8 @@ export function documentOf(html) {
   return root;
 }
 
-const VOID = new Set(
-  'area base basefont bgsound br col embed frame hr img input keygen link meta param source track wbr'.split(' '),
-);
-const RAW = new Set(['style', 'script', 'xmp', 'iframe', 'noembed', 'noframes', 'plaintext', 'noscript']);
+const VOID = new Set(VOID_ELEMENTS);
+const RAW = new Set(RAW_ELEMENTS);
 
 /** @param {string} text */
 function escapeText(text) {

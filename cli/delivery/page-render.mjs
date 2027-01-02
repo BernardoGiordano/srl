@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { LIB } from '../package/interface.mjs';
 import { withRouteHead } from './document-head.mjs';
 import { within } from './output-tree.mjs';
+import { misread } from './read-back.mjs';
 
 /** @import { ArtifactSecurity } from './artifact-report.mjs' */
 /** @import { HeadFacts, HeadTag, RouteHead, RouteRead } from './document-head.mjs' */
@@ -139,24 +140,27 @@ const HEAD_ATTRIBUTES = new Map([
 
 /**
  * What a page shows once its navigation ended. `scripts` counts the `<script>` elements in
- * its root.
+ * its root, and `nodes` is what `nodesWritten` lists for it.
  *
- * @typedef {Ended & { root: string | null, head: HeadTag[], scripts: number }} Capture
+ * @typedef {Ended & { root: string | null, nodes: readonly string[], head: HeadTag[], scripts: number }} Capture
  */
 
 /**
  * The page's render and head, or a refusal when they may not become a document.
  *
  * A marked head element is admitted only as the router writes one, because the document
- * carries it to every visitor.
+ * carries it to every visitor. A render is admitted only when a browser reads it back as
+ * the page wrote it, so no text a page held becomes markup. ADR-0170.
  *
  * @param {Capture} capture
  * @returns {{ root: string, head: HeadTag[] }}
  */
-export function admitCapture({ failed, reason, root, head, scripts }) {
+export function admitCapture({ failed, reason, root, nodes, head, scripts }) {
   if (failed) throw new Error(navigationFailed(reason));
   if (root === null) throw new Error('the page has no <app-root>');
   if (scripts > 0) throw new Error('its render holds a <script>');
+  const changed = misread(root, nodes);
+  if (changed !== null) throw new Error(`its render holds ${changed}`);
   for (const { name, attrs } of head) {
     const allowed = HEAD_ATTRIBUTES.get(name);
     const named = attrs.filter((attr) => attr.name === 'name' || attr.name === 'property').length;
