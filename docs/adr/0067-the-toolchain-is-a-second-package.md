@@ -20,6 +20,8 @@ Vite, TypeScript and parse5 are exact-pinned dependencies of `@srljs/cli`. `@srl
 
 A server that hosts or renders an artifact loads parse5 and neither of the others, which are most of the 70 MB it installs. They stay plain dependencies. As `optionalDependencies`, `--omit=optional` would leave them out, but npm also skips an optional package without a word when its download fails or its `engines` refuse the running Node. Vite refuses Node 22.0 to 22.11, which this package accepts, so an ordinary project there would lose its build. The [delivery guide](../guide/delivery.md#what-the-server-needs-installed) says which three packages to copy instead.
 
+`srl new` lists `@srljs/cli` under `devDependencies`, because most applications are files on a host that installs nothing. Under `dependencies`, every production install would bring the 70 MB. A project with a server of its own moves the package. The guide says so, because without the package no code of ours runs to say it.
+
 `@srljs/core` is a peer dependency at the exact same version. The CLI reads the library's manifest and imports several of its modules directly, including the manifest policy and the template dialect. A version range would let the checker enforce a different dialect from the one the browser runs, so the two packages release together.
 
 The CLI looks for the library in a checkout first and then through `import.meta.resolve('@srljs/core/package.json')`. When installed under `node_modules`, it takes the repository root from the working directory. `SRL_ROOT` overrides both. The root `package.json` declares `workspaces: ["source", "cli"]`, so a checkout resolves the same way an install does.

@@ -191,6 +191,9 @@ const site = await serveArtifact({
 process.once('SIGTERM', () => void site.close());
 ```
 
+`srl new` lists this package under `devDependencies`. Move it to `dependencies` for a server
+of your own, because `npm ci --omit=dev` leaves it out otherwise.
+
 The [delivery guide](https://github.com/BernardoGiordano/srl/blob/main/docs/guide/delivery.md#serving-the-artifact)
 lists its options and has the nginx rule for a host of files.
 

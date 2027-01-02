@@ -269,8 +269,9 @@ The machine that runs the command needs three things.
 - The directory a server answers from, which `--out` names. It starts as a copy of the
   artifact's `public/` and must hold the same build, or the command refuses, because a
   document pins its own build's files.
-- `@srljs/cli`, and Chrome or `--renderer node`. `srl new` lists the package under
-  `devDependencies`, which a production install leaves out, so move it to `dependencies`.
+- `@srljs/cli`, and Chrome or `--renderer node`. `srl new` lists the package where a
+  production install leaves it out. [What the server needs
+  installed](delivery.md#what-the-server-needs-installed) has the two ways around it.
 
 A route the build didn't name is added. A route that fails keeps its document, the routes
 that rendered are written, and the command exits 1. A route you name whose record is gone is
@@ -409,8 +410,10 @@ process.once('SIGTERM', () => void site.close());
 
 This is the whole server. It sends the files and the prerendered documents with their
 headers, forwards `/api/`, and renders a page for each other URL.
-[In Node](delivery.md#in-node) explains the options it shares with a host of files. With
-`render`, these matter too.
+[In Node](delivery.md#in-node) explains the options it shares with a host of files. `srl new`
+lists `@srljs/cli` where a production install leaves it out, so read
+[what the server needs installed](delivery.md#what-the-server-needs-installed) before you
+deploy. With `render`, these options matter too.
 
 - `origin` is your public origin, which a page reads as `location.origin`. The server won't
   start without it. It never reads the origin from a request, because a client can send any

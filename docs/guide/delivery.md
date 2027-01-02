@@ -303,8 +303,8 @@ process.once('SIGTERM', () => void site.close());
   every file as it is.
 - Restart it with each deploy, because it reads `artifact.json` once. A document
   `srl prerender` writes is served without a restart.
-- It needs `@srljs/cli` under `dependencies`. `srl new` lists the package under
-  `devDependencies`, which a production install leaves out.
+- It needs `@srljs/cli` on the server, where a production install
+  [leaves it out](#what-the-server-needs-installed) until you move it to `dependencies`.
 - Add the server's file to `include` in `tsconfig.json`, and `srl check` checks it too. `srl
   new` names only the application there.
 - It answers a `Range` request with the whole file, which a video player may refuse. Serve
@@ -317,11 +317,16 @@ The module is new in 1.3 and stable as shown. It is experimental with `render: t
 
 #### What the server needs installed
 
-`@srljs/cli` also brings the build's tools, mostly TypeScript and Vite. A server runs neither.
+`srl new` lists `@srljs/cli` under `devDependencies`, because an application on a file server
+needs it only to build. `npm ci --omit=dev` leaves it out, and your own server then stops as it
+starts, with `Cannot find package '@srljs/cli'`. There are two ways to have it there.
+
+It also brings the build's tools, mostly TypeScript and Vite. A server runs neither, so the
+second way leaves them behind.
 
 | On the server | Size | How |
 |---|---|---|
-| The whole install | About 70 MB | List `@srljs/cli` under `dependencies`, and run `npm ci --omit=dev`. |
+| The whole install | About 70 MB | Move `@srljs/cli` to `dependencies` at the same version and run `npm install`. Then `npm ci --omit=dev` installs it. |
 | `@srljs/cli`, `@srljs/core` and `parse5` | About 7 MB | Copy the three from the install that built the artifact. |
 
 The copy fits a server that imports nothing else. It is enough for `serveArtifact`, with

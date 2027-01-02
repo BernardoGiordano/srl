@@ -38,8 +38,9 @@
  *      in the program where a declaration belongs. ADR-0066.
  *   6. Typechecks every module of the CLI the shipped documentation names, and every
  *      sample that imports one, under `strict`. ADR-0171.
- *   7. Deploys the built artifact with the commands the delivery guide gives, and asks the
- *      server for a page there. ADR-0067.
+ *   7. Deploys the built artifact both ways the delivery guide gives, which are the three
+ *      packages it copies and a production install, and asks each server for a page.
+ *      ADR-0067.
  *   8. Reads the documentation each package ships. Every relative link resolves inside
  *      its package, and every record the package cites is in its own docs/adr/.
  *      ADR-0121.
@@ -53,7 +54,7 @@
  */
 
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -540,6 +541,58 @@ async function deployedServer(project) {
   return info('pack/deploy', 'a server renders a page on the three packages the delivery guide copies', { group: GROUP });
 }
 
+/** What the guide says a server without the toolchain stops with. */
+const ABSENT = "Cannot find package '@srljs/cli'";
+
+/**
+ * The guide's other way, which is a production install. The manifest `srl new` wrote leaves
+ * the toolchain out, and the server starts once the package is under `dependencies`.
+ *
+ * @param {string} project
+ * @param {string[]} tarballs
+ * @returns {Promise<Diagnostic>}
+ */
+async function productionInstall(project, tarballs) {
+  const manifest = /** @type {{ dependencies: Record<string, string>, devDependencies: Record<string, string> }} */ (
+    JSON.parse(await readFile(join(project, 'package.json'), 'utf8'))
+  );
+  const [core = '', cli = ''] = tarballs.map((file) => `file:${file}`);
+  const packed = { '@srljs/core': core, '@srljs/cli': cli };
+  /** @param {Record<string, string>} field */
+  const fromTarballs = (field) =>
+    Object.fromEntries(Object.entries(field).map(([name, version]) => [name, Object.hasOwn(packed, name) ? packed[/** @type {keyof typeof packed} */ (name)] : version]));
+  const written = { dependencies: fromTarballs(manifest.dependencies), devDependencies: fromTarballs(manifest.devDependencies) };
+  const moved = { dependencies: packed, devDependencies: {} };
+
+  const outputs = await Promise.all(
+    [written, moved].map(async (fields) => {
+      const dir = await mkdtemp(join(tmpdir(), 'srl-production-'));
+      try {
+        await writeFile(join(dir, 'package.json'), JSON.stringify({ ...manifest, ...fields }));
+        await writeFile(join(dir, 'start.mjs'), DEPLOYED);
+        await cp(join(project, 'dist'), join(dir, 'dist'), { recursive: true });
+        await run('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: dir });
+        await run(process.execPath, ['start.mjs'], { cwd: dir, timeout: 60_000 });
+        return '';
+      } catch (cause) {
+        return message(cause);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }),
+  );
+  const [asWritten = '', asMoved = ''] = outputs;
+  if (!asWritten.includes(ABSENT) || asMoved !== '') {
+    return refuse(
+      'pack/production-install',
+      `the delivery guide says a production install of the scaffolded manifest stops with "${ABSENT}", and ` +
+        `that the server starts with the package under \`dependencies\`. They did this:\n\n` +
+        indent(`as written: ${asWritten === '' ? 'it started' : asWritten}\nmoved: ${asMoved === '' ? 'it started' : asMoved}`),
+    );
+  }
+  return info('pack/production', 'a production install needs @srljs/cli under `dependencies`, and a server starts there', { group: GROUP });
+}
+
 /** The installed packages, by the directory name under node_modules/@srljs. */
 const PACKAGES = ['core', 'cli'];
 
@@ -707,9 +760,10 @@ async function modelAdapters(project) {
  * Drive the installed project, and say what each step found.
  *
  * @param {string} project
+ * @param {string[]} tarballs
  * @returns {Promise<Diagnostic[]>}
  */
-async function check(project) {
+async function check(project, tarballs) {
   /* ── The two facts that have to be found rather than written down ─────── */
 
   const resolved = await srl(project, ['layout', '--apps']);
@@ -823,7 +877,7 @@ async function check(project) {
 
   /* ── A server runs where the guide deploys it ─────────────────────────── */
 
-  found.push(await deployedServer(project));
+  found.push(...(await Promise.all([deployedServer(project), productionInstall(project, tarballs)])));
 
   /* ── Each package carries its documentation ──────────────────────────── */
 
@@ -910,7 +964,7 @@ export async function checkPackagedInstall(options = {}) {
     // the absence of one rather than the reason for it.
     const created = await create(probe, tarballs);
     found.push(...created);
-    if (!hasErrors(created)) found.push(...(await check(join(probe, PROJECT))));
+    if (!hasErrors(created)) found.push(...(await check(join(probe, PROJECT), tarballs)));
   } finally {
     if (options.keep === true) {
       found.push(info('pack/kept', `kept for inspection: ${probe}`, { group: GROUP }));
