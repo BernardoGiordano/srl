@@ -84,3 +84,29 @@ void test('missing or edited matching controls are refused', async () => {
     assert.deepEqual(await codes(await application((map) => { map.integrity[url] = 'sha384-invalid'; })), ['importmap/edited-hash']);
   }
 });
+
+void test('a mapped package is checked where it is installed, and needs no hash', async () => {
+  /** @param {Record<string, string>} imports */
+  const check = async (imports) => {
+    const app = await application((map) => Object.assign(map.imports, imports));
+    try {
+      await mkdir(join(app.dir, 'node_modules', 'flat'), { recursive: true });
+      await writeFile(join(app.dir, 'node_modules', 'flat', 'package.json'), '{}');
+      await writeFile(join(app.dir, 'node_modules', 'flat', 'index.js'), 'export {};\n');
+      const found = await checkImportMaps({ apps: [app] });
+      return found
+        .filter(({ severity }) => severity !== 'info')
+        .map(({ code, message }) => `${code} ${message}`);
+    } finally {
+      await rm(app.dir, { recursive: true, force: true });
+    }
+  };
+
+  assert.deepEqual(await check({ flat: '/npm/flat/index.js' }), []);
+
+  const [missing = ''] = await check({ flat: '/npm/flat/gone.js' });
+  assert.match(missing, /^importmap\/target-missing .*\/npm\/flat\/gone\.js, which does not exist/u);
+
+  const [absent = ''] = await check({ absent: '/npm/absent/index.js' });
+  assert.match(absent, /^importmap\/target-missing .*the package absent isn't installed/u);
+});

@@ -46,6 +46,8 @@
  *                 304s. `cli/origin/` sends the `ETag` and answers the
  *                 `If-None-Match`, and what is stated here is only that the
  *                 browser is allowed to ask. ADR-0081.
+ *   packages      each installed package the import map names, at `/npm/<package>/`,
+ *                 so a browser dependency needs no copy in the application. ADR-0172.
  *   reach         127.0.0.1 unless `--host` names another address, and the
  *                 origin's Host admission ahead of every route, the proxy
  *                 included. `--allowed-host` adds a hostname. ADR-0131.
@@ -55,6 +57,7 @@
  * than by spawning this file and parsing its stdout.
  */
 
+import { realpathSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -63,10 +66,10 @@ import { templateAnnouncer } from '../delivery/source-manifest.mjs';
 import { printable } from '../diagnostics/index.mjs';
 import { inlineTailwindSource } from './tailwind-source.mjs';
 import { startUpdateSession } from './updates.mjs';
-import { REPO, selectedApp } from '../layout.mjs';
+import { repoPath, selectedApp } from '../layout.mjs';
 import { forwarding } from '../origin/forwarding.mjs';
 import { reach, serveOrigin } from '../origin/index.mjs';
-import { MOUNTS as PACKAGE_MOUNTS } from '../package/interface.mjs';
+import { MOUNTS as LIBRARY_MOUNTS, extractImportMap, packageMounts } from '../package/interface.mjs';
 
 /** @import { Upstream } from '../origin/types.js' */
 
@@ -98,11 +101,36 @@ export async function serveApplication(options) {
    * serve a layout the other two do not.
    *
    * The application is last because its mount is `/`, which matches everything.
+   * `mountPackages` keeps the installed packages between the two.
    *
    * @type {Array<[string, string]>}
    */
-  const mounts = [...PACKAGE_MOUNTS, ['/', app.dir]];
+  const mounts = [...LIBRARY_MOUNTS, ['/', app.dir]];
   const entryDocument = join(app.dir, 'index.html');
+
+  /**
+   * Mount the packages an entry document's import map names, and only those. It runs for
+   * every document sent, so a dependency added while serving needs no restart. A map that
+   * doesn't parse changes nothing, because the browser reports it.
+   *
+   * Each target is a real path. The origin resolves a target once, and pnpm points a
+   * package's link elsewhere on an update.
+   *
+   * @param {string} html
+   */
+  const mountPackages = (html) => {
+    try {
+      const { imports } = extractImportMap(html, entryDocument);
+      const packages = packageMounts(app.dir, imports).map(
+        ([prefix, dir]) => /** @type {[string, string]} */ ([prefix, realpathSync(dir)]),
+      );
+      mounts.splice(LIBRARY_MOUNTS.length, mounts.length - LIBRARY_MOUNTS.length - 1, ...packages);
+    } catch {
+      return;
+    }
+  };
+  mountPackages(await readFile(entryDocument, 'utf8').catch(() => ''));
+
   const manifest = templateAnnouncer(app, log);
 
   /**
@@ -149,6 +177,7 @@ export async function serveApplication(options) {
         if (file === manifest.file) return manifest.representation();
         if (file !== entryDocument) return null;
         const source = await readFile(file, 'utf8');
+        mountPackages(source);
         const inlined = await inlineTailwindSource(source, app.dir);
         if (updates === null && inlined === null) return null;
         const html = inlined ?? source;
@@ -232,7 +261,7 @@ if (line !== null) {
     console.log('  listening on %s, so other machines on this network can reach it', host);
   }
   for (const [prefix, dir] of server.mounts) {
-    console.log('  %s -> %s', prefix.padEnd(13), dir.slice(REPO.length + 1) || '.');
+    console.log('  %s -> %s', prefix.padEnd(13), repoPath(dir) || '.');
   }
   for (const { prefix, origin } of proxies) {
     console.log('  %s -> %s', `${prefix}/`.padEnd(13), origin.origin);

@@ -142,6 +142,7 @@ Numbers are permanent and never reused, so the index has gaps.
 | [ADR-0169](0169-only-a-rendered-page-loads-the-rules-for-one.md) | Only a rendered page loads the rules for one | accepted | `source/lib/core/elements/carried.js`, `source/lib/core/elements/takeover.js`, `source/lib/core/application/runtime.js`, `source/package.json`, `cli/delivery/document-head.mjs`, `cli/delivery/artifact-report.mjs`, `cli/delivery/document-reader.mjs`, `cli/package/interface.mjs`, `cli/package/entry.mjs`, `tools/delivery/package-bundle.mjs` |
 | [ADR-0170](0170-a-render-ships-only-what-its-page-wrote.md) | A render ships only what its page wrote | accepted | `cli/delivery/read-back.mjs`, `cli/delivery/page-render.mjs`, `cli/delivery/chrome-renderer.mjs`, `cli/server/worker.mjs`, `cli/server/dom.mjs`, `cli/test/read-back.test.mjs` |
 | [ADR-0171](0171-the-toolchains-public-modules-ship-declarations.md) | The toolchain's public modules ship declarations | accepted | `cli/package.json`, `tools/delivery/package-types.mjs`, `tools/checks/pack-check.mjs`, `cli/server/host.mjs`, `cli/origin/types.d.ts`, `tsconfig.json` |
+| [ADR-0172](0172-development-serves-the-packages-the-import-map-names.md) | Development serves the packages the import map names | accepted | `cli/package/interface.mjs`, `cli/dev/serve.mjs`, `cli/dev/updates.mjs`, `cli/checks/importmap-check.mjs`, `cli/testing/web-test-runner.mjs` |
 
 <!-- /generated:adr-index -->
 

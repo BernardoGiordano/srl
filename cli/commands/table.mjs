@@ -134,8 +134,8 @@ export const COMMANDS = /** @satisfies {Readonly<Record<string, SrlCommand>>} */
       alias: 's',
       summary: 'Serve the source of one application, and update open pages after an edit.',
       about:
-        'The library, the components and the application share one origin, with history fallback. A ' +
-        'failure in the page is printed with its code.',
+        'The library, the components and the application share one origin, with history fallback. So do the ' +
+        'npm packages the import map names under `/npm/`. A failure in the page is printed with its code.',
       flags: {
         app: APP,
         port: { type: 'number', value: '<n>', range: PORT, default: 8000, help: 'The port. `0` takes a free one.' },

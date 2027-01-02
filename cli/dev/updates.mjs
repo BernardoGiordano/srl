@@ -45,6 +45,7 @@ import { fileURLToPath } from 'node:url';
 
 import { error, formatLine, printable, warning } from '../diagnostics/index.mjs';
 import { sameOrigin, toFile } from '../origin/index.mjs';
+import { PACKAGES_URL } from '../package/interface.mjs';
 
 /** @import { IncomingMessage, ServerResponse } from 'node:http' */
 
@@ -279,7 +280,10 @@ export function startUpdateSession(options) {
 
   /* ── Watching ────────────────────────────────────────────────────────── */
 
-  for (const [, target] of mounts) {
+  for (const [prefix, target] of mounts) {
+    // An installed package isn't the application's source, so a change to it updates nothing.
+    if (prefix.startsWith(PACKAGES_URL)) continue;
+
     const controller = new AbortController();
     watchers.add(controller);
 

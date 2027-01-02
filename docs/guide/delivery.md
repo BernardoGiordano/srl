@@ -8,8 +8,9 @@ npx --no-install srl serve --app web --open
 npx --no-install srl build --app web
 ```
 
-The dev server serves the application, `/lib/`, and `/components/` on one
-origin, supports history fallback, and sends updates to open pages. In this
+The dev server serves the application, `/lib/`, `/components/` and the
+[npm packages](#browser-packages-from-npm) the application maps on one origin,
+supports history fallback, and sends updates to open pages. In this
 repository, `npm start` serves the example and `npm run build -- --app example`
 builds it. The example's Node server also serves its API and sign-in routes.
 
@@ -115,6 +116,47 @@ relative imports inside the application and drops the rest: `@import
 'tailwindcss'`, which the browser compiler adds itself, imports from outside the
 application, and `@source` paths, because the browser compiler scans the page.
 Editing the file reloads the page. ADR-0137.
+
+## Browser packages from npm
+
+An application can import a package it installs. Install the package, then name its
+browser file in the import map, under `/npm/<package>/`.
+
+```bash
+npm install --save-dev --save-exact html2canvas-pro
+```
+
+```json
+"html2canvas-pro": "/npm/html2canvas-pro/dist/html2canvas-pro.esm.js"
+```
+
+```js
+const { default: html2canvas } = await import('html2canvas-pro');
+```
+
+`srl serve` and the test runner serve the installed directory of each package the
+import map names, and a page load picks up an edit to the map. Nothing else in
+`node_modules` has a URL. `srl check importmap` reports a file that doesn't exist and a
+package that isn't installed. The entry needs no integrity hash, because the lockfile
+pins the package. ADR-0172.
+
+- Map an ES module that runs in a browser without a bundler. Many packages ship one
+  self-contained file under `dist/`. A bare import inside the file needs an import map
+  entry of its own.
+- The build resolves the package's name through its `exports`, so it can bundle a
+  different file than development loads. Run `srl preview` on the artifact to test that
+  file.
+- Destructure a dynamic import, as above. The build then drops the exports nothing
+  uses, and it keeps all of them for `const module = await import(…)`.
+- `srl check types` reads the package's own declarations. If one names a type your
+  program lacks, add its library to `lib` in `tsconfig.json`, such as
+  `esnext.disposable`. `skipLibCheck` silences the error too, but it also stops checking
+  the `.d.ts` files you wrote.
+- An update to the package doesn't reload an open page. Reload it yourself.
+- A host that serves the source without a build has to serve `/npm/<package>/` too.
+
+A copy in the application's directory, such as `web/vendor/`, works as well. Keep one
+when a package ships no file a browser can load, or when you changed the file.
 
 ## What the entry document may link
 

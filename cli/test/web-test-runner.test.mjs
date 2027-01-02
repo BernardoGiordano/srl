@@ -63,6 +63,24 @@ void test('a dotfile is a 404, however it is spelled', async () => {
   assert.equal(await admit({ path: '/.well-known/security.txt' }), 'next');
 });
 
+void test('a package the import map names resolves to its installed files', async (t) => {
+  const app = await mkdtemp(join(REPO, '.srl-runner-test-'));
+  t.after(() => rm(app, { recursive: true, force: true }));
+  const map = { imports: { lit: '/npm/lit/index.js' } };
+  await writeFile(join(app, 'index.html'), `<script type="importmap">${JSON.stringify(map)}</script>`);
+
+  const [, rewrite] = testRunnerConfig({ app: repoPath(app) }).middleware ?? [];
+  assert.ok(rewrite !== undefined);
+  /** @param {string} url */
+  const rewritten = async (url) => {
+    const ctx = { url };
+    await rewrite(/** @type {never} */ (ctx), () => Promise.resolve());
+    return ctx.url;
+  };
+  assert.equal(await rewritten('/npm/lit/index.js?v=1'), '/node_modules/lit/index.js?v=1');
+  assert.equal(await rewritten('/npm/vite/index.js'), '/npm/vite/index.js');
+});
+
 void test('test selectors fail closed before the runner registers its tests', async () => {
   assert.equal(await admit({ path: '/?wtr-test-file=/example/test/app.test.js' }), 403);
   assert.equal(await admit({ path: '/?wtr-session-id=unknown' }), 403);
