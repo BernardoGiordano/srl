@@ -195,8 +195,11 @@ old the document is.
 [ADR-0150](../adr/0150-the-entry-navigation-keeps-the-carried-chain.md) records the
 takeover.
 
-A visitor can click and type before that. The library holds what they do on a part of the
-page that isn't live yet and repeats it there once it is, in the order they did it. Typed
+A visitor can click and type before that. Each rendered document runs a small script ahead
+of the application, which holds what they do on a part of the page that isn't live yet. The
+library repeats it there once that part is live, in the order they did it. A page without a
+render never loads the script
+([ADR-0169](../adr/0169-only-a-rendered-page-loads-the-rules-for-one.md)). Typed
 text and choices get their `input` and `change` events, and the focused control keeps the
 focus. Links and forms with an `action` work from the document alone.
 

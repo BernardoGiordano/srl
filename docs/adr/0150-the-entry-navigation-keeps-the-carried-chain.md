@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-13
-- Affects: `source/lib/core/elements/takeover.js`, `source/lib/core/elements/signal-element.js`, `source/lib/core/elements/mount.js`, `source/lib/core/navigation/router.js`
+- Affects: `source/lib/core/elements/takeover.js`, `source/lib/core/elements/carried.js`, `source/lib/core/elements/signal-element.js`, `source/lib/core/elements/mount.js`, `source/lib/core/navigation/router.js`
 
 ## Context
 

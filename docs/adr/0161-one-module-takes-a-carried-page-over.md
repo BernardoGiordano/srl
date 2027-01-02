@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-24
-- Affects: `source/lib/core/elements/takeover.js`, `source/lib/core/elements/projection.js`, `source/lib/core/navigation/router.js`, `source/lib/core/application/runtime.js`, `cli/delivery/chrome-renderer.mjs`, `cli/dev/update-client.js`
+- Affects: `source/lib/core/elements/takeover.js`, `source/lib/core/elements/carried.js`, `source/lib/core/elements/projection.js`, `source/lib/core/navigation/router.js`, `source/lib/core/application/runtime.js`, `cli/delivery/chrome-renderer.mjs`, `cli/dev/update-client.js`
 
 ## Context
 
@@ -33,8 +33,8 @@ Eleven alternatives lost.
   `srl serve` never prerenders, so the client would rarely see a loss, and a build can't
   reach a function inside a hash-named chunk.
 - **Capture clicks from an inline script,** as Angular's event contract does. It would
-  cover the time before the entry chunk runs, and the CSP admits no inline script but the
-  import map.
+  cover the time before any chunk arrives, and the CSP admits no inline script but the
+  import map. A script of its own covers most of that time (ADR-0169).
 - **Repeat every click in order,** as Angular does. A visitor who gets no answer clicks
   again, so a toggle would end where it began and an order would be sent twice.
 - **Find the live element by position alone.** The data may have moved, and a click on
@@ -45,7 +45,7 @@ Eleven alternatives lost.
   changes. But any view can read the whole path and the query, so its own parameters don't
   say which record it shows.
 - **Hold `input` and `change` events.** The control already holds what came of them. Text
-  typed before the entry chunk runs leaves no event to hold, and a radio group reports
+  typed before the first script runs leaves no event to hold, and a radio group reports
   choices that no longer stand.
 - **Drop typed text whenever the page's text differs.** A list that gained a row would cost
   a visitor the words they typed in the search field above it.
@@ -56,7 +56,9 @@ Eleven alternatives lost.
 
 ## Decision
 
-`takeover.js` owns a carried page from the first script to the last host.
+`takeover.js` and `carried.js` own a carried page from the first script to the last host. The
+first holds what every page needs, and the second what only a rendered page does. ADR-0169
+says how each page gets them.
 
 - `mayConnect` says whether a host may connect. `claimChildren` makes it the owner of its
   children and returns the authored ones. `placeView` fills a mount point and lets the
@@ -68,15 +70,15 @@ Eleven alternatives lost.
 
 ### What is held
 
-`startApplication` first calls `holdInput`, which listens in the capture phase when the
-document has carried hosts.
+`holdInput` runs with the document's first module script, before the library has arrived. It
+listens in the capture phase when the document has carried hosts.
 
 - A click on a carried element is held, and nobody else sees it. So is a submit, which is
   what Enter does in a form without a submit button.
 - One event is kept per element, in the order of the last one. Day, Week, Day ends on Day.
 - Fields need no listener. Their values are read when their part of the page is about to be
   drawn again, and compared with what the document gave them. A change made before the
-  entry chunk ran counts, and a field left as it was gets nothing.
+  first script ran counts, and a field left as it was gets nothing.
 - Each held event also keeps the values the fields had when it came, so a submit sends what
   the visitor saw.
 - Links, labels, fields, summaries and popover buttons are left to the browser, and so is a
@@ -136,9 +138,10 @@ same marks from its page.
 
 ## Consequences
 
-- The router and the elements ask one module, and a takeover bug has one place to be.
-- A click before the entry chunk runs is still lost. Text typed and choices made then are
-  kept.
+- The router and the elements ask `takeover.js`, which passes on what only a rendered page
+  needs.
+- A click before the document's first script runs is still lost. Text typed and choices made
+  then are kept.
 - A held click arrives with `isTrusted` false. What needs the visitor's own gesture, such
   as opening a window, works only while the browser still counts it.
 - State typed into a carried page survives when the control is drawn in the same place.
@@ -159,6 +162,5 @@ same marks from its page.
   a column. Drags are lost too, such as a column's resize handle.
 - The check adds one page load per route to a build.
 - A page whose entry navigation fails stays inert, and what was held is never repeated.
-- The library grew by about 0.6 KB minified with gzip for the rules on records and order.
-- Reopen this if a held click must cover the time before the entry chunk, which needs a
+- Reopen this if a held click must cover the time before the first script, which needs a
   second hashed inline script, or if a document can name the record it shows.

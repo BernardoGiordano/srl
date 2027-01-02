@@ -78,7 +78,7 @@ boundaries have one production implementation and a test adapter.
 | What "filtered" means | `source/components/data/filter-descriptor.js` |
 | Which names `@srljs/core` offers, in a bundle and in an import map | `cli/package/door.mjs` decides, `tools/delivery/package-bundle.mjs` writes `dist/srl-core.js`, and `cli/package/entry.mjs` writes `source/lib/srl-core.js` |
 | The mounts `/lib/`, `/components/` and the specifiers they serve | `source/package.json` — the library declares them; `cli/package/interface.mjs` reads them for the dev server, the test runner, the benchmark origin and the delivery tooling |
-| How a prerendered page becomes live, and what it loses | `source/lib/core/elements/takeover.js` |
+| How a prerendered page becomes live, and what it loses | `source/lib/core/elements/takeover.js` on every page, and `carried.js` beside it, which only a rendered document runs |
 | What a host sends with a built artifact, and which document answers a URL no file has | `cli/server/host.mjs` reads it from the artifact's report; `srl preview`, a production Node server, the artifact test origin and the benchmark origin serve by it |
 | What a page's render is, whichever renderer runs it | `cli/delivery/page-render.mjs` — the interface, which render may become a document, and how the document is written; `chrome-renderer.mjs` beside it and `cli/server/pool.mjs` are its two adapters |
 | Which pages an application has | `pages` on a route in `source/lib/core/navigation/types.d.ts`; `cli/delivery/page-list.mjs` asks for them inside the running page, and the build, a refresh, `srl pages` and `verify-http` read the answer |
