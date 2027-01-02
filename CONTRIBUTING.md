@@ -19,7 +19,7 @@ pushing.
 
 | Change | Check |
 |---|---|
-| JavaScript or JSDoc | `npm run typecheck && npm run lint` |
+| JavaScript or JSDoc | `npm run typecheck && npm run typecheck:compat && npm run lint` |
 | Component template or public members | `npm run templates:check` |
 | Tool or language server | `npm run test:tools` |
 | VS Code launcher | `npm run test:editors` |
@@ -27,6 +27,10 @@ pushing.
 | Generated documentation | `npm run docs:check && npm run docs:adr` |
 | Browser behavior | `APP=example npm test` |
 | Package contents | `npm run package && npm run pack:check` |
+
+`npm run typecheck` runs TypeScript 7 in half a second. `npm run typecheck:compat` runs the
+TypeScript 6 that `srl check types` uses, in about four. One can refuse a type the other
+accepts, so `npm run check` runs both.
 
 The [getting-started guide](docs/getting-started.md) explains the main commands.
 The [performance guide](docs/guide/performance.md) explains the separate

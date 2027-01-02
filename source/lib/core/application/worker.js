@@ -55,6 +55,8 @@ function scriptUrl(url) {
 /** What the wait for startup answers with when startup waits for the registration. */
 const HELD = Symbol('held');
 
+/** @typedef {typeof HELD} Held */
+
 /**
  * A promise that says when something begins to wait for it.
  *
@@ -124,7 +126,7 @@ function pageLoaded() {
  * When startup waits for the registration, the page's `load` is enough. Waiting for
  * startup would then never end.
  *
- * @param {Promise<typeof HELD>} held Resolves when startup waits for the registration.
+ * @param {Promise<Held>} held Resolves when startup waits for the registration.
  * @returns {Promise<void>}
  */
 async function firstView(held) {
@@ -165,9 +167,9 @@ async function firstView(held) {
  */
 export function registerServiceWorker(options = {}) {
   const calledInHook = startupInHook();
-  /** @type {(value: typeof HELD) => void} */
+  /** @type {(value: Held) => void} */
   let hold;
-  /** @type {Promise<typeof HELD>} */
+  /** @type {Promise<Held>} */
   const held = new Promise((resolve) => {
     hold = resolve;
   });
@@ -181,7 +183,7 @@ export function registerServiceWorker(options = {}) {
 
 /**
  * @param {ServiceWorkerOptions} options
- * @param {Promise<typeof HELD>} held
+ * @param {Promise<Held>} held
  * @returns {Promise<ServiceWorkerRegistration | null>}
  */
 async function register(options, held) {

@@ -31,7 +31,7 @@ one part while editing, use the commands below.
 
 | Change | Check |
 |---|---|
-| JavaScript or JSDoc | `npm run typecheck && npm run lint` |
+| JavaScript or JSDoc | `npm run typecheck && npm run typecheck:compat && npm run lint` |
 | Component template or public member | `npm run templates:check` |
 | Import map, manifest, remote, or dependency | `npm run verify` |
 | Message key or locale bundle | `npm run messages:check` |

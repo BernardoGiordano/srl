@@ -58,7 +58,7 @@
     "conformance": "node tools/conformance/conformance.mjs",
     "benchmark": "node tools/benchmark/run.mjs",
     "benchmark:ci": "node tools/benchmark/run.mjs --ci",
-    "check": "npm run typecheck && npm run templates:check && npm run lint && npm run test:tools && npm run test:editors && npm run vendor && npm run package && npm run verify && npm run pack:check && npm run docs:check && npm run docs:performance && npm run docs:adr && npm run docs:browsers && npm run test"
+    "check": "npm run typecheck && npm run typecheck:compat && npm run templates:check && npm run lint && npm run test:tools && npm run test:editors && npm run vendor && npm run package && npm run verify && npm run pack:check && npm run docs:check && npm run docs:performance && npm run docs:adr && npm run docs:browsers && npm run test"
   },
   "//layout": [
     "source/ holds the library, cli/ the published tools, example/ the application,",
