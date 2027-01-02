@@ -366,6 +366,20 @@ export function unknownNameDiagnostic(name, where) {
   };
 }
 
+/** The mark `@core/elements/takeover.js` leaves for each loss. ADR-0161. */
+const TAKEOVER_MARK = 'srl:takeover';
+
+/**
+ * The warning for something the page's document showed and the live page didn't keep.
+ *
+ * @param {PerformanceEntry} mark
+ * @returns {PageDiagnostic}
+ */
+export function takeoverDiagnostic(mark) {
+  const { message } = /** @type {{ detail: { message: string } }} */ (/** @type {unknown} */ (mark)).detail;
+  return { severity: 'warning', code: 'runtime/takeover', message, url: null, line: null, column: null };
+}
+
 /**
  * The diagnostic for one event the page queued, or null for an event that is not a
  * failure of the application, such as an image that did not load.
@@ -458,7 +472,8 @@ function showOverlay(diagnostic) {
  * The injected head script queues what fails before this module runs, which covers a
  * failure while the entry module evaluates. This drains the queue and takes its place.
  * A name no template can resolve is a warning, reported through the evaluator's hook
- * when the page reaches the library by path. Each problem is reported once per page.
+ * when the page reaches the library by path. What a takeover lost is a warning too, read
+ * from the page's timeline. Each problem is reported once per page.
  *
  * @returns {Promise<void>}
  */
@@ -486,6 +501,10 @@ export async function watchFailures() {
   const queued = Array.isArray(queue.__srlFailures) ? queue.__srlFailures : [];
   queue.__srlFailures = { push: (/** @type {Event} */ event) => report(diagnosticFromEvent(event)) };
   for (const event of queued) report(diagnosticFromEvent(event));
+
+  new PerformanceObserver((list) => {
+    for (const mark of list.getEntriesByName(TAKEOVER_MARK)) report(takeoverDiagnostic(mark));
+  }).observe({ type: 'mark', buffered: true });
 
   try {
     const { reportUnknownNames } = await import('@core/template/expression.js');

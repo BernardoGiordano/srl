@@ -30,11 +30,11 @@
  */
 
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseFragment } from 'parse5';
 
 import { StylesheetScopeError, scopeStylesheet } from '@srljs/core/lib/core/elements/style-scope.js';
 import { INTERPOLATION } from '@srljs/core/lib/core/template/dialect.js';
+import { commandLine } from '../commands/index.mjs';
 import { error, warning } from '../diagnostics/index.mjs';
 import { REPO, apps, exists, readText, repoPath, selectedApp, walk } from '../layout.mjs';
 import {
@@ -1066,21 +1066,16 @@ function isTag(value) {
  * Guarded, so importing this module stays free of output and exit codes.
  */
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const app = await selectedApp();
+const line = commandLine(import.meta, 'model');
+if (line !== null) {
+  const app = await selectedApp(line.app);
   const model = await readProject(app);
-  const elementIndex = process.argv.indexOf('--element');
 
-  if (elementIndex !== -1) {
-    const tag = process.argv[elementIndex + 1];
-    if (tag === undefined) {
-      console.error('usage: node cli/project-model/index.mjs --element <tag>');
-      process.exit(1);
-    }
-    console.log(describeElement(model, tag));
-  } else if (process.argv.includes('--json')) {
+  if (line.element !== undefined) {
+    console.log(describeElement(model, line.element));
+  } else if (line.json) {
     console.log(JSON.stringify(projectIndex(model), null, 2));
-  } else if (process.argv.includes('--custom-elements')) {
+  } else if (line['custom-elements']) {
     // The application's own elements. The library ships the manifest for its own.
     const { customElementsManifest } = await import('./custom-elements.mjs');
     const manifest = customElementsManifest(model, {
@@ -1097,7 +1092,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
         `${String(model.templates.size)} template(s), ${String(model.globals.size)} template ` +
         `global(s), ${String(projectErrors(model).length)} error(s), ${String(notes)} note(s). ` +
         `Applications: ${all.map((one) => one.name).join(', ')}.\n` +
-        'usage: node cli/project-model/index.mjs [--app <name>] [--element <tag> | --json | --custom-elements]',
+        'Pass `--element <tag>`, `--json` or `--custom-elements` for more.',
     );
   }
   for (const diagnostic of projectErrors(model)) console.error(`  error: ${diagnostic.message}`);

@@ -17,7 +17,7 @@
  *
  * So this builds the layout instead of assuming it. tools/fixtures/installed-layout.mjs
  * packs both workspaces and installs them the way a consumer does. The probe then does
- * six things.
+ * eight things.
  *
  *   1. Runs the published `srl new` from a launcher install, as `npx @srljs/cli new`
  *      does, and installs the project from the manifest it wrote. The install refuses
@@ -27,15 +27,21 @@
  *   2. Adds a styled component with `srl generate component`, puts it on the home
  *      page, and commits with `git add .`, which the scaffolded .gitignore has to keep
  *      out of node_modules and dist.
- *   3. Runs the scaffolded `npm run check`, `npm run build` and `npm run test`, the
- *      last through the CLI's test runner preset in Chrome. ADR-0126.
+ *   3. Adds a server to the project and turns `strict` on, then runs the scaffolded
+ *      `npm run check`, `npm run build` and `npm run test`, the last through the CLI's
+ *      test runner preset in Chrome. ADR-0126, ADR-0171.
  *   4. Typechecks a consumer of the other audience, a bundler user with no import map,
  *      against nothing but the package's `exports`. ADR-0066.
  *   5. Typechecks a strict consumer of the import-map audience as one whole program,
  *      importing every library module through the published tsconfig base. It allows
  *      no diagnostic anywhere, the package's own included, and no library JavaScript
  *      in the program where a declaration belongs. ADR-0066.
- *   6. Reads the documentation each package ships. Every relative link resolves inside
+ *   6. Typechecks every module of the CLI the shipped documentation names, and every
+ *      sample that imports one, under `strict`. ADR-0171.
+ *   7. Deploys the built artifact both ways the delivery guide gives, which are the three
+ *      packages it copies and a production install, and asks each server for a page.
+ *      ADR-0067.
+ *   8. Reads the documentation each package ships. Every relative link resolves inside
  *      its package, and every record the package cites is in its own docs/adr/.
  *      ADR-0121.
  *
@@ -48,11 +54,13 @@
  */
 
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 
+import { commandLine } from '../../cli/commands/index.mjs';
+import { COMMANDS } from '../../cli/commands/table.mjs';
 import { error, hasErrors, info, outputFormat, report } from '../../cli/diagnostics/index.mjs';
 import { exists, walk } from '../../cli/layout.mjs';
 import { linkTarget, relativeLinks } from '../delivery/package-docs.mjs';
@@ -348,6 +356,243 @@ async function writeStrictConsumer(project) {
   };
 }
 
+/** A server of each kind, and a mistake in each that only a declaration catches. */
+const SERVER = `import { serveArtifact } from '@srljs/cli/server/host.mjs';
+import { createRenderer } from '@srljs/cli/server/renderer.mjs';
+
+const site = await serveArtifact({
+  artifactRoot: 'dist/${APP}',
+  origin: 'https://example.com',
+  upstreams: ['/api/=http://127.0.0.1:8001'],
+  render: true,
+  port: 8080,
+});
+console.log(site.url.toUpperCase());
+
+const renderer = await createRenderer({ artifactRoot: 'dist/${APP}', threads: 2 });
+const response = await renderer.respond(new Request('https://example.com/'));
+console.log(response.status.toFixed(0));
+
+process.once('SIGTERM', () => void Promise.all([site.close(), renderer.close()]));
+
+// @ts-expect-error a port is a number.
+void serveArtifact({ artifactRoot: 'dist/${APP}', port: '8080' });
+
+// @ts-expect-error a renderer needs its artifact.
+void createRenderer({});
+`;
+
+/**
+ * A server of the project's own, in the same program as its application and under
+ * `strict`, which is what the scaffolded `npm run check` then reads.
+ *
+ * @param {string} project
+ * @returns {Promise<void>}
+ */
+async function addServer(project) {
+  await writeFile(join(project, 'server.mjs'), SERVER);
+  const file = join(project, 'tsconfig.json');
+  const config = /** @type {{ compilerOptions: Record<string, unknown>, include: string[] }} */ (
+    JSON.parse(await readFile(file, 'utf8'))
+  );
+  config.compilerOptions.strict = true;
+  config.include.push('server.mjs');
+  await writeFile(file, `${JSON.stringify(config, null, 2)}\n`);
+}
+
+/** Where the toolchain's consumer lives, for the same reason the typed one has a directory. */
+const TOOLCHAIN = 'toolchain-consumer';
+
+/** A module of the CLI in a page's text, but not a path under node_modules. */
+const DOCUMENTED = /(?<!node_modules\/)@srljs\/cli\/[\w./-]+\.mjs/gu;
+
+/** A JavaScript sample in a page. */
+const SAMPLE = /^```js\n(.*?)^```$/gmsu;
+
+/**
+ * A strict consumer of what the documentation offers from `@srljs/cli`.
+ *
+ * It imports every module the README and the guides name, and holds each sample that
+ * imports one as a file of its own. A page that names a module without a declaration
+ * refuses the run. ADR-0171.
+ *
+ * `server.json` checks the server alone, in a program without the library's tsconfig or the
+ * DOM, as a server in a package of its own has.
+ *
+ * @param {string} project
+ * @returns {Promise<{ modules: number, samples: number }>}
+ */
+async function writeToolchainConsumer(project) {
+  const dir = join(project, TOOLCHAIN);
+  await mkdir(dir, { recursive: true });
+
+  const installed = join(project, 'node_modules', '@srljs', 'cli');
+  const pages = [
+    join(installed, 'README.md'),
+    ...(await walk(join(installed, 'docs'), /\.md$/u)).filter((page) => !page.includes(`${sep}adr${sep}`)),
+  ];
+  const text = (await Promise.all(pages.map((page) => readFile(page, 'utf8')))).join('\n');
+  const modules = [...new Set(text.match(DOCUMENTED) ?? [])].sort();
+  const samples = [...text.matchAll(SAMPLE)].map((match) => match[1] ?? '').filter((code) => code.includes("from '@srljs/cli/"));
+
+  await Promise.all([
+    writeFile(join(dir, 'modules.mjs'), modules.map((name, index) => `export * as module${String(index)} from '${name}';\n`).join('')),
+    ...samples.map((code, index) => writeFile(join(dir, `sample-${String(index)}.mjs`), code)),
+    writeFile(join(dir, 'server.mjs'), SERVER),
+    writeFile(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        extends: '@srljs/core/tsconfig.base.json',
+        compilerOptions: { strict: true, noUncheckedIndexedAccess: true, types: ['node'] },
+        include: ['*.mjs'],
+      }),
+    ),
+    writeFile(
+      join(dir, 'server.json'),
+      JSON.stringify({
+        compilerOptions: {
+          noEmit: true,
+          allowJs: true,
+          checkJs: true,
+          strict: true,
+          target: 'es2023',
+          lib: ['es2023'],
+          module: 'nodenext',
+          types: ['node'],
+        },
+        include: ['server.mjs'],
+      }),
+    ),
+  ]);
+  return { modules: modules.length, samples: samples.length };
+}
+
+/**
+ * Typecheck the toolchain's consumer, and refuse a program that read the CLI's JavaScript.
+ *
+ * @param {string} project
+ * @returns {Promise<Diagnostic>}
+ */
+async function toolchainTypes(project) {
+  const documented = await writeToolchainConsumer(project);
+  const programs = await Promise.all(
+    ['tsconfig.json', 'server.json'].map((config) => localBin(project, 'tsc', ['-p', join(TOOLCHAIN, config), '--listFiles'])),
+  );
+  const lines = programs.flatMap(({ output }) => output.split('\n'));
+  const javascript = lines.filter((file) => /\/node_modules\/@srljs\/cli\/.*(?<!\.d)\.m?js$/u.test(file.trim()));
+  if (documented.modules === 0 || documented.samples === 0) {
+    return refuse('pack/toolchain-empty', 'the shipped documentation names no module of @srljs/cli, so this step proves nothing.');
+  }
+  if (programs.some(({ code }) => code !== 0) || javascript.length > 0) {
+    const found = [...new Set([...lines.filter((line) => /error TS\d+/u.test(line)), ...javascript])];
+    return refuse(
+      'pack/toolchain-untyped',
+      `a strict consumer of the modules the documentation names did not typecheck on declarations ` +
+        `alone. \`exports\` in cli/package.json has to name one for each:\n\n${indent(found.join('\n'))}`,
+    );
+  }
+  return info(
+    'pack/toolchain',
+    `a strict consumer typechecks the ${String(documented.modules)} module(s) of @srljs/cli the documentation ` +
+      `names and its ${String(documented.samples)} sample(s)`,
+    { group: GROUP },
+  );
+}
+
+/** What the deployed server runs. It hosts the artifact, asks for a page and ends. */
+const DEPLOYED = `import { serveArtifact } from '@srljs/cli/server/host.mjs';
+
+const site = await serveArtifact({ artifactRoot: 'dist/${APP}', origin: 'https://example.com', render: true });
+const page = await fetch(site.url, { headers: { Accept: 'text/html' } });
+const html = await page.text();
+await site.close();
+if (page.status !== 200 || !html.includes('<${COMPONENT}')) throw new Error(\`\${page.status}: \${html}\`);
+`;
+
+/** The guide's commands that copy a server and what it needs into `deploy/`. */
+const DEPLOY = /^```bash\n(mkdir -p deploy\/.*?)^```$/msu;
+
+/**
+ * Deploy the project as the delivery guide says, with three packages and no install, and
+ * render a page there. The commands are read from the installed guide, so they run as a
+ * reader copies them.
+ *
+ * @param {string} project
+ * @returns {Promise<Diagnostic>}
+ */
+async function deployedServer(project) {
+  const guide = await readFile(join(project, 'node_modules', '@srljs', 'cli', 'docs', 'guide', 'delivery.md'), 'utf8');
+  const commands = DEPLOY.exec(guide)?.[1];
+  if (commands === undefined) return refuse('pack/no-deploy', 'the delivery guide has no commands that fill deploy/.');
+  try {
+    // Outside the project, where no directory above holds its node_modules.
+    const deploy = await mkdtemp(join(tmpdir(), 'srl-deploy-'));
+    try {
+      await run('sh', ['-ec', commands], { cwd: project });
+      await rename(join(project, 'deploy'), join(deploy, 'site'));
+      await writeFile(join(deploy, 'site', 'start.mjs'), DEPLOYED);
+      await run(process.execPath, ['start.mjs'], { cwd: join(deploy, 'site'), timeout: 60_000 });
+    } finally {
+      await rm(deploy, { recursive: true, force: true });
+    }
+  } catch (cause) {
+    return refuse('pack/deploy-failed', `a server deployed as the delivery guide says did not render a page:\n\n${indent(message(cause))}`);
+  }
+  return info('pack/deploy', 'a server renders a page on the three packages the delivery guide copies', { group: GROUP });
+}
+
+/** What the guide says a server without the toolchain stops with. */
+const ABSENT = "Cannot find package '@srljs/cli'";
+
+/**
+ * The guide's other way, which is a production install. The manifest `srl new` wrote leaves
+ * the toolchain out, and the server starts once the package is under `dependencies`.
+ *
+ * @param {string} project
+ * @param {string[]} tarballs
+ * @returns {Promise<Diagnostic>}
+ */
+async function productionInstall(project, tarballs) {
+  const manifest = /** @type {{ dependencies: Record<string, string>, devDependencies: Record<string, string> }} */ (
+    JSON.parse(await readFile(join(project, 'package.json'), 'utf8'))
+  );
+  const [core = '', cli = ''] = tarballs.map((file) => `file:${file}`);
+  const packed = { '@srljs/core': core, '@srljs/cli': cli };
+  /** @param {Record<string, string>} field */
+  const fromTarballs = (field) =>
+    Object.fromEntries(Object.entries(field).map(([name, version]) => [name, Object.hasOwn(packed, name) ? packed[/** @type {keyof typeof packed} */ (name)] : version]));
+  const written = { dependencies: fromTarballs(manifest.dependencies), devDependencies: fromTarballs(manifest.devDependencies) };
+  const moved = { dependencies: packed, devDependencies: {} };
+
+  const outputs = await Promise.all(
+    [written, moved].map(async (fields) => {
+      const dir = await mkdtemp(join(tmpdir(), 'srl-production-'));
+      try {
+        await writeFile(join(dir, 'package.json'), JSON.stringify({ ...manifest, ...fields }));
+        await writeFile(join(dir, 'start.mjs'), DEPLOYED);
+        await cp(join(project, 'dist'), join(dir, 'dist'), { recursive: true });
+        await run('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: dir });
+        await run(process.execPath, ['start.mjs'], { cwd: dir, timeout: 60_000 });
+        return '';
+      } catch (cause) {
+        return message(cause);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }),
+  );
+  const [asWritten = '', asMoved = ''] = outputs;
+  if (!asWritten.includes(ABSENT) || asMoved !== '') {
+    return refuse(
+      'pack/production-install',
+      `the delivery guide says a production install of the scaffolded manifest stops with "${ABSENT}", and ` +
+        `that the server starts with the package under \`dependencies\`. They did this:\n\n` +
+        indent(`as written: ${asWritten === '' ? 'it started' : asWritten}\nmoved: ${asMoved === '' ? 'it started' : asMoved}`),
+    );
+  }
+  return info('pack/production', 'a production install needs @srljs/cli under `dependencies`, and a server starts there', { group: GROUP });
+}
+
 /** The installed packages, by the directory name under node_modules/@srljs. */
 const PACKAGES = ['core', 'cli'];
 
@@ -515,9 +760,10 @@ async function modelAdapters(project) {
  * Drive the installed project, and say what each step found.
  *
  * @param {string} project
+ * @param {string[]} tarballs
  * @returns {Promise<Diagnostic[]>}
  */
-async function check(project) {
+async function check(project, tarballs) {
   /* ── The two facts that have to be found rather than written down ─────── */
 
   const resolved = await srl(project, ['layout', '--apps']);
@@ -538,6 +784,7 @@ async function check(project) {
 
   /* ── The scaffolded scripts, through the published bin ────────────────── */
 
+  await addServer(project);
   for (const name of ['check', 'build', 'test']) {
     const result = await script(project, name);
     if (result.code === 0) {
@@ -624,6 +871,14 @@ async function check(project) {
     );
   }
 
+  /* ── The toolchain's public modules carry their types ─────────────────── */
+
+  found.push(await toolchainTypes(project));
+
+  /* ── A server runs where the guide deploys it ─────────────────────────── */
+
+  found.push(...(await Promise.all([deployedServer(project), productionInstall(project, tarballs)])));
+
   /* ── Each package carries its documentation ──────────────────────────── */
 
   for (const name of PACKAGES) found.push(...(await shippedDocs(project, name)));
@@ -709,7 +964,7 @@ export async function checkPackagedInstall(options = {}) {
     // the absence of one rather than the reason for it.
     const created = await create(probe, tarballs);
     found.push(...created);
-    if (!hasErrors(created)) found.push(...(await check(join(probe, PROJECT))));
+    if (!hasErrors(created)) found.push(...(await check(join(probe, PROJECT), tarballs)));
   } finally {
     if (options.keep === true) {
       found.push(info('pack/kept', `kept for inspection: ${probe}`, { group: GROUP }));
@@ -720,7 +975,16 @@ export async function checkPackagedInstall(options = {}) {
   return found;
 }
 
-process.exitCode = report(await checkPackagedInstall({ keep: process.argv.includes('--keep') }), {
-  format: outputFormat(),
-  summary: 'Both tarballs install, scaffold a project, and check and build it end to end.',
+const line = commandLine(import.meta, {
+  summary: 'Pack both packages, install them, and run what they scaffold.',
+  flags: {
+    keep: { type: 'switch', help: 'Leave the installed project in place.' },
+    json: COMMANDS.check.flags.json,
+  },
 });
+if (line !== null) {
+  process.exitCode = report(await checkPackagedInstall({ keep: line.keep }), {
+    format: outputFormat(line),
+    summary: 'Both tarballs install, scaffold a project, and check and build it end to end.',
+  });
+}

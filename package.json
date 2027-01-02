@@ -1,6 +1,6 @@
 {
   "name": "srl",
-  "version": "1.2.4",
+  "version": "1.3.0-ssr.6",
   "private": true,
   "type": "module",
   "description": "Buildless reactive frontend library, its component collection, its toolchain, and the example application",
@@ -24,8 +24,8 @@
     "vendor": "node tools/delivery/vendor.mjs",
     "importmap": "node cli/package/interface.mjs --write && node cli/package/entry.mjs --write",
     "templates": "node cli/delivery/bundle-templates.mjs",
-    "package": "node tools/delivery/package-bundle.mjs && node tools/delivery/package-docs.mjs && node tools/delivery/package-elements.mjs",
-    "package:check": "node tools/delivery/package-bundle.mjs --check && node tools/delivery/package-docs.mjs --check && node tools/delivery/package-elements.mjs --check",
+    "package": "node tools/delivery/package-bundle.mjs && node tools/delivery/package-types.mjs && node tools/delivery/package-docs.mjs && node tools/delivery/package-elements.mjs",
+    "package:check": "node tools/delivery/package-bundle.mjs --check && node tools/delivery/package-types.mjs --check && node tools/delivery/package-docs.mjs --check && node tools/delivery/package-elements.mjs --check",
     "templates:check": "node cli/checks/template-check.mjs",
     "importmap:check": "node cli/checks/importmap-check.mjs",
     "messages:check": "node cli/checks/message-check.mjs",
@@ -58,7 +58,7 @@
     "conformance": "node tools/conformance/conformance.mjs",
     "benchmark": "node tools/benchmark/run.mjs",
     "benchmark:ci": "node tools/benchmark/run.mjs --ci",
-    "check": "npm run typecheck && npm run templates:check && npm run lint && npm run test:tools && npm run test:editors && npm run vendor && npm run package && npm run verify && npm run pack:check && npm run docs:check && npm run docs:performance && npm run docs:adr && npm run docs:browsers && npm run test"
+    "check": "npm run typecheck && npm run typecheck:compat && npm run templates:check && npm run lint && npm run test:tools && npm run test:editors && npm run vendor && npm run package && npm run verify && npm run pack:check && npm run docs:check && npm run docs:performance && npm run docs:adr && npm run docs:browsers && npm run test"
   },
   "//layout": [
     "source/ holds the library, cli/ the published tools, example/ the application,",

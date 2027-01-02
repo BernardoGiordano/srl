@@ -26,6 +26,7 @@ import { HARNESS_PATH, startOrigin } from '../benchmark/origin.mjs';
 import { PENDING, WORKLOADS, selectWorkloads } from '../benchmark/workloads.mjs';
 import { REPO, readText } from '../../cli/layout.mjs';
 import { extractImportMap } from '../../cli/package/interface.mjs';
+import { shellReport } from '../../cli/test/support/artifact-report-fixture.mjs';
 
 /**
  * The benchmark harness's own tests, asking whether this harness would notice if the
@@ -526,21 +527,28 @@ void test('the measured origin refuses to leave its mounts and keeps a missing m
 
 void test('the artifact origin serves production headers, compression, fallback and session', async () => {
   const publicDir = await mkdtemp(join(tmpdir(), 'ui-test-benchmark-artifact-'));
-  const csp = "default-src 'self'; script-src 'self'";
   const immutable = 'public, max-age=31536000, immutable';
   const revalidate = 'private, no-cache';
   await mkdir(join(publicDir, 'assets'));
-  await writeFile(join(publicDir, 'index.html'), '<!doctype html><title>artifact</title>');
+  await writeFile(join(publicDir, 'index.csr.html'), '<!doctype html><title>artifact</title>');
   await writeFile(join(publicDir, 'app.manifest.json'), '{}\n');
   await writeFile(join(publicDir, 'assets', 'app-deadbeef.js'), `export default ${'1'.repeat(2048)};\n`);
 
+  const shell = shellReport();
+  const asset = /** @type {const} */ ({
+    path: 'public/assets/app-deadbeef.js',
+    cache: 'immutable',
+    bytes: 1,
+    gzip: 1,
+    brotli: 1,
+    sha256: 'd'.repeat(64),
+  });
   const origin = await startOrigin(
     { name: 'example', dir: `${REPO}/example` },
     {
       artifact: {
         publicDir,
-        csp,
-        cache: { immutable, revalidate },
+        report: { ...shell, files: [...shell.files, asset], cache: { ...shell.cache, immutable, revalidate } },
         assets: ['/assets/app-deadbeef.js'],
       },
     },
@@ -548,14 +556,14 @@ void test('the artifact origin serves production headers, compression, fallback 
   try {
     const entry = await fetch(`${origin.url}/money`, { headers: { accept: 'text/html' } });
     assert.equal(entry.status, 200);
-    assert.equal(entry.headers.get('content-security-policy'), csp);
+    assert.equal(entry.headers.get('content-security-policy'), shell.security.csp);
     assert.equal(entry.headers.get('cache-control'), revalidate);
     assert.match(await entry.text(), /<title>artifact<\/title>/u);
 
-    const asset = await fetch(`${origin.url}/assets/app-deadbeef.js`);
-    assert.equal(asset.headers.get('cache-control'), immutable);
-    assert.equal(asset.headers.get('content-encoding'), 'gzip');
-    assert.ok(Number(asset.headers.get('content-length')) < 512, 'gzip transfer must be smaller');
+    const script = await fetch(`${origin.url}/assets/app-deadbeef.js`);
+    assert.equal(script.headers.get('cache-control'), immutable);
+    assert.equal(script.headers.get('content-encoding'), 'gzip');
+    assert.ok(Number(script.headers.get('content-length')) < 512, 'gzip transfer must be smaller');
 
     const release = origin.switchRelease?.(['/assets/app-deadbeef.js']);
     assert.ok(release !== undefined, 'artifact origin exposes its release switch simulation');

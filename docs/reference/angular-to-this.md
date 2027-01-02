@@ -20,7 +20,16 @@
 | `ActivatedRoute.params` | `routeParams`, merged across the matched chain |
 | `canActivate` / `loadComponent` | `canActivate` returning `true` or a path / `load` resolving the class |
 | `CanDeactivate` | `canDeactivate` on the route, told the element it guards |
+| `resolve` / `withComponentInputBinding` | `resolve` on the route, each value assigned to the element property its key names |
 | `children` / `<router-outlet>` | `children` / `<x-route-outlet>` |
+| Route `title` / `TitleStrategy` / `Meta` | `head` on the route, an object or a function of its resolved data. A deeper level wins, a tag no level names shows the fallback's, and a prerendered document carries it |
+| `RenderMode.Client` / `RenderMode.Prerender` / `RenderMode.Server` | The default / `srl build --prerender <route>`, or `pages` on the route with `srl build --pages` / `createRenderer()` from `@srljs/cli/server/renderer.mjs`, which is experimental. All three use one artifact ([Rendering](../guide/rendering.md)) |
+| `getPrerenderParams` | `pages` on the route, `true`, an array of params or a function that returns either. It runs in the application, so it may call `inject`, and a child gets its parents' params. `srl prerender --pages` asks again after the build. ADR-0167 |
+| `status` on a server route / `RESPONSE_INIT` | `status` on the route, a number or a function of its resolved data |
+| `RedirectCommand` from a resolver whose record is missing | An error whose `status` is 404 or 410, which `ApiError` carries. The `*` route shows at the same URL, and a server answers 404 |
+| `withNavigationErrorHandler` | `navigationError`, a signal |
+| `withEventReplay()` | Built in. A click on a prerendered control is held and repeated once per control, after the page is live and only if it still shows the same record. ADR-0161 |
+| Hydration mismatch errors (`NG0500`) | `runtime/takeover` warnings from a build, and `srl:takeover` marks in the page |
 | `FormControl` / `FormGroup` / `Validators` | `field()` / `group()` / `@core/forms/validators.js`, returning codes |
 | A validator on a `FormGroup` or `FormArray` | the same, as a second argument: `group(fields, [ordered('start', 'end')])`. The code is the container's and `<ui-form-error>` shows it |
 | `AsyncValidator` / `PENDING` | `field(v, rules, { async: [...] })` and `pending`, with the debounce, the supersession and the lifetime owned by the field. A submit awaits `form.whenSettled()` before `markSubmitted()` |

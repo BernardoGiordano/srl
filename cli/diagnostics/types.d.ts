@@ -7,8 +7,8 @@
  * six, an editor has nothing to underline, and an agent has nothing to read. The
  * count crosses the function boundary and the finding does not.
  *
- * A `Diagnostic` is the finding as a value. `cli/diagnostics/index.mjs` is the only
- * thing that formats one, so a check states what it found and never how it is
+ * A `Diagnostic` is the finding as a value. `cli/diagnostics/` is the only thing that
+ * formats one, so a check states what it found and never how it is
  * printed. ADR-0072.
  */
 

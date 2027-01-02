@@ -1,4 +1,4 @@
-import { admitPath, admitPathname, destination, within } from '@core/foundation/paths.js';
+import { admitPath, admitPathname, destination, rootRelative, within } from '@core/foundation/paths.js';
 import { assert } from '../harness.js';
 
 /**
@@ -69,6 +69,30 @@ describe('path admission', () => {
     assert.notOk(within('/api/a/', '/api/ab'));
     assert.notOk(within('/api/a', '/api/ab'));
     assert.notOk(within('/api/a/', '/api/a'), 'a grant ending in "/" holds only what is below it');
+  });
+});
+
+describe('a URL as root-relative text', () => {
+  it('leads back to the same path and query on the same origin', () => {
+    const origin = 'https://app.example';
+    for (const [href, text] of [
+      ['/', '/'],
+      ['/a/b?c=//d', '/a/b?c=//d'],
+      ['/.//evil.example/x?y=1', '/.//evil.example/x?y=1'],
+      ['/..//evil.example', '/.//evil.example'],
+      ['/.\\/evil.example', '/.//evil.example'],
+      ['/.///evil.example', '/.///evil.example'],
+      ['/%2F/evil.example', '/%2F/evil.example'],
+      ['/a//b', '/a//b'],
+    ]) {
+      const url = new URL(String(href), origin);
+      assert.equal(rootRelative(url), String(text));
+      assert.equal(new URL(rootRelative(url), `${origin}/some/page?q#h`).href, url.href);
+    }
+  });
+
+  it('leaves the hash out', () => {
+    assert.equal(rootRelative(new URL('https://app.example/a?b=1#c')), '/a?b=1');
   });
 });
 

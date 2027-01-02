@@ -1,14 +1,4 @@
 <div class="space-y-5 p-4 sm:p-6">
-  <app-notice *if="pending" variant="loading" message="{{ t('common.loading') }}"></app-notice>
-
-  <app-notice
-    *if="failed"
-    variant="error"
-    message="{{ t('common.loadFailed') }}"
-    action="{{ t('common.retry') }}"
-    (action)="load()"
-  ></app-notice>
-
   <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
     <app-card
       *for="warehouse of rows; key: warehouse.id"

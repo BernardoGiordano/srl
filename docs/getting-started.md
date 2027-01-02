@@ -31,7 +31,7 @@ one part while editing, use the commands below.
 
 | Change | Check |
 |---|---|
-| JavaScript or JSDoc | `npm run typecheck && npm run lint` |
+| JavaScript or JSDoc | `npm run typecheck && npm run typecheck:compat && npm run lint` |
 | Component template or public member | `npm run templates:check` |
 | Import map, manifest, remote, or dependency | `npm run verify` |
 | Message key or locale bundle | `npm run messages:check` |
@@ -39,6 +39,10 @@ one part while editing, use the commands below.
 | Browser behavior | `APP=example npm test` |
 | Editor or language server | `npm run test:tools && npm run test:editors` |
 | Release output | `npm run build -- --app example` |
+
+The example renders every page in the browser. An application can also prerender its pages
+at build time or render them on a server, and the [rendering guide](guide/rendering.md)
+helps you choose.
 
 The [benchmark guide](guide/performance.md) explains the performance gate. The
 [browser support guide](guide/browser-support.md) records the cross-browser

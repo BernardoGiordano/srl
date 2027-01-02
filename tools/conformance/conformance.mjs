@@ -1,8 +1,7 @@
 /**
  * What an installed editor actually does with an installed project. ADR-0097.
  *
- *   node tools/conformance/conformance.mjs [--webstorm] [--edition <name>]
- *                                          [--only <id,id>] [--report <path>]
+ *   node tools/conformance/conformance.mjs --report conformance.md
  *
  * Packaging proves the artifact's layout and the Plugin Verifier proves the plugin loads.
  * Neither proves that installing it makes an editor start the project's own toolchain and
@@ -17,6 +16,8 @@
 
 import { writeFile } from 'node:fs/promises';
 
+import { commandLine } from '../../cli/commands/index.mjs';
+import { COMMANDS } from '../../cli/commands/table.mjs';
 import { hasErrors, info, outputFormat, report } from '../../cli/diagnostics/index.mjs';
 import { build, remove } from './fixture.mjs';
 import { findings, parity } from './report.mjs';
@@ -24,20 +25,33 @@ import { SCENARIOS, only } from './scenarios.mjs';
 import * as vscode from './vscode.mjs';
 import * as webstorm from './webstorm.mjs';
 
+/** @import { Command, Line } from '../../cli/commands/types.js' */
 /** @import { AdapterRun } from './types.js' */
 
 const GROUP = 'editor conformance';
 
+const DECLARED = /** @satisfies {Command} */ (/** @type {const} */ ({
+  summary: 'Install the extension into an editor, and compare what it does with the scenarios.',
+  flags: {
+    webstorm: { type: 'switch', help: 'Drive an installed WebStorm too.' },
+    edition: { type: 'text', value: '<name>', help: 'Drive this edition of VS Code alone, `minimum` or `current`.' },
+    only: { type: 'text', value: '<id,id>', help: 'Run only these scenarios.' },
+    report: { type: 'text', value: '<path>', help: 'Write the result to this file as Markdown.' },
+    keep: { type: 'switch', help: 'Leave the fixture projects in place.' },
+    json: COMMANDS.check.flags.json,
+  },
+}));
+
 /**
- * @param {string[]} argv
+ * @param {Line<typeof DECLARED>} line
  * @returns {Promise<{ diagnostics: import('../../cli/diagnostics/types.js').Diagnostic[], parity: string }>}
  */
-export async function conform(argv) {
-  const chosen = argv.includes('--only') ? only(String(argv[argv.indexOf('--only') + 1]).split(',')) : SCENARIOS;
+async function conform(line) {
+  const chosen = line.only === undefined ? SCENARIOS : only(line.only.split(','));
   if (chosen.length === 0) throw new Error('--only named no scenario that exists');
 
-  const adapters = [vscode, ...(argv.includes('--webstorm') ? [webstorm] : [])];
-  const editions = argv.includes('--edition') ? [String(argv[argv.indexOf('--edition') + 1])] : undefined;
+  const adapters = [vscode, ...(line.webstorm ? [webstorm] : [])];
+  const editions = line.edition === undefined ? undefined : [line.edition];
 
   const fixture = await build();
   /** @type {AdapterRun[]} */
@@ -47,8 +61,7 @@ export async function conform(argv) {
       runs.push(...(await adapter.drive(fixture, chosen, { editions })));
     }
   } finally {
-    if (argv.includes('--keep')) runs.push();
-    else await remove(fixture);
+    if (!line.keep) await remove(fixture);
   }
 
   return {
@@ -62,13 +75,15 @@ export async function conform(argv) {
   };
 }
 
-const found = await conform(process.argv.slice(2));
+const line = commandLine(import.meta, DECLARED);
+if (line !== null) {
+  const found = await conform(line);
 
-const at = process.argv.indexOf('--report');
-if (at !== -1) await writeFile(String(process.argv[at + 1]), found.parity);
-else if (!hasErrors(found.diagnostics)) process.stdout.write(`\n${found.parity}`);
+  if (line.report !== undefined) await writeFile(line.report, found.parity);
+  else if (!hasErrors(found.diagnostics)) process.stdout.write(`\n${found.parity}`);
 
-process.exitCode = report(found.diagnostics, {
-  format: outputFormat(),
-  summary: 'Every installed editor answers the scenarios its platform allows.',
-});
+  process.exitCode = report(found.diagnostics, {
+    format: outputFormat(line),
+    summary: 'Every installed editor answers the scenarios its platform allows.',
+  });
+}

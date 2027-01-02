@@ -2,7 +2,7 @@ import { SignalElement } from '@core/elements/signal-element.js';
 import { defineComponent } from '@core/elements/component.js';
 import { computed } from '@core/foundation/reactive.js';
 import { inject } from '@core/foundation/inject.js';
-import { currentPath, navigate, RouteOutlet } from '@core/navigation/router.js';
+import { currentPath, navigate, navigationError, RouteOutlet } from '@core/navigation/router.js';
 import { availableLocales, locale, setLocale, t } from '@core/localization/i18n.js';
 import { availableThemes, setTheme, theme } from '@core/appearance/theme.js';
 import { manifest } from '@core/remotes/mfe.js';
@@ -20,6 +20,7 @@ import { UiMenu } from '@components/shell/ui-menu.js';
 
 import { NAVIGATION, locate } from '../navigation.js';
 import { iconPath } from '../icons.js';
+import { AppNotice } from '../ui/app-notice.js';
 import { avatarTone } from '../ui/avatar-tone.js';
 import { LIVE_FEED } from '../services/live-feed.js';
 
@@ -68,6 +69,11 @@ export class ShellLayout extends SignalElement {
       },
     ];
   });
+
+  /** Whether the latest navigation failed and left the previous screen showing. */
+  get navigationFailed() {
+    return navigationError.value !== null;
+  }
 
   get sections() {
     return this.#sections.value;
@@ -240,6 +246,7 @@ await defineComponent({
     UiBreadcrumb,
     UiAvatar,
     UiMenu,
+    AppNotice,
     RouteOutlet,
   ],
 });

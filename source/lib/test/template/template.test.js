@@ -887,6 +887,27 @@ describe('template prefetching', () => {
     assert.sameArray(asked, [one]);
   });
 
+  it('keeps one copy of a template, whatever host the page was asked by', async () => {
+    const one = url('hosts');
+    const base = Object.getOwnPropertyDescriptor(Node.prototype, 'baseURI');
+    try {
+      for (const host of ['a.example', 'b.example', 'c.example']) {
+        Object.defineProperty(document, 'baseURI', { value: `https://${host}/blog/post`, configurable: true });
+        prefetchTemplates([one, `https://${host}${one}`]);
+        await loadTemplate(one);
+      }
+    } finally {
+      Reflect.deleteProperty(document, 'baseURI');
+    }
+    assert.ok(base !== undefined && document.baseURI.startsWith(location.origin));
+    await loadTemplate(one);
+    assert.sameArray(asked, [one]);
+
+    // Another origin's template is its own, even under the same path.
+    await loadTemplate(`https://cdn.example${one}`);
+    assert.sameArray(asked, [one, one]);
+  });
+
   it('fetches the source without compiling it, and compiles at the load', async () => {
     /** @type {unknown[]} */
     const unhandled = [];

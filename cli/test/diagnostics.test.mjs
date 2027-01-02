@@ -146,8 +146,8 @@ void test('the JSON document states the verdict rather than implying it', () => 
 });
 
 void test('--json selects the other adapter, and the exit code is the same either way', () => {
-  assert.equal(outputFormat(['node', 'verify.mjs']), 'text');
-  assert.equal(outputFormat(['node', 'verify.mjs', '--json']), 'json');
+  assert.equal(outputFormat({ json: false }), 'text');
+  assert.equal(outputFormat({ json: true }), 'json');
 
   const list = [info('a', 'ran'), error('b', 'broke')];
 

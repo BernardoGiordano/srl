@@ -29,6 +29,8 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { commandLine } from '../../cli/commands/index.mjs';
+import { COMMANDS } from '../../cli/commands/table.mjs';
 import { outputFormat, report } from '../../cli/diagnostics/index.mjs';
 import { REPO, readText, repoPath } from '../../cli/layout.mjs';
 import {
@@ -385,14 +387,19 @@ export async function checkPerformanceGuide(options = {}) {
   return { diagnostics, drifted, text: out };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const write = process.argv.includes('--write');
-  const index = process.argv.indexOf('--file');
-  const file = index === -1 ? undefined : process.argv[index + 1];
-
+const line = commandLine(import.meta, {
+  summary: 'Compare the performance guide with the recorded baselines.',
+  flags: {
+    write: { type: 'switch', help: 'Rewrite the generated sections that drifted.' },
+    file: { type: 'text', value: '<path>', help: 'Check this copy of the guide instead.' },
+    json: COMMANDS.check.flags.json,
+  },
+});
+if (line !== null) {
+  const { file, write } = line;
   const { diagnostics } = await checkPerformanceGuide({ file, write });
   process.exitCode = report(diagnostics, {
-    format: outputFormat(),
+    format: outputFormat(line),
     summary: `The generated sections of ${file ?? DEFAULT_TARGET} come from the recorded baselines.`,
   });
 }

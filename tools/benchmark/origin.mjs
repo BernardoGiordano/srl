@@ -5,14 +5,16 @@
  * benchmark's server. The mount table, the traversal refusal, the directory index and
  * the history fallback are therefore the shared ones from `cli/origin/index.mjs`, the
  * same rules the development server and the artifact test origin answer with
- * (ADR-0075). What is stated here is only what a measurement needs differently:
+ * (ADR-0075). A built artifact goes out by the cache classes and the policy of its own
+ * report, which `artifactOrigin` reads as a production host does (ADR-0164). What is
+ * stated here is only what a measurement needs differently:
  *
  *   1. No live-reload injection. The bytes the browser gets here are the bytes on
  *      disk, which is what nginx sends.
- *   2. A production cache policy rather than the dev server's `no-store`, so
- *      /lib/vendor is immutable and everything else is `no-cache`. Warm startup only
- *      means something if the second load can revalidate the way a production reload
- *      does.
+ *   2. A production cache policy for source delivery too, rather than the dev server's
+ *      `no-store`, so /lib/vendor is immutable and everything else is `no-cache`. Warm
+ *      startup only means something if the second load can revalidate the way a
+ *      production reload does.
  *   3. gzip, at nginx's default level, cached per file so the numbers are browser
  *      delivery rather than repeated compression work.
  *
@@ -37,6 +39,7 @@ import { gzipSync } from 'node:zlib';
 import { readText } from '../../cli/layout.mjs';
 import { send, serveOrigin } from '../../cli/origin/index.mjs';
 import { MOUNTS, PROBE_CSP, contentType, extractImportMap } from '../../cli/package/interface.mjs';
+import { artifactOrigin } from '../../cli/server/host.mjs';
 import { artifactDeclaration } from './declaration.mjs';
 
 /** Browser-side workload modules, served at /__benchmark/. */
@@ -84,7 +87,7 @@ function contentSecurityPolicy(importMap) {
 
 /**
  * @param {{ name: string, dir: string }} app
- * @param {{ artifact?: { publicDir: string, csp: string, cache: { immutable: string, revalidate: string }, assets?: readonly string[] } }} [options]
+ * @param {{ artifact?: { report: import('../../cli/delivery/artifact-report.mjs').ShellArtifactReport, publicDir: string, assets?: readonly string[] } }} [options]
  * @returns {Promise<import('./types.js').BenchmarkOrigin>}
  */
 export async function startOrigin(app, options = {}) {
@@ -93,11 +96,7 @@ export async function startOrigin(app, options = {}) {
   const harness = Buffer.from(harnessPage(importMap), 'utf8');
 
   const { artifact } = options;
-  const root = artifact?.publicDir ?? app.dir;
-  const mounts = /** @type {Array<[string, string]>} */ (
-    [...MOUNTS, ['/__benchmark/', BROWSER_DIR], ['/', root]]
-  );
-  const entryDocument = join(root, 'index.html');
+  const delivered = artifact === undefined ? sourceDelivery(app.dir) : artifactOrigin(artifact);
 
   /** Encoded representations, keyed by file. */
   /** @type {Map<string, Buffer>} */
@@ -107,22 +106,8 @@ export async function startOrigin(app, options = {}) {
 
   const running = await serveOrigin(
     {
-      mounts,
-      fallback: entryDocument,
-
-      headers: (pathname, file) => ({
-        'Cache-Control':
-          artifact === undefined
-            ? pathname.startsWith('/lib/vendor/')
-              ? 'public, max-age=31536000, immutable'
-              : 'no-cache'
-            : pathname.startsWith('/assets/')
-              ? artifact.cache.immutable
-              : artifact.cache.revalidate,
-        ...(artifact !== undefined && file === entryDocument
-          ? { 'Content-Security-Policy': artifact.csp }
-          : {}),
-      }),
+      ...delivered,
+      mounts: [...MOUNTS, ['/__benchmark/', BROWSER_DIR], ...delivered.mounts],
 
       // gzip and nothing else, because the bytes are the artifact's. Only measured
       // artifacts are compressed, because only they are what nginx would serve.
@@ -201,6 +186,23 @@ export async function startOrigin(app, options = {}) {
     url: running.url,
     ...(releases === null ? {} : { switchRelease: releases.switchRelease }),
     close: running.close,
+  };
+}
+
+/**
+ * The application's source files, with the cache policy a deployment gives them. The one
+ * `index.html` answers every navigation.
+ *
+ * @param {string} dir
+ * @returns {ReturnType<typeof artifactOrigin>}
+ */
+function sourceDelivery(dir) {
+  return {
+    mounts: [['/', dir]],
+    fallback: join(dir, 'index.html'),
+    headers: (pathname) => ({
+      'Cache-Control': pathname.startsWith('/lib/vendor/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+    }),
   };
 }
 

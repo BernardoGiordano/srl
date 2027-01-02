@@ -1,7 +1,7 @@
-import { provide, resetInjector } from '@core/foundation/inject.js';
+import { provide } from '@core/foundation/inject.js';
 import { AUTH_SESSION } from '@auth/session.js';
 import { sessionFetch } from '@auth/session-fetch.js';
-import { assert, present } from '../harness.js';
+import { assert, freshScope, present } from '../harness.js';
 
 /**
  * The adapter that binds the HTTP client to the session.
@@ -31,7 +31,7 @@ function fakeSession(name) {
 
 describe('sessionFetch', () => {
   beforeEach(() => {
-    resetInjector();
+    freshScope();
   });
 
   it('sends through the session provided now, not the one provided when it first ran', async () => {

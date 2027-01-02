@@ -1,0 +1,11 @@
+<h1>{{ name }}</h1>
+<a href="/posts/{{ next }}">Next</a>
+<button type="button" (click)="remove()">Delete</button>
+<form (submit)="search($event)">
+  <input name="note" [.value]="note" (input)="onNote($event)" />
+</form>
+<select name="tone" (change)="onTone($event)">
+  <option value="plain">Plain</option>
+  <option value="formal">Formal</option>
+</select>
+<output>{{ summary }}</output>

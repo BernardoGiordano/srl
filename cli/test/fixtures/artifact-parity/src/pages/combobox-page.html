@@ -1,0 +1,9 @@
+<section data-case="closed, with a choice"><ui-combobox [.options]="cities" [.value]="one" label="City" placeholder="Choose a city" control-class="h-9" input-class="ps-1" panel-class="z-10"></ui-combobox></section>
+<section data-case="closed, with several"><ui-combobox multiple clear-search-on-add [.options]="cities" [.value]="two" [.chip-renderer]="chip" chip-class="bg-sky-50" label="Cities"></ui-combobox></section>
+<section data-case="empty and disabled"><ui-combobox disabled [.options]="cities" placeholder="Choose a city"></ui-combobox></section>
+<section data-case="loading, without a way to clear"><ui-combobox loading [.clearable]="no" [.searchable]="no" [.options]="cities" [.value]="one" [.search-fn]="search" [.compare-with]="same"></ui-combobox></section>
+<section data-case="open"><ui-combobox data-open [.options]="cities" [.value]="one" label="City" option-class="ps-6" [.option-renderer]="option" [.group-renderer]="group"></ui-combobox></section>
+<section data-case="open on several, the chosen ones hidden"><ui-combobox [.open]="yes" multiple hide-selected [.options]="cities" [.value]="two" [.add-tag]="add" add-tag-label="Add"></ui-combobox></section>
+<section data-case="open with an expanded option"><ui-combobox [.open]="yes" [.options]="cities" [.expanded-option]="cities[1]" [.option-expansion]="expansion"></ui-combobox></section>
+<section data-case="open on nothing"><ui-combobox data-open not-found-label="No city"></ui-combobox></section>
+<section data-case="open on nothing, in its own words"><ui-combobox data-open [.not-found-renderer]="nothing"></ui-combobox></section>

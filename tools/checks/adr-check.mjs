@@ -33,6 +33,8 @@
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
+import { commandLine } from '../../cli/commands/index.mjs';
+import { COMMANDS } from '../../cli/commands/table.mjs';
 import { error, info, outputFormat, report } from '../../cli/diagnostics/index.mjs';
 import { REPO, apps, readText, repoPath, walk } from '../../cli/layout.mjs';
 
@@ -333,11 +335,17 @@ async function indexIsCurrent(records) {
   return text.includes(indexTable(records));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const write = process.argv.includes('--write');
+const line = commandLine(import.meta, {
+  summary: 'Check the decision records, their index and every citation of them.',
+  flags: {
+    write: { type: 'switch', help: 'Rewrite the index.' },
+    json: COMMANDS.check.flags.json,
+  },
+});
+if (line !== null) {
   const { diagnostics, records } = await checkAdrs();
 
-  if (write) {
+  if (line.write) {
     const written = await writeIndex(records);
     diagnostics.push(
       ...written.diagnostics,
@@ -355,7 +363,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
 
   process.exitCode = report(diagnostics, {
-    format: outputFormat(),
+    format: outputFormat(line),
     summary: 'Every record is well formed and every citation resolves.',
   });
 }

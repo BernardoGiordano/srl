@@ -41,7 +41,7 @@ Its source is in [`example/`](example/).
 Create a project with Node.js 22 or later.
 
 ```bash
-npx @srljs/cli@1.2.4 new my-app
+npx @srljs/cli@1.3.0-ssr.6 new my-app
 cd my-app
 npm install
 npm run dev
@@ -53,6 +53,9 @@ templates, the import map, and messages, and `npx --no-install srl generate
 component <tag>` adds a component. The server loads the source files directly
 and updates open pages when they change. The [CLI guide](cli/README.md) covers
 checks, production builds, and deployment requirements.
+
+For a project on an earlier release, the [upgrade guide](docs/guide/upgrading.md)
+lists what the application and its host change.
 
 You can also run this repository's example without installing packages.
 
@@ -119,6 +122,11 @@ import { UiTable } from '@srljs/core/components';
 The production build checks templates, compiles CSS, and writes minified,
 integrity-pinned assets. The [delivery guide](docs/guide/delivery.md) explains
 the artifact and its deployment checks.
+
+Pages render in the browser unless you ask for more. The build can prerender a
+route to HTML, and a Node server can render one for each request, which is
+experimental in 1.3. The [rendering guide](docs/guide/rendering.md) helps you
+choose.
 
 ## Work in this repository
 

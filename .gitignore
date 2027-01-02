@@ -66,3 +66,5 @@ build.json
 # <app>/src/app.css and an unanchored pattern would ignore that too.
 /*/app.css
 roxby-prose.md
+
+architecture-review-*.html

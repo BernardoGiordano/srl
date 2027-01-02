@@ -1,0 +1,8 @@
+<section data-case="a hint"><ui-field name="name" label="Name" hint="As on your passport" required [.field]="form.fields.name" field-class="grid" label-class="text-sm" hint-class="text-xs" error-class="text-red-600"><input id="name" type="text" /></ui-field></section>
+<section data-case="an error"><ui-field name="email" label="Email" hint="We never share it" [.field]="form.fields.email" error-class="text-red-600"><input type="email" /></ui-field></section>
+<section data-case="an error in the application's words"><ui-field name="code" label="Code" [.messages]="messages" [.field]="form.fields.code"><textarea rows="2"></textarea></ui-field></section>
+<section data-case="a select"><ui-field name="size" label="Size" [.field]="form.fields.size"><select><option value="s">Small</option><option value="l">Large</option></select></ui-field></section>
+<section data-case="a checkbox, disabled"><ui-field name="news" label="News" [.field]="form.fields.news"><input type="checkbox" /></ui-field></section>
+<section data-case="a combobox"><ui-field name="city" label="City" [.field]="form.fields.city"><ui-combobox [.options]="cities"></ui-combobox></ui-field></section>
+<section data-case="an error of the whole form"><ui-form-error name="period" [.node]="form.fields.period" error-class="text-red-600"></ui-form-error></section>
+<section data-case="a whole form without an error"><ui-form-error [.messages]="messages"></ui-form-error></section>

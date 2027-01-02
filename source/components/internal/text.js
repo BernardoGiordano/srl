@@ -25,7 +25,7 @@
  */
 
 import { messageTable } from '@core/localization/i18n.js';
-import { signal } from '@core/foundation/reactive.js';
+import { scopedSignal, signal } from '@core/foundation/reactive.js';
 
 /**
  * Answers a standard-text key. `undefined` means the resolver has no message for
@@ -130,11 +130,10 @@ const fromMessages = (key) => messageTable.value[key];
 /**
  * A signal rather than a plain variable, so that replacing the resolver
  * re-resolves what is already on screen. A resolver of an application's own is
- * the second implementation of this seam; the suites' stub is a third.
- *
- * @type {import('@core/foundation/types.js').Signal<TextResolver>}
+ * the second implementation of this seam; the suites' stub is a third. One per
+ * application scope, like the message table it reads. ADR-0152.
  */
-const resolver = signal(fromMessages);
+const resolver = scopedSignal(() => signal(fromMessages));
 
 /**
  * Resolve standard text through something other than the message table.

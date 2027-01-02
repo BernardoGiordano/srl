@@ -16,8 +16,11 @@
 import { isAbsolute } from 'node:path';
 
 import { repoPath } from '../layout.mjs';
+import { counts, formatJson, hasErrors } from './json.mjs';
 
-/** @import { Counts, Diagnostic, Severity, TextReport, Where } from './types.js' */
+export { counts, formatJson, hasErrors };
+
+/** @import { Diagnostic, Severity, TextReport, Where } from './types.js' */
 
 /**
  * The terminal label for each severity, and the width they are padded to.
@@ -127,18 +130,6 @@ export function warning(code, message, where) {
  */
 export function info(code, message, where) {
   return make('info', code, message, where);
-}
-
-/** @param {readonly Diagnostic[]} diagnostics @returns {Counts} */
-export function counts(diagnostics) {
-  const found = { error: 0, warning: 0, info: 0 };
-  for (const diagnostic of diagnostics) found[diagnostic.severity] += 1;
-  return found;
-}
-
-/** @param {readonly Diagnostic[]} diagnostics @returns {boolean} */
-export function hasErrors(diagnostics) {
-  return diagnostics.some((diagnostic) => diagnostic.severity === 'error');
 }
 
 /**
@@ -259,34 +250,16 @@ export function formatText(diagnostics, options = {}) {
 }
 
 /**
- * The whole run as one document.
- *
- * `ok` and `counts` are stated rather than left to be derived, so a consumer that
- * only wants the verdict does not have to know that `error` is the severity that
- * fails.
- *
- * @param {readonly Diagnostic[]} diagnostics
- * @returns {string}
- */
-export function formatJson(diagnostics) {
-  return `${JSON.stringify(
-    { ok: !hasErrors(diagnostics), counts: counts(diagnostics), diagnostics },
-    null,
-    2,
-  )}\n`;
-}
-
-/**
  * Which adapter a command line asked for.
  *
  * One flag, and it is the same flag on every check, which is what findings-as-values
  * buys. `--json` costs each check nothing.
  *
- * @param {readonly string[]} [argv]
+ * @param {{ json: boolean }} line
  * @returns {'text' | 'json'}
  */
-export function outputFormat(argv = process.argv) {
-  return argv.includes('--json') ? 'json' : 'text';
+export function outputFormat({ json }) {
+  return json ? 'json' : 'text';
 }
 
 /**
@@ -309,7 +282,7 @@ export function report(diagnostics, options = {}) {
   const out = options.out ?? ((text) => process.stdout.write(text));
   const err = options.err ?? ((text) => process.stderr.write(text));
 
-  if ((options.format ?? outputFormat()) === 'json') {
+  if (options.format === 'json') {
     out(formatJson(diagnostics));
   } else {
     const text = formatText(diagnostics, options);

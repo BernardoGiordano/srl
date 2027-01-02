@@ -2,6 +2,7 @@ import { assert } from '../harness.js';
 import {
   preferenceKey,
   configurePreferences,
+  createCookieStorage,
   createMemoryStorage,
   loadPreference,
   migrateLegacyKey,
@@ -18,6 +19,34 @@ import {
  * call, and a test that reads `localStorage` itself would still pass on the day one of
  * them stopped honouring it.
  */
+
+describe('preferences in cookies', () => {
+  afterEach(() => {
+    removePreference('theme', 'site');
+    configurePreferences();
+  });
+
+  it('keeps what a first render needs in a cookie, and the rest elsewhere', () => {
+    const rest = createMemoryStorage();
+    configurePreferences({ prefix: 'test.cookies', storage: createCookieStorage({ rest }) });
+
+    assert.ok(savePreference('theme', 'site', 'ocean; dark'));
+    assert.ok(savePreference('ui-table', 'employees', { page: 3 }));
+
+    const name = encodeURIComponent(preferenceKey('theme', 'site'));
+    assert.includes(document.cookie, `${name}=`);
+    assert.notOk(document.cookie.includes('employees'), 'a table does not travel with every request');
+    assert.equal(loadPreference('theme', 'site'), 'ocean; dark');
+    assert.equal(
+      /** @type {{ page?: number }} */ (loadPreference('ui-table', 'employees')).page,
+      3,
+    );
+
+    assert.ok(removePreference('theme', 'site'));
+    assert.equal(loadPreference('theme', 'site'), undefined);
+    assert.notOk(document.cookie.includes(name));
+  });
+});
 
 describe('component state', () => {
   /** @type {ReturnType<typeof createMemoryStorage>} */

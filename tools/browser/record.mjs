@@ -27,6 +27,7 @@ import { arch, cpus, release, type as osType } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { commandLine } from '../../cli/commands/index.mjs';
 import { REPO } from '../../cli/layout.mjs';
 import { ENGINES, engineById, openEngine } from '../../cli/test/support/journey/engines.mjs';
 import { runJourney } from '../../cli/test/support/journey/journey.mjs';
@@ -40,11 +41,10 @@ export const RECORD_FILE = join(REPO, 'tools/browser/journeys.json');
 const APP = 'example';
 
 /**
- * @param {readonly string[]} argv
+ * @param {string | undefined} only the id of the one engine to run
  * @returns {Promise<JourneyRecord>}
  */
-export async function record(argv = []) {
-  const only = argv.includes('--engine') ? argv[argv.indexOf('--engine') + 1] : undefined;
+async function record(only) {
   const engines = only === undefined ? ENGINES : [engineById(only)];
 
   const stage = await stageArtifact(APP);
@@ -121,8 +121,14 @@ function playwrightVersion() {
   ).version;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const written = await record(process.argv.slice(2));
+const line = commandLine(import.meta, {
+  summary: 'Run the browser journey, and record what each engine proved.',
+  flags: {
+    engine: { type: 'text', value: '<id>', help: 'Run this engine alone, such as `webkit`.' },
+  },
+});
+if (line !== null) {
+  const written = await record(line.engine);
   await writeFile(RECORD_FILE, `${JSON.stringify(written, null, 2)}\n`, 'utf8');
   const failed = written.engines.filter((engine) => engine.outcome === 'failed');
   for (const engine of written.engines) {

@@ -5,12 +5,10 @@
  * example application, and whichever repository pilots the artifact pipeline on a real
  * application of its own.
  *
- * The serving itself is `cli/origin/index.mjs`, carrying the mounts, the traversal
- * refusal, the directory index and the history fallback, the same rules the
- * development server and the benchmark origin answer with (ADR-0075). Driving the
- * built bytes in a browser is worth doing because nothing about the serving is
- * approximate, and a private copy of a file server is a second place for a MIME type
- * or a fallback rule to be subtly wrong. What is stated here is only what a test needs
+ * The serving itself is `cli/origin/index.mjs`, under the cache classes, the policy and
+ * the mounts `artifactOrigin` reads from the report, which are the ones a production host
+ * answers with (ADR-0075, ADR-0164). Driving the built bytes in a browser is worth doing
+ * because nothing about the serving is approximate. What is stated here is only what a test needs
  * and production must never have, which is an entry document whose module is swapped
  * for a test starter, one deliberately unavailable path, and one deliberately tampered
  * byte.
@@ -24,19 +22,24 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { Launcher } from 'chrome-launcher';
 import { parse, serialize } from 'parse5';
-import puppeteer from 'puppeteer-core';
 
+import { documentFiles } from '../../delivery/artifact-report.mjs';
+import { launchChrome } from '../../delivery/chrome-renderer.mjs';
 import { send, serveOrigin } from '../../origin/index.mjs';
 import { MOUNTS, PROBE_CSP } from '../../package/interface.mjs';
+import { artifactOrigin } from '../../server/host.mjs';
 
-/** @param {string} path */
-function artifactCache(path) {
-  if (path.startsWith('/assets/')) return 'public, max-age=31536000, immutable';
-  if (path === '/app.manifest.json' || path.startsWith('/i18n/')) return 'private, no-cache';
-  return 'no-cache';
-}
+// The prerender launches the same Chrome, so suites keep importing it here.
+export { launchChrome };
+
+/** @import { RemoteArtifactReport, ShellArtifactReport } from '../../delivery/artifact-report.mjs' */
+
+/**
+ * @template {{ root: string, public: string }} Report
+ * @param {Report} report
+ */
+const served = (report) => ({ report, publicDir: join(report.root, report.public) });
 
 /**
  * The module the test page runs instead of the production entry. It installs the
@@ -103,32 +106,6 @@ function testEntryHtml(source, entry) {
 }
 
 /**
- * @param {string} origin
- */
-export async function launchChrome(origin) {
-  const executablePath = process.env.CHROME_PATH ?? Launcher.getInstallations()[0];
-  if (executablePath === undefined || executablePath === '') {
-    throw new Error('No Chrome installation found for production-artifact browser tests.');
-  }
-  const host = new URL(origin).hostname;
-  return puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: [
-      `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE ${host}`,
-      '--proxy-server=http://127.0.0.1:1',
-      `--proxy-bypass-list=${host}`,
-      '--disable-background-timer-throttling',
-      '--disable-backgrounding-occluded-windows',
-      '--disable-renderer-backgrounding',
-      '--disable-extensions',
-      '--no-first-run',
-      '--no-default-browser-check',
-    ],
-  });
-}
-
-/**
  * The two modules the test page loads that the artifact does not contain, which are
  * the starter that replaced the production entry and the application's own HTTP fake
  * behind it.
@@ -156,32 +133,29 @@ function testModules(appDir, start) {
 }
 
 /**
- * @param {{ appDir: string, artifactDir: string, entry: string, csp: string, unavailable: string | null, tampered: string | null, session?: { username?: string, password?: string }, mounts?: Array<{ base: string, dir: string }> }} options
+ * A built artifact and the Remotes it mounts, as the build returned them. Every document
+ * has its entry swapped for the test starter.
+ *
+ * @param {{ appDir: string, report: ShellArtifactReport, remotes?: readonly RemoteArtifactReport[], unavailable: string | null, tampered: string | null, session?: { username?: string, password?: string } }} options
  */
 export async function startArtifactOrigin(options) {
-  const entryDocument = join(options.artifactDir, 'index.html');
-  const { html } = testEntryHtml(await readFile(entryDocument, 'utf8'), options.entry);
-  const entryBody = Buffer.from(html, 'utf8');
-  const modules = testModules(options.appDir, testStart(options.entry, options.session));
+  const { report, remotes = [] } = options;
+  const artifact = served(report);
 
-  // Each Remote is published under its own base, so those mounts are declared before
-  // the artifact's own `/`, which matches everything.
-  const mounts = /** @type {Array<[string, string]>} */ ([
-    ...(options.mounts ?? []).map(({ base, dir }) => [base, dir]),
-    ['/', options.artifactDir],
-  ]);
+  /** @type {Map<string, Buffer>} The test body of each document, by file. */
+  const documents = new Map();
+  for (const file of documentFiles(artifact.publicDir, report).files) {
+    const { html } = testEntryHtml(await readFile(file, 'utf8'), report.entry);
+    documents.set(file, Buffer.from(html, 'utf8'));
+  }
+  const modules = testModules(options.appDir, testStart(report.entry, options.session));
 
   return serveOrigin({
-    mounts,
-    fallback: entryDocument,
-
-    headers: (pathname, file) => ({
-      'Cache-Control': file === entryDocument ? 'private, no-cache' : artifactCache(pathname),
-      ...(file === entryDocument ? { 'Content-Security-Policy': options.csp } : {}),
-    }),
+    ...artifactOrigin(artifact, remotes.map(served)),
 
     transform: async (file, { pathname }) => {
-      if (file === entryDocument) return { body: entryBody };
+      const body = documents.get(file);
+      if (body !== undefined) return { body };
       // One byte more than the integrity pin covers, so the browser's own
       // subresource check is what fails rather than an assertion here.
       if (pathname === options.tampered) {

@@ -13,8 +13,8 @@
 
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
+import { commandLine } from '../commands/index.mjs';
 import { REPORT, isRemoteReport, readReport } from './artifact-report.mjs';
 import { copyWithin, listFiles, within, writeWithin } from './output-tree.mjs';
 import { sha256, staticTarget } from './release-target.mjs';
@@ -258,39 +258,20 @@ function deepFreeze(value) {
   return value;
 }
 
-/**
- * @param {string} name
- * @returns {string | undefined}
- */
-export function flag(name) {
-  const index = process.argv.indexOf(`--${name}`);
-  return index === -1 ? undefined : process.argv[index + 1];
-}
-
 /* ── As a command ──────────────────────────────────────────────────────────
  *
  * The static target only. A target that names a host is a command in the repository
  * that owns the host. See deploy/targets/.
  */
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-) {
+const line = commandLine(import.meta, 'release');
+if (line !== null) {
   try {
-    const artifactRoot = flag('artifact');
-    const outDir = flag('out');
-    const remoteRoot = flag('remote-root');
-    if (artifactRoot === undefined || outDir === undefined || remoteRoot === undefined) {
-      throw new Error(
-        'usage: node cli/delivery/release.mjs --artifact <directory> --out <directory> --remote-root <absolute-path> [--experimental]',
-      );
-    }
     const publication = await prepareRelease({
-      artifactRoot,
-      outDir,
-      target: staticTarget({ remoteRoot }),
-      allowExperimental: process.argv.includes('--experimental'),
+      artifactRoot: line.artifact,
+      outDir: line.out,
+      target: staticTarget({ remoteRoot: line['remote-root'] }),
+      allowExperimental: line.experimental,
     });
     process.stdout.write(`${JSON.stringify(publication)}\n`);
   } catch (cause) {

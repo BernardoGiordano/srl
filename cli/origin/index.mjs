@@ -4,18 +4,17 @@
  * Serving one srl application is a small, exact set of rules. Resolve a URL through
  * an ordered mount table, refuse anything that climbs out of a mount, answer a
  * directory with its `index.html`, fall back to the application document for a
- * navigation, and name the type by extension. Four servers in this repository need
- * that set, which are `cli/dev/serve.mjs`, `tools/benchmark/origin.mjs`,
- * `cli/test/support/artifact-origin.mjs` and the mount middleware in
- * `web-test-runner.config.mjs`. ADR-0075.
+ * navigation, and name the type by extension. The dev server, the host of a built artifact
+ * (`cli/server/host.mjs`), the prerender, the benchmark and the test origins all need that
+ * set. ADR-0075.
  *
- * This module owns the rules. Each of the four states only what makes it different,
- * through four options.
+ * This module owns the rules. Each server states only what makes it different, through
+ * four options.
  *
  *   route       the adapter's own endpoints, consulted before anything static
  *   transform   a body to send instead of the file's bytes
  *   headers     extra response headers for a static hit
- *   fallback    the document a navigation with no file gets
+ *   fallback    the document a navigation with no file gets, or a function that answers it
  *
  * Admission comes before all of them. A request whose Host names another site is
  * refused before any route or mount sees it, because a page that rebinds its own
@@ -29,25 +28,25 @@
  * asks is the adapter's `headers`, where `no-store` means it never will and
  * `no-cache` means it will on every reload. ADR-0081.
  *
- * There is no proxy option, and there must not be one. The development server's
- * `--proxy` matters (ADR-0075) and it is one adapter's concern. It lives in that
- * adapter's `route`, which is consulted before the method check and before the
- * mounts for exactly the reason a proxy needs, because a `POST /api/session` must
- * not be answered 405 by a server that is right to refuse a `POST` of a stylesheet.
- * An origin whose interface grew a `proxy` parameter would carry one caller's
- * deployment in every caller's signature.
+ * There is no proxy option, and there must not be one. `forwarding.mjs` holds the
+ * forwarding rule, and the adapters that forward, which are the dev server, the
+ * prerender and the host, call it from their own `route` (ADR-0149). A `route` runs before the
+ * method check and the mounts, which is what a proxy needs, because a
+ * `POST /api/session` must not be answered 405 by a server that is right to refuse a
+ * `POST` of a stylesheet. An origin whose interface grew a `proxy` parameter would
+ * carry its callers' deployments in every caller's signature.
  *
- * Published, unlike the four servers it stands in for. A repository that installs
+ * Published, and named in the testing guide. A repository that installs
  * the toolchain gets `@srljs/core/testing/harness.js`, and this is what runs it.
  */
 
-import { createReadStream } from 'node:fs';
-import { realpath, stat } from 'node:fs/promises';
+import { open, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
 import { extname, join, normalize, resolve, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 
-import { contentType } from '../package/interface.mjs';
+import { MIME, contentType } from '../package/interface.mjs';
 
 /** @import { IncomingMessage, ServerResponse } from 'node:http' */
 /** @import { ListenOptions, Mount, MountMatch, Origin, OriginOptions, RunningOrigin } from './types.js' */
@@ -58,6 +57,27 @@ import { contentType } from '../package/interface.mjs';
  * so the default is the safe one and a production cache policy is stated.
  */
 const NO_STORE = { 'Cache-Control': 'no-store' };
+
+/** Stands for this origin while a URL is read, whatever name the visitor used. */
+const BASE = 'http://origin.invalid';
+
+/**
+ * The URL a request asks this origin for, or null when its target is no URL.
+ *
+ * A target that starts with `//` is a path here. A URL parser would read a host in it, drop
+ * that host and name another file. A proxy may send a whole URL (RFC 9112), and its host is
+ * dropped, because `Host` is what admission reads.
+ *
+ * @param {IncomingMessage} request
+ * @returns {URL | null}
+ */
+export function requestUrl(request) {
+  const target = request.url ?? '/';
+  if (target.startsWith('/')) return new URL(`${BASE}${target}`);
+  if (!/^https?:/iu.test(target) || !URL.canParse(target)) return null;
+  const { pathname, search } = new URL(target);
+  return new URL(`${BASE}${pathname}${search}`);
+}
 
 /**
  * A validator for the bytes of one file on disk, so a caller that states a
@@ -75,11 +95,15 @@ const NO_STORE = { 'Cache-Control': 'no-store' };
  * does not change. A transform that wants revalidation states its own `ETag` in
  * `Representation.headers`, where it knows what it built.
  *
+ * `revision` tells two deploys apart whose files share a size and a time.
+ *
  * @param {import('node:fs').Stats} stats
+ * @param {string | undefined} revision
  * @returns {string}
  */
-function entityTag(stats) {
-  return `W/"${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`;
+function entityTag(stats, revision) {
+  const of = revision === undefined ? '' : `${revision}-`;
+  return `W/"${of}${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`;
 }
 
 /**
@@ -199,28 +223,36 @@ export function resolveMount(pathname, mounts) {
 }
 
 /**
- * The file a URL path resolves to inside one of the mounts, and that mount's
+ * A URL path as file names spell it, or null when no file can have that name. That is a
+ * malformed percent escape or an embedded NUL.
+ *
+ * @param {string} pathname
+ * @returns {string | null}
+ */
+function decodedPath(pathname) {
+  try {
+    const decoded = decodeURIComponent(pathname);
+    return decoded.includes('\0') ? null : decoded;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The file a decoded path resolves to inside one of the mounts, and that mount's
  * directory, or null when there is no honest answer.
  *
  * Having several mounts rather than one does not weaken the traversal check. The
  * candidate is re-checked against the directory it resolved into, so
  * `GET /lib/../../.ssh/id_rsa` leaves that mount and is refused rather than climbing
- * out of the repository. A malformed percent escape, an embedded NUL and a dot
- * segment are refused too, because all three are requests a caller can send and
- * none is a 500.
+ * out of the repository. A dot segment is refused too.
  *
- * @param {string} pathname
+ * @param {string} decoded
  * @param {ReadonlyArray<Mount>} mounts
  * @returns {{ file: string, root: string } | null}
  */
-function locate(pathname, mounts) {
-  let decoded;
-  try {
-    decoded = decodeURIComponent(pathname);
-  } catch {
-    return null;
-  }
-  if (decoded.includes('\0') || hidden(decoded)) return null;
+function locate(decoded, mounts) {
+  if (hidden(decoded)) return null;
 
   const match = resolveMount(decoded, mounts);
   if (match === null) return null;
@@ -261,7 +293,8 @@ function owningRoot(file, mounts) {
  * @returns {string | null}
  */
 export function toFile(pathname, mounts) {
-  return locate(pathname, mounts)?.file ?? null;
+  const decoded = decodedPath(pathname);
+  return decoded === null ? null : (locate(decoded, mounts)?.file ?? null);
 }
 
 /**
@@ -287,21 +320,47 @@ export function send(response, what) {
 }
 
 /**
+ * Answer with a refusal. No cache may keep one, because the file can be there a moment
+ * later, such as after a deploy.
+ *
+ * @param {ServerResponse} response
+ * @param {number} status
+ * @param {string} text
+ * @param {Record<string, string>} [headers]
+ */
+function refuse(response, status, text, headers = {}) {
+  const length = { 'Content-Length': String(Buffer.byteLength(text)) };
+  response.writeHead(status, { 'Content-Type': 'text/plain', ...NO_STORE, ...length, ...headers }).end(text);
+}
+
+/**
  * Whether a request with no file behind it is a navigation, and so the one kind of
  * request the history fallback may answer with the application document.
  *
- * Both halves matter. A missing `.js` must stay a 404, or a typo in an import
- * silently returns HTML and the error becomes `Unexpected token '<'` somewhere
- * unrelated; and a `fetch` of a missing JSON endpoint must not be handed a page
- * either, which is what the `Accept` half refuses.
+ * A path that names a file type is never one. A missing `.js` must stay a 404, or a typo
+ * in an import silently returns HTML and the error becomes `Unexpected token '<'`
+ * somewhere unrelated. A dot alone names no type, so `/releases/1.3` is a page.
+ *
+ * A browser asks for `text/html` when it navigates. A crawler or a link preview asks for
+ * anything at all, and so does a page's `fetch`, which must not be handed a page for a
+ * missing JSON endpoint. The browser marks that one with `Sec-Fetch-Mode`. A well-known
+ * URI (RFC 8615) is asked for by programs, which read a 404 as "not offered".
  *
  * @param {IncomingMessage} request
  * @param {string} pathname
  * @returns {boolean}
  */
-function isNavigation(request, pathname) {
-  if (extname(pathname) !== '') return false;
-  return (request.headers.accept ?? '').includes('text/html');
+function isNavigation({ headers }, pathname) {
+  const extension = extname(pathname).toLowerCase();
+  if (MIME.has(extension)) return false;
+  const accept = headers.accept?.trim() ?? '*/*';
+  if (accept.includes('text/html')) return true;
+  return (
+    accept === '*/*' &&
+    extension === '' &&
+    headers['sec-fetch-mode'] === undefined &&
+    !pathname.startsWith('/.well-known/')
+  );
 }
 
 /**
@@ -313,6 +372,20 @@ async function statOrNull(path) {
     return await stat(path);
   } catch {
     return null;
+  }
+}
+
+/**
+ * Send a file's bytes until they end or the browser hangs up. Either one closes the file.
+ *
+ * @param {import('node:stream').Readable} bytes
+ * @param {ServerResponse} response
+ */
+async function stream(bytes, response) {
+  try {
+    await pipeline(bytes, response);
+  } catch (cause) {
+    if (/** @type {{ code?: string }} */ (cause).code !== 'ERR_STREAM_PREMATURE_CLOSE') throw cause;
   }
 }
 
@@ -329,7 +402,7 @@ export function createOrigin(options) {
   const transform = options.transform ?? null;
   const route = options.route ?? null;
   const allowedHosts = options.allowedHosts ?? [];
-  const fallbackRoot = fallback === null ? null : owningRoot(fallback, mounts);
+  const fallbackRoot = typeof fallback === 'string' ? owningRoot(fallback, mounts) : null;
 
   /**
    * Each mount's directory with its symlinks resolved, kept once found, because a
@@ -368,31 +441,34 @@ export function createOrigin(options) {
    * @returns {Promise<void>}
    */
   async function handle(request, response) {
-    // A fixed base, because only the path and the query are this server's business
-    // and a caller's Host header must not decide which file is read.
-    const url = new URL(request.url ?? '/', 'http://origin.invalid');
-
     if (!admitsHost(request.headers.host, allowedHosts)) {
-      response.writeHead(403, { 'Content-Type': 'text/plain' }).end('Host not allowed');
+      refuse(response, 403, 'Host not allowed');
+      return;
+    }
+
+    const url = requestUrl(request);
+    if (url === null) {
+      refuse(response, 400, 'Bad request');
       return;
     }
 
     if (route !== null && (await route(request, response, url))) return;
 
     if (request.method !== 'GET' && request.method !== 'HEAD') {
-      response.writeHead(405, { Allow: 'GET, HEAD' }).end();
+      refuse(response, 405, 'Method not allowed', { Allow: 'GET, HEAD' });
       return;
     }
 
-    const located = locate(url.pathname, mounts);
-    if (located === null) {
-      response.writeHead(403, { 'Content-Type': 'text/plain' }).end('Forbidden');
+    const decoded = decodedPath(url.pathname);
+    const located = decoded === null ? null : locate(decoded, mounts);
+    if (decoded !== null && located === null) {
+      refuse(response, 403, 'Forbidden');
       return;
     }
 
-    let file = located.file;
-    let root = /** @type {string | null} */ (located.root);
-    let stats = await statOrNull(file);
+    let file = located?.file ?? '';
+    let root = located?.root ?? null;
+    let stats = located === null ? null : await statOrNull(file);
 
     if (stats?.isDirectory() === true) {
       file = join(file, 'index.html');
@@ -400,15 +476,22 @@ export function createOrigin(options) {
     }
 
     if (stats === null) {
+      // A browser opens a URL it can't decode without complaint, so the application
+      // answers that one as it answers any other URL no file has. ADR-0163.
       if (fallback === null || !isNavigation(request, url.pathname)) {
-        response.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');
+        if (decoded === null) refuse(response, 400, 'Bad request');
+        else refuse(response, 404, 'Not found');
+        return;
+      }
+      if (typeof fallback === 'function') {
+        await fallback(request, response, url);
         return;
       }
       file = fallback;
       root = fallbackRoot;
       stats = await statOrNull(file);
       if (stats === null) {
-        response.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');
+        refuse(response, 404, 'Not found');
         return;
       }
     }
@@ -416,75 +499,98 @@ export function createOrigin(options) {
     // After every selection, so the directory index and the history fallback meet
     // the rule the file a URL names meets.
     if (root === null || !(await contained(file, root))) {
-      response.writeHead(403, { 'Content-Type': 'text/plain' }).end('Forbidden');
+      refuse(response, 403, 'Forbidden');
       return;
     }
 
     const representation =
       transform === null ? null : await transform(file, { pathname: url.pathname, request, stats });
 
-    const headers = {
-      'Content-Type': contentType(file),
-      ...NO_STORE,
-      // Before the adapter's, so an adapter that wants a validator of its own for
-      // a body it built states one and wins.
-      ...(representation === null ? { ETag: entityTag(stats) } : {}),
-      ...headersFor(url.pathname, file),
-      ...representation?.headers,
-    };
+    // The path can name a newer file by now, so an open file states its own size.
+    const source = representation === null ? await open(file) : null;
+    try {
+      const opened = source === null ? stats : await source.stat();
+      const headers = {
+        'Content-Type': contentType(file),
+        ...NO_STORE,
+        // Before the adapter's, so an adapter that wants a validator of its own for
+        // a body it built states one and wins.
+        ...(representation === null ? { ETag: entityTag(opened, options.revision) } : {}),
+        ...headersFor(url.pathname, file),
+        ...representation?.headers,
+      };
 
-    // Why a validator is sent at all, and it is checked for whichever validator is
-    // in play, the file's or one a transform stated for the bytes it built.
-    // Content-Type is dropped because a 304 carries no representation to type.
-    // Everything else the 200 would have said about caching this URL still holds and
-    // is repeated, which is what RFC 9110 asks for.
-    const { ETag: etag } = headers;
-    if (etag !== undefined && noneMatch(request.headers['if-none-match'], etag)) {
-      const { 'Content-Type': _typed, ...validating } = headers;
-      response.writeHead(304, validating).end();
-      return;
-    }
+      // Why a validator is sent at all, and it is checked for whichever validator is
+      // in play, the file's or one a transform stated for the bytes it built.
+      // Content-Type is dropped because a 304 carries no representation to type.
+      // Everything else the 200 would have said about caching this URL still holds and
+      // is repeated, which is what RFC 9110 asks for.
+      const { ETag: etag } = headers;
+      if (etag !== undefined && noneMatch(request.headers['if-none-match'], etag)) {
+        const { 'Content-Type': _typed, ...validating } = headers;
+        response.writeHead(304, validating).end();
+        return;
+      }
 
-    if (representation !== null) {
-      const { body } = representation;
-      response.writeHead(200, { ...headers, 'Content-Length': String(body.byteLength) });
-      response.end(request.method === 'HEAD' ? undefined : body);
-      return;
+      const length = representation === null ? opened.size : representation.body.byteLength;
+      response.writeHead(200, { ...headers, 'Content-Length': String(length) });
+      if (request.method === 'HEAD') response.end();
+      else if (source === null) response.end(representation?.body);
+      else await stream(source.createReadStream(), response);
+    } finally {
+      await source?.close();
     }
-
-    response.writeHead(200, { ...headers, 'Content-Length': String(stats.size) });
-    if (request.method === 'HEAD') {
-      response.end();
-      return;
-    }
-    createReadStream(file).pipe(response);
   }
 
   return { handle };
 }
 
 /**
+ * The URL a person opens for an origin bound to `host`, and whether other machines can
+ * reach it. A wildcard address also answers on localhost, and a single one only on itself.
+ *
+ * @param {string} host
+ * @param {number} port
+ * @returns {{ address: string, exposed: boolean }}
+ */
+export function reach(host, port) {
+  const loopback = host === 'localhost' || host === '::1' || host.startsWith('127.');
+  const wildcard = host === '0.0.0.0' || host === '::';
+  const named = loopback || wildcard ? 'localhost' : host.includes(':') ? `[${host}]` : host;
+  return { address: `http://${named}:${String(port)}`, exposed: !loopback };
+}
+
+/**
  * The same origin, bound to a port.
  *
  * The listen-and-close dance is the same everywhere. Bind, ask which port that was,
- * refuse a non-TCP address, and close all connections before closing the server.
+ * refuse a non-TCP address, and end every connection before the server counts as closed.
  * Getting the last part wrong is a suite that hangs after its assertions have
- * passed.
+ * passed. With `grace`, the answers under way may first take that many milliseconds to end.
  *
  * @param {OriginOptions} options
  * @param {ListenOptions} [listenOptions]
  * @returns {Promise<RunningOrigin>}
  */
 export async function serveOrigin(options, listenOptions = {}) {
-  const { port = 0, host = '127.0.0.1', failed } = listenOptions;
+  const { port = 0, host = '127.0.0.1', grace = 0, failed } = listenOptions;
   const origin = createOrigin(options);
 
   const server = createServer((request, response) => {
     void origin.handle(request, response).catch((cause) => {
       const body = failed?.(cause, request);
-      if (!response.headersSent) response.writeHead(500, { 'Content-Type': 'text/plain' });
-      response.end(body ?? 'Internal error');
+      // A body that stops early must not look whole, so its connection ends.
+      if (response.headersSent) response.destroy();
+      else refuse(response, 500, body ?? 'Internal error');
     });
+  });
+
+  // Kept here, because a connection that was upgraded has left the server's own list.
+  /** @type {Set<import('node:net').Socket>} */
+  const sockets = new Set();
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
   });
 
   await new Promise((done, refused) => {
@@ -504,8 +610,20 @@ export async function serveOrigin(options, listenOptions = {}) {
     server,
     close: () =>
       new Promise((done) => {
-        server.closeAllConnections();
-        server.close(() => done(undefined));
+        const end = () => {
+          for (const socket of sockets) socket.destroy();
+        };
+        // A kept connection whose last answer ends meanwhile would wait for another request.
+        const idle = setInterval(() => {
+          server.closeIdleConnections();
+        }, 20);
+        const late = setTimeout(end, grace);
+        server.close(() => {
+          clearInterval(idle);
+          clearTimeout(late);
+          done(undefined);
+        });
+        if (grace === 0) end();
       }),
   };
 }

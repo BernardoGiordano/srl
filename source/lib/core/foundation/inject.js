@@ -11,17 +11,25 @@
  *     const users = inject(USER_SERVICE);   // typed as UserService
  */
 
+import { scoped } from '@core/foundation/scope.js';
+
 /** @import { InjectionToken, Provider } from '@core/foundation/types.js' */
 
-/** @type {Map<InjectionToken<unknown>, Provider<unknown>>} */
-const providers = new Map();
+/**
+ * One injector per application scope, so a service built for one request never answers
+ * another. `constructing` holds the tokens being built, for cycle detection. ADR-0152.
+ *
+ * @typedef {{
+ *   providers: Map<InjectionToken<unknown>, Provider<unknown>>,
+ *   instances: Map<InjectionToken<unknown>, unknown>,
+ *   constructing: Set<InjectionToken<unknown>>,
+ * }} Injector
+ */
 
-/** @type {Map<InjectionToken<unknown>, unknown>} */
-const instances = new Map();
-
-/** Tokens currently being constructed, for cycle detection. */
-/** @type {Set<InjectionToken<unknown>>} */
-const constructing = new Set();
+const injector = scoped(
+  /** @returns {Injector} */
+  () => ({ providers: new Map(), instances: new Map(), constructing: new Set() }),
+);
 
 /**
  * Create a typed injection token.
@@ -43,6 +51,7 @@ export function token(description) {
  * @param {Provider<T>} provider
  */
 export function provide(key, provider) {
+  const { providers, instances } = injector();
   providers.set(key, provider);
   instances.delete(key);
 }
@@ -55,6 +64,7 @@ export function provide(key, provider) {
  * @returns {T}
  */
 export function inject(key) {
+  const { providers, instances, constructing } = injector();
   if (instances.has(key)) {
     return /** @type {T} */ (instances.get(key));
   }
@@ -80,15 +90,4 @@ export function inject(key) {
   } finally {
     constructing.delete(key);
   }
-}
-
-/**
- * Drop every provider and instance, for test isolation.
- *
- * @internal
- */
-export function resetInjector() {
-  providers.clear();
-  instances.clear();
-  constructing.clear();
 }

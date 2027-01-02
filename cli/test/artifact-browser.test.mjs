@@ -41,20 +41,14 @@ void test('built example mounts independent Billing and Analytics artifacts', as
       release,
       remotes: [billing, analytics],
     });
-    const security = /** @type {{ csp: string }} */ (shell.security);
     origin = await startArtifactOrigin({
       appDir: app.dir,
-      artifactDir: join(String(shell.root), String(shell.public)),
-      entry: String(shell.entry),
-      csp: security.csp,
+      report: shell,
+      remotes: [billing, analytics],
       unavailable: null,
       tampered: null,
       // The example's fixture backend takes any username; the password picks the role.
       session: { username: 'artifact-test', password: 'admin' },
-      mounts: [billing, analytics].map((report) => ({
-        base: String(report.base),
-        dir: join(String(report.root), String(report.public)),
-      })),
     });
     browser = await launchChrome(origin.url);
     const page = await browser.newPage();
@@ -263,16 +257,11 @@ void test('split-lazy announces nothing, so a visitor fetches only what they ope
 
     origin = await startArtifactOrigin({
       appDir: app.dir,
-      artifactDir: publicDir,
-      entry: String(shell.entry),
-      csp: /** @type {{ csp: string }} */ (shell.security).csp,
+      report: shell,
+      remotes,
       unavailable: null,
       tampered: null,
       session: { username: 'artifact-test', password: 'admin' },
-      mounts: remotes.map((report) => ({
-        base: String(report.base),
-        dir: join(String(report.root), String(report.public)),
-      })),
     });
     browser = await launchChrome(origin.url);
     const page = await browser.newPage();
@@ -350,16 +339,11 @@ void test('an activation retires the shell’s own old cache and leaves the orig
 
     origin = await startArtifactOrigin({
       appDir: app.dir,
-      artifactDir: publicDir,
-      entry: String(shell.entry),
-      csp: /** @type {{ csp: string }} */ (shell.security).csp,
+      report: shell,
+      remotes,
       unavailable: null,
       tampered: null,
       session: { username: 'artifact-test', password: 'admin' },
-      mounts: remotes.map((report) => ({
-        base: String(report.base),
-        dir: join(String(report.root), String(report.public)),
-      })),
     });
     browser = await launchChrome(origin.url);
     const page = await browser.newPage();
@@ -444,10 +428,22 @@ void test('an activation retires the shell’s own old cache and leaves the orig
       // The install half of the same lifecycle. The offline shell is in the cache
       // the activation kept.
       const precached = await page.evaluate(
-        async (name) => (await (await caches.open(name)).match('/index.html')) !== undefined,
+        async (name) => (await (await caches.open(name)).match('/index.csr.html')) !== undefined,
         current,
       );
       assert.ok(precached, 'the current cache holds no document, so the install did not run');
+
+      // The page that registered the worker loaded before it existed, so the install
+      // keeps it. Navigation preload starts later navigations while the worker wakes.
+      const { kept, preloading } = await page.evaluate(async (name) => {
+        const registration = await navigator.serviceWorker.getRegistration();
+        return {
+          kept: (await (await caches.open(name)).match('/')) !== undefined,
+          preloading: (await registration?.navigationPreload.getState())?.enabled === true,
+        };
+      }, current);
+      assert.ok(kept, 'the install did not keep the page that registered it');
+      assert.ok(preloading, 'the activation did not turn on navigation preload');
     } finally {
       await page.close();
     }

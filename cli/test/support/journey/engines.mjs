@@ -101,6 +101,29 @@ const SETTLE_TIMEOUT_MS = 15_000;
 const POLL_MS = 50;
 
 /**
+ * Launch one engine under a home of its own.
+ *
+ * Playwright's Firefox calls itself Firefox, so on macOS it reads the profile index of
+ * the user's own Firefox. macOS denies that directory to the terminal, and Firefox then
+ * exits with "Could not find profile folder". CoreFoundation takes the home from
+ * CFFIXED_USER_HOME first.
+ *
+ * The home is shared and kept. macOS puts a deny-delete ACL on the Library and
+ * Downloads folders the browsers create in it, so a per-run home cannot be removed.
+ *
+ * @param {(typeof ENGINES)[number]} engine
+ * @returns {Promise<import('playwright').Browser>}
+ */
+export async function launchEngine(engine) {
+  const home = join(tmpdir(), 'srl-journey-home');
+  await mkdir(home, { recursive: true });
+  return engine.browser.launch({
+    headless: true,
+    env: { ...process.env, CFFIXED_USER_HOME: home },
+  });
+}
+
+/**
  * Launch one engine against one origin and hand back the driver the journey speaks to.
  *
  * @param {(typeof ENGINES)[number]} engine
@@ -108,20 +131,7 @@ const POLL_MS = 50;
  * @returns {Promise<Driver>}
  */
 export async function openEngine(engine, origin) {
-  // Engines run under a home of their own. Playwright's Firefox calls itself Firefox,
-  // so on macOS it reads the profile index of the user's own Firefox. macOS denies
-  // that directory to the terminal, and Firefox then exits with "Could not find
-  // profile folder". CoreFoundation takes the home from CFFIXED_USER_HOME first.
-  //
-  // The home is shared and kept. macOS puts a deny-delete ACL on the Library and
-  // Downloads folders the browsers create in it, so a per-run home cannot be removed.
-  const home = join(tmpdir(), 'srl-journey-home');
-  await mkdir(home, { recursive: true });
-
-  const browser = await engine.browser.launch({
-    headless: true,
-    env: { ...process.env, CFFIXED_USER_HOME: home },
-  });
+  const browser = await launchEngine(engine);
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 
   /** @type {string[]} */

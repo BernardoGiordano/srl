@@ -1,3 +1,4 @@
+import { pageEnvironment, requestEnvironment, useEnvironment } from '@core/foundation/environment.js';
 import { manifest, useManifest } from '@core/remotes/mfe.js';
 import { ApplicationStartupError, startApplication } from '@core/application/runtime.js';
 import { attachTemplate, loadTemplate } from '@core/template/template.js';
@@ -36,6 +37,29 @@ const names = (started) => started.steps.map((run) => run.name);
 describe('application startup', () => {
   afterEach(() => {
     useManifest(undefined);
+  });
+
+  it('hands its spec to a server instead of starting', async () => {
+    const server = Symbol.for('srl.server');
+    /** @type {import('@core/application/types.js').ServedApplication[]} */
+    const served = [];
+    let configured = 0;
+    Object.defineProperty(globalThis, server, {
+      value: { serve: (/** @type {typeof served[number]} */ application) => served.push(application) },
+      configurable: true,
+    });
+    try {
+      let returned = false;
+      void startApplication({ manifestUrl: MANIFEST, configure: () => { configured += 1; } }).then(() => {
+        returned = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve));
+      assert.equal(served.length, 1);
+      assert.equal(configured, 0, 'no step ran');
+      assert.notOk(returned, 'what follows the call belongs to a tab');
+    } finally {
+      Reflect.deleteProperty(globalThis, server);
+    }
   });
 
   it('runs only the steps the application declares', async () => {
@@ -163,6 +187,28 @@ describe('application startup', () => {
     const started = await startApplication({ manifest: embedded });
     assert.equal(started.manifest, embedded);
     assert.equal(manifest(), embedded);
+  });
+
+  it('installs the environment the spec names before the first step', async () => {
+    const environment = requestEnvironment({
+      url: new URL('/orders', location.origin).href,
+      headers: new Headers({ 'Accept-Language': 'en' }),
+    });
+    /** @type {unknown} */
+    let seen;
+    try {
+      await startApplication({
+        environment,
+        manifestUrl: MANIFEST,
+        configure: () => {
+          seen = pageEnvironment();
+        },
+      });
+      assert.equal(seen, environment, 'the first step reads it');
+      assert.equal(pageEnvironment(), environment, 'and it stays installed');
+    } finally {
+      useEnvironment();
+    }
   });
 
   it('names the failing step and keeps the original error as its cause', async () => {

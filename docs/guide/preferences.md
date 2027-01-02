@@ -30,6 +30,10 @@ render. The prefix stays stable for existing saved preferences.
 keeps tests isolated and supports an embed that cannot use browser storage.
 Its preferences last only for that page session.
 
+`createCookieStorage()` keeps the theme and the language in cookies and everything else in
+`localStorage`. A page [rendered on a server](rendering.md#rendering-on-a-server) then starts
+with both. `owners` names other preferences to keep in cookies, which every request carries.
+
 Storage failures follow one policy.
 
 - A read returns `undefined` when storage is unavailable, data is invalid, or
@@ -39,7 +43,8 @@ Storage failures follow one policy.
 - Invalid owner, id, prefix, and schema version arguments throw because they are
   caller errors.
 
-Each entry carries `schemaVersion` and `savedAt`.
+Each entry carries `schemaVersion` beside its state. It stores no time, so
+loading a page reads no clock (ADR-0155).
 `loadPreference(owner, id, { schemaVersion, migrate })` handles schema changes.
 `migrateLegacyKey(owner, id, legacyKey, { accept })` moves a value from an old
 bare key once. The caller decides whether the value is still valid, and the old
@@ -70,6 +75,8 @@ setTheme('ocean');
 `theme`, `resolvedTheme`, and `availableThemes` are signals. The selected name
 is saved through the preference service. The resolved name appears as
 `data-theme` on `<html>`, and remotes can follow the `themechange` event.
+`resolvedTheme` follows the system's colour scheme under `system`, also in an
+application that never calls `configureTheme`.
 Custom themes override `--ui-` tokens; other tokens come from the linked palette,
 in the arm of the theme's `colorScheme`.
 

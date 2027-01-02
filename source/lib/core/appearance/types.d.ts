@@ -19,6 +19,9 @@ export interface ThemeConfig {
   readonly themes?: Readonly<Record<string, ThemeDefinition>>;
   /** Persistence key. Defaults to `ui.theme`. */
   readonly storageKey?: string;
-  /** Element receiving data attributes and token overrides. Defaults to `<html>`. */
+  /**
+   * Element receiving data attributes and token overrides. Defaults to the page
+   * environment's `documentElement`, which is `<html>` in a browser.
+   */
   readonly target?: HTMLElement;
 }

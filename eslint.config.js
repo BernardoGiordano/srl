@@ -120,6 +120,23 @@ export default tseslint.config(
   },
 
   {
+    // One module reads a command line, so a flag nobody declared is refused and
+    // `--help` names every flag there is. ADR-0168.
+    files: ['cli/**/*.mjs', 'tools/**/*.mjs'],
+    ignores: ['cli/commands/index.mjs', 'cli/bin/srl.mjs', '**/test/**'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'process',
+          property: 'argv',
+          message: 'Declare what the command takes, and read it with commandLine() in cli/commands/index.mjs.',
+        },
+      ],
+    },
+  },
+
+  {
     // Both suites, source/lib/test for the framework and <app>/test for one
     // application.
     files: ['**/test/**/*.js'],

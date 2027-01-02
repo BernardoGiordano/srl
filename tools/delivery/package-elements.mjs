@@ -14,6 +14,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 
+import { commandLine } from '../../cli/commands/index.mjs';
 import { apps } from '../../cli/layout.mjs';
 import { MANIFEST, PACKAGE } from '../../cli/package/interface.mjs';
 import { customElementsManifest } from '../../cli/project-model/custom-elements.mjs';
@@ -40,13 +41,17 @@ export async function elementsManifestText() {
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const line = commandLine(import.meta, {
+  summary: 'Write the library\'s Custom Elements Manifest.',
+  flags: { check: { type: 'switch', help: 'Write nothing, and fail when the manifest is stale.' } },
+});
+if (line !== null) {
   const text = await elementsManifestText();
   const name = relative(join(PACKAGE, '..'), ELEMENTS_FILE);
   const declarations = (/** @type {{ modules: Array<{ declarations: unknown[] }> }} */ (JSON.parse(text))).modules
     .reduce((total, module) => total + module.declarations.length, 0);
 
-  if (process.argv.includes('--check')) {
+  if (line.check) {
     const current = await readFile(ELEMENTS_FILE, 'utf8').catch(() => null);
     if (current === text) {
       console.log(`  ok   ${name.padEnd(28)} ${String(declarations).padStart(4)} element(s) current`);
