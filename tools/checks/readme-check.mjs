@@ -5,12 +5,13 @@
  *   node tools/checks/readme-check.mjs --write    rewrite the generated sections
  *   node tools/checks/readme-check.mjs --file X   operate on X, a copy of one page
  *
- * Four pages carry generated blocks.
+ * Five pages carry generated blocks.
  *
  *   project-index.md     tags, modules, templates and `uses`, from the project model
  *   components.md        each published element's inputs, events and projection names
  *   template-dialect.md  the template dialect, from source/lib/core/template/
  *   diagnostic-codes.md  every `srl check` code, from cli/diagnostics/catalog.mjs
+ *   commands.md          every command of `srl` and its flags, from cli/commands/table.mjs
  *
  * One file is generated whole. `app.manifest.schema.json` comes from the manifest
  * admission policy, through `manifest-schema.mjs`.
@@ -44,6 +45,7 @@ import { error, info, outputFormat, report } from '../../cli/diagnostics/index.m
 import { apps, readText, repoPath, REPO } from '../../cli/layout.mjs';
 import { readProject } from '../../cli/project-model/index.mjs';
 import { MANIFEST_SCHEMA_FILE } from '../../cli/package/interface.mjs';
+import { commandSections } from './command-reference.mjs';
 import { dialectSections } from './dialect-reference.mjs';
 import { rewriteGenerated, table } from './generated.mjs';
 import { manifestSchemaText } from './manifest-schema.mjs';
@@ -220,6 +222,7 @@ const PAGES = [
   { page: 'docs/reference/components.md', sections: componentSections },
   { page: 'docs/reference/template-dialect.md', sections: dialectSections },
   { page: 'docs/reference/diagnostic-codes.md', sections: codeSections },
+  { page: 'docs/reference/commands.md', sections: commandSections },
 ];
 
 /**

@@ -25,6 +25,7 @@ to them by repository URL. ADR-0121 explains the arrangement.
 | A change an application or its host has to react to | The release's section in `docs/guide/upgrading.md` |
 | Facts derived from source | Generated blocks in `docs/reference/` |
 | Template syntax and its rules | `dialect.js`, which generates `docs/reference/template-dialect.md` |
+| What a command takes | `cli/commands/table.mjs`, which generates `docs/reference/commands.md` and `--help` |
 | What a diagnostic code means | `cli/diagnostics/catalog.mjs`, which generates `docs/reference/diagnostic-codes.md` |
 | Decision and its tradeoffs | One record in `docs/adr/` |
 | Rule the project can enforce | A type, test, or verifier check |

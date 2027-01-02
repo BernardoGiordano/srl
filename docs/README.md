@@ -43,6 +43,7 @@ index at the package root. `npm run package` writes both.
 | [Project index](reference/project-index.md) | Generated inventory of elements, globals, and applications. |
 | [Components](reference/components.md) | Generated inputs, events, and projection names of every published element. |
 | [Template dialect](reference/template-dialect.md) | Generated bindings, directives, expressions, and security contexts. |
+| [Commands](reference/commands.md) | Generated list of every `srl` command and what it takes. |
 | [Diagnostic codes](reference/diagnostic-codes.md) | Generated list of every code `srl check` reports. |
 | [Source layout](reference/source-layout.md) | Directory ownership and dependencies. |
 | [Angular to this](reference/angular-to-this.md) | Names and patterns familiar to Angular users. |
