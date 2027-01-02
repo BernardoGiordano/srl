@@ -45,7 +45,9 @@ export const reads = {
   'a read that is given up': async () => {
     const controller = new AbortController();
     const waiting = refused('/api/slow', { signal: controller.signal });
-    controller.abort();
+
+    // Chrome may not send a read that is aborted at once, and then its record has none.
+    setTimeout(() => controller.abort(), 100);
     return waiting;
   },
   'an answer without an end': () => Promise.race([fetch('/api/endless', { headers: { accept: 'text/event-stream' } }).then(() => 'answered'), wait(1_000, 'still waiting')]),

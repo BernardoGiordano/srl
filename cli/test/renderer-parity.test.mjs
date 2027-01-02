@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before } from 'node:test';
 
+import { elementsManifestText } from '../../tools/delivery/package-elements.mjs';
 import { fallbackDocument } from '../delivery/artifact-report.mjs';
 import { buildArtifact, fallbackStage } from '../delivery/build.mjs';
 import { renderDocuments } from '../delivery/prerender.mjs';
@@ -251,7 +252,7 @@ void test('the pages hold every element of the collection, with every input it h
   }
 
   const manifest = /** @type {{ modules: Array<{ path: string, declarations: Array<{ tagName?: string, members?: Array<{ name: string }>, attributes?: Array<{ name: string, fieldName?: string }> }> }> }} */ (
-    JSON.parse(await readFile(join(REPO, 'source/custom-elements.json'), 'utf8'))
+    JSON.parse(await elementsManifestText())
   );
   const elements = manifest.modules.flatMap(({ declarations }) => declarations).filter(({ tagName }) => tagName?.startsWith('ui-') === true);
   assert.ok(elements.length > 15);

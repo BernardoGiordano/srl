@@ -7,6 +7,7 @@ import test, { after, before, beforeEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { buildPackageBundles } from '../../tools/delivery/package-bundle.mjs';
 import { hasErrors } from '../diagnostics/index.mjs';
 import { emitProject } from '../scaffold/project.mjs';
 
@@ -46,9 +47,12 @@ before(async () => {
     if (SHIPPED.includes(name)) await cp(installed, join(modules, name), { recursive: true });
     else if (name !== '@srljs') await symlink(installed, join(modules, name));
   }
-  const published = (/** @type {string} */ path) => !/[\\/](?:test|docs|node_modules)$/u.test(path);
+  const published = (/** @type {string} */ path) => !/[\\/](?:test|docs|dist|node_modules)$/u.test(path);
   await cp(join(REPO, 'source'), join(modules, '@srljs', 'core'), { recursive: true, filter: published });
   await cp(join(REPO, 'cli'), join(modules, '@srljs', 'cli'), { recursive: true, filter: published });
+
+  // The project's types resolve into `dist/`, which a clone doesn't have.
+  await buildPackageBundles({ into: join(modules, '@srljs', 'core', 'dist') });
 
   await git('init', '--quiet');
   await git('add', '.');
