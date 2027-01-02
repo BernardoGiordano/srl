@@ -51,6 +51,7 @@
     "./lib/core/template/reader.js": "./lib/core/template/reader.js",
     "./lib/core/application/types.js": { "types": "./lib/core/application/types.d.ts" },
     "./lib/core/localization/types.js": { "types": "./lib/core/localization/types.d.ts" },
+    "./lib/core/navigation/types.js": { "types": "./lib/core/navigation/types.d.ts" },
     "./lib/core/remotes/types.js": { "types": "./lib/core/remotes/types.d.ts" },
     "./lib/core/template/types.js": { "types": "./lib/core/template/types.d.ts" },
     "./testing/harness.js": "./lib/test/harness.js",

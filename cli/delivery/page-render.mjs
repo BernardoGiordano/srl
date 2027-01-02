@@ -20,6 +20,7 @@ import { within } from './output-tree.mjs';
 
 /** @import { ArtifactSecurity } from './artifact-report.mjs' */
 /** @import { HeadFacts, HeadTag, RouteHead, RouteRead } from './document-head.mjs' */
+/** @import { PageListing } from './page-list.mjs' */
 /** @import { DocumentRecord } from './render-record.mjs' */
 
 /* ── The interface ─────────────────────────────────────────────────────── */
@@ -33,11 +34,16 @@ import { within } from './output-tree.mjs';
  * rejects with a `PageLeftError`. Once `signal` aborts, the page ends and the call rejects
  * with the signal's reason.
  *
+ * `pages` starts the application on a page and asks its routes which pages they have,
+ * without drawing one. It rejects when the application gave its routes to nobody, and a
+ * route whose own list fails is part of the answer. ADR-0167.
+ *
  * `checkTakeover` loads a route's finished document as a first visit does, and resolves to
  * what its takeover lost. ADR-0161. A renderer that can't load a document leaves it out.
  *
  * @typedef {{
  *   render: (request: PageRequest, signal?: AbortSignal) => Promise<PageRender>,
+ *   pages: (request: PageRequest) => Promise<PageListing>,
  *   checkTakeover?: (route: string, html: string) => Promise<readonly string[]>,
  *   close: () => Promise<void>,
  * }} PageRenderer
@@ -296,7 +302,7 @@ export function because(reason) {
 
 /** A reason as part of a longer sentence. @param {string} reason */
 function clause(reason) {
-  return reason.trim().replace(/\.$/u, '');
+  return reason.trim().replace(/\.+$/u, '');
 }
 
 /**

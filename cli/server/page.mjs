@@ -189,6 +189,9 @@ export class Page {
   /** Whether the page read the wall clock. */
   clock = false;
 
+  /** Who waits for the application's routes, while it is asked which pages it has. @type {unknown} */
+  asked;
+
   /** How many reads it started after its end. */
   lateReads = 0;
 

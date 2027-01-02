@@ -94,6 +94,12 @@ export const NAVIGATION_MEASURE = 'srl:navigation';
  */
 export const ROUTER_MARK = 'srl:router';
 
+/**
+ * Where the toolchain waits for the routes when it asks which pages the application has.
+ * `cli/delivery/page-list.mjs` repeats it. ADR-0167.
+ */
+const ASKED = Symbol.for('srl.pages');
+
 /* ── The child outlet──────────────────────────────────────────────────── */
 
 const ROUTE_OUTLET_TAG = 'x-route-outlet';
@@ -1595,12 +1601,21 @@ export class RouterAttachment {
  * shell's render, finds the outlet, compiles the routes and starts listening. It
  * rejects when there is no outlet or the entry URL doesn't resolve.
  *
+ * When the toolchain asks which pages the application has, the call hands the routes over
+ * and never returns, because no page is drawn.
+ *
  * @param {HTMLElement} host
  * @param {readonly RouteDef[]} routes
  * @param {AttachOptions} [options]
  * @returns {Promise<RouterAttachment>}
  */
 export async function attachRouter(host, routes, options) {
+  const asked = /** @type {Partial<Record<symbol, (routes: readonly RouteDef[]) => void>>} */ (globalThis)[ASKED];
+  if (asked !== undefined) {
+    asked(routes);
+    return new Promise(() => {});
+  }
+
   // Stop the previous attachment first, so two routers never answer the same click.
   const current = attached();
   current.router?.stop();

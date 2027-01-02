@@ -21,6 +21,7 @@ import { rootRelative } from '@srljs/core/lib/core/foundation/paths.js';
 
 import { forwarding, upstreamFor } from '../origin/forwarding.mjs';
 import { send, serveOrigin } from '../origin/index.mjs';
+import { PAGES_HOOK, askPages, holdRoutes } from './page-list.mjs';
 import {
   CLOCK_READ,
   HEAD_MARK,
@@ -153,6 +154,30 @@ export async function chromeRenderer(site) {
           };
         } catch (cause) {
           signal?.throwIfAborted();
+          throw withNotes(cause, { logged: heard.logged, unreachable: origin.unreachable });
+        }
+      }),
+
+    pages: (request) =>
+      inTab(async (tab, origin) => {
+        /** @type {Heard} */
+        const heard = { logged: [], reads: [] };
+        tab.rendered += 1;
+        await tab.speak(languageOf(request));
+        // No later page of this tab may be asked. A tab that fails is closed.
+        const { identifier } = await tab.page.evaluateOnNewDocument(holdRoutes, PAGES_HOOK);
+        try {
+          // `askPages` keeps to the timeout twice, and says more than this limit would.
+          const limits = { timeout: 3 * site.timeout };
+          const { lists, clock } = await load(tab, origin, new URL(request.url), heard, limits, (page) =>
+            page.evaluate(askPages, { hook: PAGES_HOOK, clockRead: CLOCK_READ, timeout: site.timeout }),
+          );
+          await tab.page.removeScriptToEvaluateOnNewDocument(identifier);
+          return {
+            lists,
+            record: site.recordReads ? { clock, reads: await Promise.all(origin.recorded.values()) } : null,
+          };
+        } catch (cause) {
           throw withNotes(cause, { logged: heard.logged, unreachable: origin.unreachable });
         }
       }),
@@ -326,20 +351,49 @@ async function pageOrigin({ publicDir, shell, documents, fallbackFile, csp, rout
 }
 
 /**
- * Load a URL and capture what its page shows. The first uncaught error in the page fails
- * the visit, as the timeout and the caller's signal do.
- *
- * The capture waits for the render itself, so the page loads only to `DOMContentLoaded`.
- * Nothing the capture reads needs the `load` event.
+ * Load a URL and capture what its page shows. The capture waits for the render itself.
  *
  * @param {Tab} tab
  * @param {PageOrigin} origin
  * @param {URL} asked
  * @param {Heard} heard
- * @param {{ timeout: number, signal?: AbortSignal | undefined }} limits
+ * @param {Limits} limits
  * @returns {Promise<LiveCapture>}
  */
-async function visit({ page }, origin, asked, heard, { timeout, signal }) {
+async function visit(tab, origin, asked, heard, limits) {
+  const capture = await load(tab, origin, asked, heard, limits, (page) =>
+    page.evaluate(capturePage, {
+      measure: NAVIGATION_MEASURE,
+      leavingMark: LEAVING_MARK,
+      settledUrl: SETTLED_URL,
+      clockRead: CLOCK_READ,
+      headMark: HEAD_MARK,
+      takeoverMark: TAKEOVER_MARK,
+    }),
+  );
+  if (typeof capture !== 'string') return capture;
+  throw new PageLeftError(askedAs(capture, origin, asked));
+}
+
+/** @typedef {{ timeout: number, signal?: AbortSignal | undefined }} Limits */
+
+/**
+ * Load a URL and ask its page. The first uncaught error in the page fails the call, as the
+ * timeout and the caller's signal do.
+ *
+ * The page loads only to `DOMContentLoaded`, because nothing asked of it needs the `load`
+ * event.
+ *
+ * @template T
+ * @param {Tab} tab
+ * @param {PageOrigin} origin
+ * @param {URL} asked
+ * @param {Heard} heard
+ * @param {Limits} limits
+ * @param {(page: Tab['page']) => Promise<T>} ask
+ * @returns {Promise<T>}
+ */
+async function load({ page }, origin, asked, heard, { timeout, signal }, ask) {
   /** @type {(error: unknown) => void} */
   let fail = () => {};
   /** @type {Promise<never>} */
@@ -389,21 +443,10 @@ async function visit({ page }, origin, asked, heard, { timeout, signal }) {
   signal?.addEventListener('abort', leave, { once: true });
   try {
     signal?.throwIfAborted();
-    const captured = page
+    const answer = page
       .goto(`${origin.url}${rootRelative(asked)}${asked.hash}`, { waitUntil: 'domcontentloaded', timeout })
-      .then(() =>
-        page.evaluate(capturePage, {
-          measure: NAVIGATION_MEASURE,
-          leavingMark: LEAVING_MARK,
-          settledUrl: SETTLED_URL,
-          clockRead: CLOCK_READ,
-          headMark: HEAD_MARK,
-          takeoverMark: TAKEOVER_MARK,
-        }),
-      );
-    const capture = await Promise.race([captured, failed]);
-    if (typeof capture !== 'string') return capture;
-    throw new PageLeftError(askedAs(capture, origin, asked));
+      .then(() => ask(page));
+    return await Promise.race([answer, failed]);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', leave);

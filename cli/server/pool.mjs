@@ -19,6 +19,7 @@ import { Worker } from 'node:worker_threads';
 import { PageError, PageLeftError } from '../delivery/page-render.mjs';
 import { chunkCopy } from './chunk-copy.mjs';
 
+/** @import { PageListing } from '../delivery/page-list.mjs' */
 /** @import { PageRender, PageRenderer, PageRequest } from '../delivery/page-render.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 /** @import { RenderJob } from './worker.mjs' */
@@ -57,13 +58,15 @@ const ISOLATED_PAGES = 20;
 export class PoolBusyError extends Error {}
 
 /**
- * One page a caller waits for. `stops` counts the threads that stopped under it, and
- * `alone` says it ran last on one. `left` says nobody waits for it any more, though its
+ * One page a caller waits for. `lists` says that it only has to say which pages the
+ * application has. `stops` counts the threads that stopped under it, and `alone` says it ran
+ * last on one. `left` says nobody waits for it any more, though its
  * thread may still be busy with it.
  *
  * @typedef {{
  *   request: PageRequest,
- *   resolve: (render: PageRender) => void,
+ *   lists: boolean,
+ *   resolve: (answer: PageRender | PageListing) => void,
  *   reject: (error: unknown) => void,
  *   stops: number,
  *   alone: boolean,
@@ -302,7 +305,7 @@ export function renderPool(job, { threads: most = 1, queue = Infinity, memory = 
     thread.alone = page.alone;
     thread.rendered += 1;
     thread.pages.set(ids, page);
-    thread.worker?.postMessage({ id: ids, request: page.request });
+    thread.worker?.postMessage({ id: ids, request: page.request, lists: page.lists });
     listen(thread);
   };
 
@@ -358,6 +361,40 @@ export function renderPool(job, { threads: most = 1, queue = Infinity, memory = 
     if (worn !== undefined) start(worn);
   };
 
+  /**
+   * @param {PageRequest} request
+   * @param {boolean} lists
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<PageRender | PageListing>}
+   */
+  const ask = async (request, lists, signal) => {
+    if (closing !== null) throw new Error('the renderer closed');
+    signal?.throwIfAborted();
+    if (waiting.size >= queue) throw new PoolBusyError(`no thread is free, and ${String(queue)} other page(s) wait for one`);
+
+    /** @type {WaitingPage | undefined} */
+    let page;
+    const leave = () => {
+      if (page === undefined) return;
+      page.left = true;
+      waiting.delete(page);
+      suspects.delete(page);
+      page.on?.thread.worker?.postMessage({ leave: page.on.id });
+      page.reject(signal?.reason);
+    };
+    signal?.addEventListener('abort', leave, { once: true });
+    try {
+      return await new Promise((resolve, reject) => {
+        page = { request, lists, resolve, reject, stops: 0, alone: job.isolated, left: false, late: undefined, on: null };
+        queueUp(page, waiting);
+        schedule();
+      });
+    } finally {
+      clearTimeout(page?.late);
+      signal?.removeEventListener('abort', leave);
+    }
+  };
+
   return {
     /**
      * Render one page. It rejects with a `PoolBusyError` when too many pages wait, and with
@@ -365,35 +402,11 @@ export function renderPool(job, { threads: most = 1, queue = Infinity, memory = 
      *
      * @param {PageRequest} request
      * @param {AbortSignal} [signal]
-     * @returns {Promise<PageRender>}
      */
-    render: async (request, signal) => {
-      if (closing !== null) throw new Error('the renderer closed');
-      signal?.throwIfAborted();
-      if (waiting.size >= queue) throw new PoolBusyError(`no thread is free, and ${String(queue)} other page(s) wait for one`);
+    render: async (request, signal) => /** @type {PageRender} */ (await ask(request, false, signal)),
 
-      /** @type {WaitingPage | undefined} */
-      let page;
-      const leave = () => {
-        if (page === undefined) return;
-        page.left = true;
-        waiting.delete(page);
-        suspects.delete(page);
-        page.on?.thread.worker?.postMessage({ leave: page.on.id });
-        page.reject(signal?.reason);
-      };
-      signal?.addEventListener('abort', leave, { once: true });
-      try {
-        return await new Promise((resolve, reject) => {
-          page = { request, resolve, reject, stops: 0, alone: job.isolated, left: false, late: undefined, on: null };
-          queueUp(page, waiting);
-          schedule();
-        });
-      } finally {
-        clearTimeout(page?.late);
-        signal?.removeEventListener('abort', leave);
-      }
-    },
+    /** @param {PageRequest} request */
+    pages: async (request) => /** @type {PageListing} */ (await ask(request, true)),
 
     /** End every thread and remove what they ran. The pages under way are rejected. */
     close: () => {

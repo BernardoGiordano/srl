@@ -39,6 +39,7 @@ import {
   watchClock,
   withNotes,
 } from '../delivery/page-render.mjs';
+import { PAGES_HOOK, askPages, holdRoutes } from '../delivery/page-list.mjs';
 import { asker } from '../delivery/render-record.mjs';
 import { APPLICATION } from './chunk-copy.mjs';
 import { registry } from './dom.mjs';
@@ -46,6 +47,7 @@ import { Page, currentPage, installGlobals, languagesOf, outsidePages } from './
 
 /** @import { ArtifactChunk } from '../delivery/artifact-report.mjs' */
 /** @import { RouteRead } from '../delivery/document-head.mjs' */
+/** @import { PageListing } from '../delivery/page-list.mjs' */
 /** @import { Ended, PageRender, PageRequest } from '../delivery/page-render.mjs' */
 /** @import { Upstream } from '../origin/forwarding.mjs' */
 /** @import { ServerElement } from './dom.mjs' */
@@ -79,7 +81,7 @@ import { Page, currentPage, installGlobals, languagesOf, outsidePages } from './
  * error crosses as its parts, because a class doesn't. `left` is where the page went.
  *
  * @typedef {{ loaded: true } | { failed: string } | { worn: true } | { beat: true }
- *   | { id: number, result: PageRender, error?: undefined }
+ *   | { id: number, result: PageRender | PageListing, error?: undefined }
  *   | { id: number, result?: undefined, error: string, left: string | null, cookies: readonly string[] }} ThreadMessage
  */
 
@@ -135,6 +137,12 @@ Object.defineProperty(globalThis, Symbol.for(CLOCK_READ), {
   get: () => currentPage().clock,
   set: (read) => {
     currentPage().clock = Boolean(read);
+  },
+});
+Object.defineProperty(globalThis, Symbol.for(PAGES_HOOK), {
+  get: () => currentPage().asked,
+  set: (asked) => {
+    currentPage().asked = asked;
   },
 });
 if (job.recordReads) watchClock(CLOCK_READ);
@@ -220,17 +228,26 @@ let copies = 0;
 const pages = new Map();
 
 /**
+ * What a page is for. `limit` is how long it may take, and `work` runs in the page.
+ *
+ * @template T
+ * @typedef {{ limit: number, work: (page: Page, application: ServedApplication) => Promise<T> }} Errand
+ */
+
+/**
+ * @template T
  * @param {number} id
  * @param {PageRequest} request
- * @returns {Promise<PageRender>}
+ * @param {Errand<T>} errand
+ * @returns {Promise<T>}
  */
-async function render(id, request) {
+async function open(id, request, { limit, work }) {
   if (job.isolated) registry.reset();
   const page = new Page(request, site, id);
   pages.set(id, page);
   const late = setTimeout(() => {
-    page.fail(unsettled(job.timeout, page.entries(ROUTER_MARK).length > 0));
-  }, job.timeout);
+    page.fail(unsettled(limit, page.entries(ROUTER_MARK).length > 0));
+  }, limit);
   copies += 1;
   const own = join(job.directory, `page-${String(threadId)}-${String(copies)}`);
   try {
@@ -238,7 +255,7 @@ async function render(id, request) {
       page.run(async () => {
         const application = shared ?? (await loadAnew(own));
         page.ended.throwIfAborted();
-        return start(page, application);
+        return work(page, application);
       }),
       page.failed,
     ]);
@@ -259,13 +276,12 @@ async function render(id, request) {
 }
 
 /**
+ * Start the application in its page.
+ *
  * @param {Page} page
  * @param {ServedApplication} application
- * @returns {Promise<PageRender>}
  */
 async function start(page, application) {
-  const html = page.part('html');
-  const written = new Map(html.attributes.map(({ name, value }) => [name, value]));
   const scheme = page.headers['sec-ch-prefers-color-scheme']?.includes('dark') === true ? 'dark' : 'light';
   await application.start({
     get url() {
@@ -279,9 +295,41 @@ async function start(page, application) {
     colorScheme: scheme,
     watchColorScheme: () => () => {},
     importMap: importMapOf(page),
-    documentElement: /** @type {HTMLElement} */ (/** @type {unknown} */ (html)),
+    documentElement: /** @type {HTMLElement} */ (/** @type {unknown} */ (page.part('html'))),
   });
   page.started = true;
+}
+
+/**
+ * Ask the application which pages it has. Its root attaches a router, which hands the routes
+ * over.
+ *
+ * @param {Page} page
+ * @param {ServedApplication} application
+ * @returns {Promise<PageListing>}
+ */
+async function list(page, application) {
+  holdRoutes(PAGES_HOOK);
+  await start(page, application);
+  registry.upgrade(page.root);
+  const { lists, clock } = await askPages({ hook: PAGES_HOOK, clockRead: CLOCK_READ, timeout: job.timeout });
+  return { lists, record: await recordOf(page, clock) };
+}
+
+/** What the page read, or null when the job records nothing. @param {Page} page @param {boolean} clock */
+async function recordOf(page, clock) {
+  return job.recordReads ? { clock, reads: await Promise.all(page.recorded.values()) } : null;
+}
+
+/**
+ * @param {Page} page
+ * @param {ServedApplication} application
+ * @returns {Promise<PageRender>}
+ */
+async function render(page, application) {
+  const html = page.part('html');
+  const written = new Map(html.attributes.map(({ name, value }) => [name, value]));
+  await start(page, application);
   // A component that writes here later writes again in the browser, as a dialog that locks
   // the scroll does.
   const style = html.getAttribute('style');
@@ -306,7 +354,7 @@ async function start(page, application) {
     reason,
     ...admitted,
     reads: [...scriptReads(page), ...page.reads],
-    record: job.recordReads ? { clock: page.clock, reads: await Promise.all(page.recorded.values()) } : null,
+    record: await recordOf(page, page.clock),
     attributes: html.attributes
       .map(({ name, value }) => ({ name, value: name === 'style' ? (style ?? '') : value }))
       .filter(({ name, value }) => value !== (written.get(name) ?? (name === 'style' ? '' : undefined))),
@@ -350,9 +398,10 @@ function scriptReads(page) {
 }
 
 /**
- * What the pool asks, which is a page, the end of one its visitor left, or a sign of life.
+ * What the pool asks, which is a page, the pages the application has, the end of a page its
+ * visitor left, or a sign of life.
  *
- * @typedef {{ id: number, request: PageRequest } | { leave: number } | { beat: true }} PoolMessage
+ * @typedef {{ id: number, request: PageRequest, lists: boolean } | { leave: number } | { beat: true }} PoolMessage
  */
 
 parentPort?.on('message', (/** @type {PoolMessage} */ message) => {
@@ -364,8 +413,10 @@ parentPort?.on('message', (/** @type {PoolMessage} */ message) => {
     pages.get(message.leave)?.fail(new Error('its visitor left'));
     return;
   }
-  const { id, request } = message;
-  render(id, request).then(
+  const { id, request, lists } = message;
+  // A page that lists keeps to the timeout twice, and says more than this limit would.
+  const errand = lists ? { limit: 3 * job.timeout, work: list } : { limit: job.timeout, work: render };
+  open(id, request, /** @type {Errand<PageRender | PageListing>} */ (errand)).then(
     (result) => {
       say({ id, result });
     },

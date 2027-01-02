@@ -77,6 +77,26 @@ export interface ResolveContext {
  */
 export type RouteResolver = (context: ResolveContext) => unknown;
 
+/** What a `pages` function is told about the level whose pages it lists. */
+export interface PagesContext {
+  /** The level being listed. */
+  readonly route: RouteDef;
+  /** The params its parent levels gave, for the pages below one of theirs. */
+  readonly params: Readonly<Record<string, string>>;
+  /** Aborts when the toolchain stops waiting. Pass it to `fetch` or a service call. */
+  readonly signal: AbortSignal;
+}
+
+/** One page's params, by their names in the path. What a wildcard captures is `rest`. */
+export type PageParams = Readonly<Record<string, string | number>>;
+
+/**
+ * The pages of a level. `true` is the one page of a path that needs no params, and `false`
+ * says that it has none. An empty array fails the list, because a broken answer looks the
+ * same. ADR-0167.
+ */
+export type RoutePages = boolean | readonly PageParams[];
+
 /**
  * One `<meta>` a route writes into the document's head. Open Graph names its tags with
  * `property`, and everything else, Twitter's cards included, uses `name`.
@@ -187,6 +207,18 @@ export interface RouteDef {
    * undefined names none. A browser and a static host ignore it. ADR-0162, ADR-0163.
    */
   readonly status?: number | ((context: HeadContext) => number | undefined);
+  /**
+   * The pages this route has, for `srl build --pages`, `srl prerender --pages` and
+   * `srl pages`. Angular's `getPrerenderParams`. A route without it is on no list.
+   *
+   * The toolchain asks the running application once `ready` has settled, so a function may
+   * call `inject` and reads the API as a page does. A parent's function gives the params of
+   * its own path, and each child is then asked once for each of them. A parent lists
+   * nothing by itself.
+   *
+   * It ships to the browser, which never calls it. ADR-0167.
+   */
+  readonly pages?: RoutePages | ((context: PagesContext) => RoutePages | Promise<RoutePages>);
   /**
    * Child routes, rendered into this route's `<x-route-outlet>`. A parent never
    * matches alone, so give it a child with `path: ''` to render at its own URL.
